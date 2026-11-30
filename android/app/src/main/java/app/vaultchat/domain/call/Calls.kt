@@ -98,6 +98,11 @@ interface MediaSession {
      */
     suspend fun requestPeerSwitchCamera() = Unit
     /**
+     * Opens the camera in use again at the same size and facing, for a camera that stopped delivering frames
+     * ([CameraStall]). Returns whether it was restarted; false where there is no camera or it is turned off.
+     */
+    suspend fun restartCamera(): Boolean = false
+    /**
      * Zooms the video this phone sends (digital zoom: the middle of the picture, enlarged), 1 = none.
      * The other phone is told the new level. A no-op where unsupported (e.g. the test fake).
      */

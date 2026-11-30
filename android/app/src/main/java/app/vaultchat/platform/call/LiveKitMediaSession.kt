@@ -560,6 +560,30 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
         }
     }
 
+    /** The size the camera was last published at (the user's pick or Auto), reused by [restartCamera]. */
+    private var publishedQuality: CaptureQuality? = null
+
+    /**
+     * Republishes the camera in use at the same size and facing (a fresh capture), for a camera that stopped
+     * delivering frames, e.g. when a foldable phone was folded or unfolded (owner 2026-11-30). Same lock as the
+     * front/back flip, so the two never run at once.
+     */
+    override suspend fun restartCamera(): Boolean {
+        if (!joined || !flipLock.tryLock()) return false
+        try {
+            val publication = room.localParticipant.getTrackPublication(Track.Source.CAMERA) ?: return false
+            val old = publication.track as? LocalVideoTrack ?: return false
+            if (publication.muted) return false
+            return republishCamera(old, publishedQuality ?: quality, forced = userPicked)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            return false
+        } finally {
+            flipLock.unlock()
+        }
+    }
+
     /** A size picked while the camera was off; applied when it is turned back on. */
     private var pending: Pair<CaptureQuality, Boolean>? = null
 
@@ -619,6 +643,7 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
         )
         if (published) {
             _localVideo.value = fresh
+            publishedQuality = quality
         } else {
             fresh.stopCapture()
             fresh.dispose()

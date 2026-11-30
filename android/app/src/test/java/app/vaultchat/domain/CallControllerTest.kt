@@ -78,6 +78,8 @@ class FakeMedia : MediaSession {
     }
     var nextStats: StatsSample? = null
     override suspend fun stats() = nextStats
+    var cameraRestarts = 0
+    override suspend fun restartCamera(): Boolean { cameraRestarts++; return true }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -482,5 +484,37 @@ class CallControllerTest {
         live.signals.emit(RealtimeSignal.CallChanged("c1"))
         runCurrent()
         assertEquals(CallEndReason.DECLINED, c.state.value.endReason)
+    }
+
+    @Test
+    fun `a camera that stops delivering frames is restarted, at most once per cooldown and only while on`() = runTest {
+        val c = controller()
+        c.startOutgoing("conn", CallKind.VIDEO, "bob")
+        runCurrent()
+        media.nextStats = StatsSample(sourceFrames = 100)
+        media.events.emit(MediaEvent.RemoteJoined)
+        runCurrent()
+        fun tick() { advanceTimeBy(CallController.STATS_INTERVAL_MS); runCurrent() }
+
+        // Frames keep coming: nothing happens.
+        for (f in listOf(160L, 220L, 280L)) { media.nextStats = StatsSample(sourceFrames = f); tick() }
+        assertEquals(0, media.cameraRestarts)
+
+        // The camera stops: restarted once three samples agree.
+        media.nextStats = StatsSample(sourceFrames = 400)
+        repeat(3) { tick() }
+        assertEquals(1, media.cameraRestarts)
+
+        // Still stopped: not again before the cooldown, then once more.
+        repeat(3) { tick() }
+        assertEquals(1, media.cameraRestarts)
+        repeat(2) { tick() }
+        assertEquals(2, media.cameraRestarts)
+
+        // Turned off by the user: frames stop on purpose, no restart.
+        c.toggleCamera()
+        runCurrent()
+        repeat(8) { tick() }
+        assertEquals(2, media.cameraRestarts)
     }
 }

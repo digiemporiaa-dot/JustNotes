@@ -29,6 +29,11 @@ data class StatsSample(
     val protocol: String? = null,
     /** The sender's bandwidth estimate for this connection, bits per second (candidate-pair stats). */
     val availableOutgoingBitrate: Double? = null,
+    /**
+     * Frames the camera has delivered to this phone's video source so far ("media-source" stats), before
+     * any encoding, so it keeps counting when nobody watches; null where the phone does not report it.
+     */
+    val sourceFrames: Long? = null,
 )
 
 /** Reads the standard WebRTC stats types (inbound-rtp, outbound-rtp, candidate-pair, local-candidate). */
@@ -68,6 +73,8 @@ object WebRtcStats {
             candidateType = local?.str("candidateType"),
             protocol = local?.str("protocol"),
             availableOutgoingBitrate = pairs.firstNotNullOfOrNull { it.num("availableOutgoingBitrate") },
+            sourceFrames = publisher.filter { it.type == "media-source" && it.kind() == "video" }
+                .mapNotNull { it.num("frames")?.toLong() }.takeIf { it.isNotEmpty() }?.sum(),
         )
     }
 

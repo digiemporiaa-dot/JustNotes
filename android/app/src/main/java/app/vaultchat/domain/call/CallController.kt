@@ -95,6 +95,8 @@ class CallController(
         fun clampZoom(zoom: Float): Float = if (zoom.isNaN()) 1f else zoom.coerceIn(1f, MAX_CAMERA_ZOOM)
         /** How often call statistics are sampled while media flows (docs/08 §11). */
         const val STATS_INTERVAL_MS = 2_000L
+        /** At most one automatic camera restart in this time, so a camera that cannot recover is not hammered. */
+        const val CAMERA_RESTART_COOLDOWN_MS = 10_000L
     }
 
     private val _state = MutableStateFlow(CallState())
@@ -113,6 +115,7 @@ class CallController(
     private val stats = CallStatsAggregator()
     /** The last few samples, for the quality recommendation. */
     private val recent = ArrayDeque<StatsSample>()
+    private var lastCameraRestartMs: Long? = null
     private var startedAtMs: Long? = null
 
     /** Caller side: create the call, join the room while it rings. */
@@ -409,11 +412,24 @@ class CallController(
                     if (recent.size > 5) recent.removeFirst()
                     if (_state.value.kind == CallKind.VIDEO) {
                         _state.update { s -> s.copy(recommendedQuality = QualityAdvisor.recommend(recent)) }
+                        restartFrozenCamera()
                     }
                 }
                 delay(STATS_INTERVAL_MS)
             }
         }
+    }
+
+    /** Reopens the camera when its frames stopped ([CameraStall]) while it is on in an active video call. */
+    private fun restartFrozenCamera() {
+        val s = _state.value
+        if (!s.cameraOn || s.phase != CallPhase.ACTIVE || !CameraStall.stalled(recent)) return
+        val now = nowMs()
+        lastCameraRestartMs?.let { if (now - it < CAMERA_RESTART_COOLDOWN_MS) return }
+        lastCameraRestartMs = now
+        // The new camera starts counting from zero; judge it on its own samples.
+        recent.clear()
+        scope.launch { media.restartCamera() }
     }
 
     private fun startWatchdog(timeoutMs: Long, stillBad: () -> Boolean) {

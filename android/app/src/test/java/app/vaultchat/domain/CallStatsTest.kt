@@ -6,6 +6,7 @@ import app.vaultchat.domain.call.StatsSample
 import app.vaultchat.domain.call.WebRtcStats
 import app.vaultchat.domain.call.callBadgeText
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -73,5 +74,20 @@ class CallStatsTest {
         assertEquals("720p · 30 fps", callBadgeText(StatsSample(recvHeight = 720, recvFps = 30.0)))
         assertNull(callBadgeText(StatsSample()))
         assertNull(callBadgeText(null))
+    }
+
+    @Test
+    fun `camera frames are read from the video media-source and a still count means a stopped camera`() {
+        val pub = publisher + RawStat("ms1", "media-source", mapOf("kind" to "video", "frames" to 1234L)) +
+            RawStat("ms2", "media-source", mapOf("kind" to "audio", "frames" to 99L))
+        assertEquals(1234L, WebRtcStats.sample(pub, subscriber).sourceFrames)
+        assertNull(WebRtcStats.sample(publisher, subscriber).sourceFrames)
+
+        fun s(vararg f: Long?) = f.map { StatsSample(sourceFrames = it) }
+        assertTrue(app.vaultchat.domain.call.CameraStall.stalled(s(90, 120, 120, 120)))
+        assertFalse(app.vaultchat.domain.call.CameraStall.stalled(s(120, 120, 150)))
+        assertFalse("too few samples", app.vaultchat.domain.call.CameraStall.stalled(s(120, 120)))
+        assertFalse("never started", app.vaultchat.domain.call.CameraStall.stalled(s(0, 0, 0)))
+        assertFalse("not reported", app.vaultchat.domain.call.CameraStall.stalled(s(null, null, null)))
     }
 }
