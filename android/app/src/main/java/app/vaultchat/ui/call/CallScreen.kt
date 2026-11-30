@@ -119,6 +119,7 @@ import app.vaultchat.platform.call.AudioOutput
 import app.vaultchat.domain.connection.ConnResult
 import app.vaultchat.VaultChatApplication
 import app.vaultchat.domain.call.StatsSample
+import app.vaultchat.domain.call.callBadgeText
 import app.vaultchat.BuildConfig
 import app.vaultchat.domain.call.CallEndReason
 import app.vaultchat.domain.call.CallKind
@@ -575,7 +576,7 @@ fun CallScreen(
                                 phase = phase,
                                 onMinimize = onMinimize,
                                 onChat = onOpenChat?.takeIf { state.phase in setOf(CallPhase.ACTIVE, CallPhase.RECONNECTING, CallPhase.CONNECTING) },
-                                resolution = resolutionText(liveStats),
+                                resolution = callBadgeText(liveStats),
                                 quality = quality,
                             )
                             if (peerMuted) {
@@ -778,12 +779,6 @@ private val RefError = Color(0xFFC81E1E)
 private val RefSuccess = VaultGreen.Sage
 private val RefWarning = Color(0xFFE0A33A)
 
-/** "720p · 30 fps" of the video being received, from the call statistics; null until known. */
-private fun resolutionText(s: StatsSample?): String? {
-    val h = s?.recvHeight ?: return null
-    val fps = s.recvFps
-    return if (fps != null) "${h}p · ${fps.roundToInt()} fps" else "${h}p"
-}
 
 /** Header: minimise, the other person's name with the time and connection, and the live resolution. */
 @Composable

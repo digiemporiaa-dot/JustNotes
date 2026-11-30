@@ -144,3 +144,18 @@ class CallStatsAggregator {
 
     private fun round1(v: Double): Double = (v * 10).roundToInt() / 10.0
 }
+
+/**
+ * The live badge at the top of a video call (owner 2026-11-30: show the latency on screen): received
+ * resolution and frame rate, then the round-trip time of the connection in use, e.g. "720p · 30 fps · 45 ms".
+ * The round trip is this phone ↔ the media server and back (candidate-pair stats), not phone to phone.
+ * Null until the statistics know at least one of them.
+ */
+fun callBadgeText(s: StatsSample?): String? {
+    if (s == null) return null
+    val parts = buildList {
+        s.recvHeight?.let { h -> add(s.recvFps?.let { "${h}p · ${it.roundToInt()} fps" } ?: "${h}p") }
+        s.rttMs?.let { add("${it.roundToInt()} ms") }
+    }
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+}

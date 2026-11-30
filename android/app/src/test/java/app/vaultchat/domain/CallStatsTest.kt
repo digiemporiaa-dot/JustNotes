@@ -4,6 +4,7 @@ import app.vaultchat.domain.call.CallStatsAggregator
 import app.vaultchat.domain.call.RawStat
 import app.vaultchat.domain.call.StatsSample
 import app.vaultchat.domain.call.WebRtcStats
+import app.vaultchat.domain.call.callBadgeText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -62,5 +63,15 @@ class CallStatsTest {
         assertEquals(1000, s["recvKbpsAvg"]) // 500 kB over 4 s
         assertEquals(100.0, s["qualityLimitedPct"])
         assertEquals("cpu", s["qualityLimitation"])
+    }
+
+    @Test
+    fun `the video call badge shows resolution, frame rate and latency`() {
+        assertEquals("720p · 30 fps · 45 ms", callBadgeText(StatsSample(recvHeight = 720, recvFps = 29.6, rttMs = 44.6)))
+        assertEquals("540p · 45 ms", callBadgeText(StatsSample(recvHeight = 540, rttMs = 45.0)))
+        assertEquals("120 ms", callBadgeText(StatsSample(rttMs = 120.2)))
+        assertEquals("720p · 30 fps", callBadgeText(StatsSample(recvHeight = 720, recvFps = 30.0)))
+        assertNull(callBadgeText(StatsSample()))
+        assertNull(callBadgeText(null))
     }
 }

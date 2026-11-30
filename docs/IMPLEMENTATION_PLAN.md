@@ -419,6 +419,13 @@ the deployed system.
 | **Bluetooth earbuds in voice and video calls** (owner 2026-11-26): the manifest lacked `BLUETOOTH_CONNECT` (and the pre-Android-12 `BLUETOOTH`), so LiveKit's audio switch could not see earbuds on Android 12+. Added both; the call screen asks for Bluetooth once after the microphone and, if granted mid-call, restarts the audio switch so the earbuds appear. `LiveKitMediaSession.audioOutputs` follows the switch's device list; with earbuds or a wired headset the speaker button shows the current output (earbuds' name / Phone / Speaker) and opens "Hear the call on" to pick one. Earbuds that connect mid-call take the call automatically. | Android built in CI; **requires verification on real phones with earbuds** | — |
 | **Quick hide, live notes, chat during a call** (owner 2026-11-26). Quick hide: `FaceDownWatcher` (gravity sensor, only while the app is in front) on the chat screens (chat list, chat, Map, pairing, snap viewer; never on a call or the camera) returns to the notes when the phone lies screen-down for 0.5 s; two Backs already lead from a chat to the notes. Tapping the phone's back is not available to apps, so it is not used. Live notes: realtime event `notes.changed` from `NoteService` (create, edit, delete, add/remove line) to the writer and their connections; the notes list refreshes and an open note takes new lines (and, on someone else's note, their edits) without replacing the user's own unsaved typing. Chat during a call: a "Chat" button on the call screen (voice: top right; video: next to minimise) minimises the call to the floating picture and opens that person's chat. | Backend typecheck, lint and tests pass locally (160; the sharing test checks the live signal reaches both people); Android built in CI; **not yet seen on the phones; backend redeploy needed for live notes** | — |
 
+
+### Latency on the video call screen (owner 2026-11-30)
+
+| Item | Status | Evidence |
+|---|---|---|
+| The badge at the top right of a video call shows the latency next to the received resolution: "720p · 30 fps · 45 ms" (`callBadgeText` in `domain/call/CallStats.kt`). The number is the round-trip time of the connection in use (WebRTC candidate-pair `currentRoundTripTime`), i.e. this phone ↔ the media server and back, not phone to phone; the full-stats overlay stays debug-only. It fades with the call controls like the badge did | Code written; unit test added (`CallStatsTest`); **CI and phone check pending** | — |
+
 ## Next task
 
 1. **Owner: first two-phone test** following `docs/PHONE_TEST_GUIDE.md` (no Firebase needed for it);
