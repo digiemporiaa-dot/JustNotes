@@ -161,7 +161,9 @@ class CallStatsAggregator {
 fun callBadgeText(s: StatsSample?): String? {
     if (s == null) return null
     val parts = buildList {
-        s.recvHeight?.let { h -> add(s.recvFps?.let { "${h}p · ${it.roundToInt()} fps" } ?: "${h}p") }
+        // "720p" names the short side: a phone held upright sends 720 x 1280, which is 720p, not "1280p".
+        val h = listOfNotNull(s.recvWidth, s.recvHeight).minOrNull()
+        h?.let { add(s.recvFps?.let { fps -> "${it}p · ${fps.roundToInt()} fps" } ?: "${it}p") }
         s.rttMs?.let { add("${it.roundToInt()} ms") }
     }
     return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")

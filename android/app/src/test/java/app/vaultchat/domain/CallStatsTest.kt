@@ -72,6 +72,8 @@ class CallStatsTest {
         assertEquals("540p · 45 ms", callBadgeText(StatsSample(recvHeight = 540, rttMs = 45.0)))
         assertEquals("120 ms", callBadgeText(StatsSample(rttMs = 120.2)))
         assertEquals("720p · 30 fps", callBadgeText(StatsSample(recvHeight = 720, recvFps = 30.0)))
+        assertEquals("portrait video is named by its short side", "720p · 25 fps · 26 ms", callBadgeText(StatsSample(recvWidth = 720, recvHeight = 1280, recvFps = 25.0, rttMs = 26.0)))
+        assertEquals("1080p · 30 fps", callBadgeText(StatsSample(recvWidth = 1920, recvHeight = 1080, recvFps = 30.0)))
         assertNull(callBadgeText(StatsSample()))
         assertNull(callBadgeText(null))
     }
