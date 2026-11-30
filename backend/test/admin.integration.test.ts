@@ -91,6 +91,24 @@ describe.skipIf(!TEST_DB_URL)("Admin Console (PostgreSQL)", () => {
     expect(res.body).not.toContain("<form");
   });
 
+  it("answers a bare 404 to anything that came through a reverse proxy, even with a valid session", async () => {
+    await createAdmin();
+    const { cookie } = await loginCookie();
+    for (const header of ["x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "forwarded"]) {
+      for (const url of ["/admin/login", "/admin/users", "/healthz"]) {
+        const res = await app.inject({ method: "GET", url, headers: { cookie, [header]: "203.0.113.7" } });
+        expect(res.statusCode, `${header} ${url}`).toBe(404);
+        expect(res.body).toBe("Not found");
+        expect(res.body).not.toContain("Admin");
+      }
+    }
+    const login = await app.inject({ method: "POST", url: "/admin/login", headers: { "x-forwarded-for": "203.0.113.7" }, payload: { username: "root", password: ADMIN_PASSWORD, totp: code() } });
+    expect(login.statusCode).toBe(404);
+    expect(login.headers["set-cookie"]).toBeUndefined();
+    // Through the tunnel (no proxy headers) it still works.
+    expect((await app.inject({ method: "GET", url: "/admin/users", headers: { cookie } })).statusCode).toBe(200);
+  });
+
   it("allows exactly one administrator", async () => {
     await createAdmin();
     await expect(adminService.createAdmin("other", ADMIN_PASSWORD, generateTotpSecret())).rejects.toThrow(/already exists/);

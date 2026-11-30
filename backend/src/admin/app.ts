@@ -52,6 +52,9 @@ const csrfBody = {
   properties: { csrf: { type: "string", maxLength: 100 } },
 } as const;
 
+/** Headers a reverse proxy adds; the SSH tunnel never sends them. */
+const PROXY_HEADERS = ["x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "forwarded"] as const;
+
 /**
  * The Admin Console (docs/05-admin-console.md). A separate Fastify instance on its own port, bound
  * to loopback and reached through an SSH tunnel. It cannot read messages, tokens or passwords.
@@ -68,6 +71,15 @@ export function buildAdminApp(deps: AdminAppDeps): FastifyInstance {
 
   app.register(cookie);
   app.register(formbody);
+
+  // Defence in depth (D-05): the console is only for the SSH tunnel. A request that came through a reverse
+  // proxy (Traefik always adds these headers) means the admin port was published by mistake — as happened on
+  // 2026-11-30, when the domain was routed to port 3001 — so it gets a bare 404 that does not reveal the console.
+  app.addHook("onRequest", async (request, reply) => {
+    if (PROXY_HEADERS.some((h) => request.headers[h] !== undefined)) {
+      return reply.status(404).header("Cache-Control", "no-store").type("text/plain; charset=utf-8").send("Not found");
+    }
+  });
 
   app.addHook("onSend", async (request, reply) => {
     reply.header("X-Request-Id", request.id);

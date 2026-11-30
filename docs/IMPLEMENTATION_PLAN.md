@@ -427,6 +427,20 @@ the deployed system.
 | The badge at the top right of a video call shows the latency next to the received resolution: "720p · 30 fps · 45 ms" (`callBadgeText` in `domain/call/CallStats.kt`). The number is the round-trip time of the connection in use (WebRTC candidate-pair `currentRoundTripTime`), i.e. this phone ↔ the media server and back, not phone to phone; the full-stats overlay stays debug-only. It fades with the call controls like the badge did | Built; v1002 (run 46488261169) uploaded to the server, HTTP 200, "Push: on"; **not yet seen on a phone** | `CallStatsTest` |
 | Frozen camera on a Samsung Galaxy Fold (owner 2026-11-30, with 1080p on: "fold unfold karte waqt video ruk jata hai, or normal bhi"). (1) `MainActivity` handles fold/unfold, rotation and density changes itself (`configChanges`) instead of being rebuilt, so the call screen and its video views stay as they are. (2) A stopped camera restarts itself: the camera's own frame count (`media-source` `frames`, counted before encoding, so not fooled by nobody watching) standing still over 3 samples (~4 s) while the camera is on in an active video call reopens the same camera at the same size (`CameraStall`, `MediaSession.restartCamera`, at most once per 10 s). Cause on the Fold not confirmed (no device log); advised the owner to set the admin cap back to 720p meanwhile | Built; CI run 46489748074 green; v1003 (run 46493388573) uploaded to the server, HTTP 200; **not yet tried on the Fold** | `CallControllerTest` (restart, cooldown, camera off), `CallStatsTest` (media-source, stall rule) |
 
+### Review follow-ups (owner 2026-11-30: "poora review karo pehle")
+
+Review of the whole repository: backend typecheck, lint and 160 tests pass locally against PostgreSQL 16; `npm audit --omit=dev` 0 vulnerabilities; Android CI green. Findings, in the owner's order:
+
+| Item | Status | Evidence |
+|---|---|---|
+| 1. Admin Console guard: requests that came through a reverse proxy get a bare 404 (docs/05) | Done locally; **needs CI and a backend redeploy** (the server deploys `main`) | `test/admin.integration.test.ts` (every proxy header, with a valid session, login refused, tunnel still works); 161 tests pass |
+| 2. Daily backup scheduled on the VPS | Not started | — |
+| 3. Coolify: secrets not passed at build time | Owner to untick "Available at Buildtime" | — |
+| 4. APK size (94 MB; phone build has no R8) | Not started | — |
+| 5. TURN over 443 for networks that only allow 443 (D-15) | Not started; only if a network fails | — |
+| 6. Split `CallScreen.kt`, `ChatScreen.kt`, `SnapCamera.kt` (1100–1500 lines) | Not started; with the UI/UX work | — |
+| 7–9. Admin title still "Vault Chat Admin"; base image pinned by tag, not digest; no UI tests | Not started | — |
+
 ## Next task
 
 1. **Owner: first two-phone test** following `docs/PHONE_TEST_GUIDE.md` (no Firebase needed for it);
