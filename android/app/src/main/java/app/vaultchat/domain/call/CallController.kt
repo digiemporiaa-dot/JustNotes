@@ -116,6 +116,8 @@ class CallController(
     /** The last few samples, for the quality recommendation. */
     private val recent = ArrayDeque<StatsSample>()
     private var lastCameraRestartMs: Long? = null
+    /** Automatic camera restarts in this call (sent with the diagnostics, so the Calls page shows them). */
+    private var cameraRestarts = 0
     private var startedAtMs: Long? = null
 
     /** Caller side: create the call, join the room while it rings. */
@@ -427,6 +429,7 @@ class CallController(
         val now = nowMs()
         lastCameraRestartMs?.let { if (now - it < CAMERA_RESTART_COOLDOWN_MS) return }
         lastCameraRestartMs = now
+        cameraRestarts++
         // The new camera starts counting from zero; judge it on its own samples.
         recent.clear()
         scope.launch { media.restartCamera() }
@@ -467,7 +470,7 @@ class CallController(
                         "endReason" to reason.name.lowercase(),
                         "durationSec" to durationSec,
                         "reconnects" to ended.reconnects,
-                    ) + quality,
+                    ) + (if (cameraRestarts > 0) mapOf("cameraRestarts" to cameraRestarts) else emptyMap()) + quality,
                 )
             }
         }

@@ -647,6 +647,16 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
         } else {
             fresh.stopCapture()
             fresh.dispose()
+            // The old camera is already unpublished: without this the call would go on with no camera at all
+            // (owner 2026-12-01: "camera band ho jata hai"). LiveKit's own camera track, as in publishOwnCamera.
+            try {
+                participant.setCameraEnabled(true)
+                _localVideo.value = participant.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Nothing more to try; the camera button can still turn it on again.
+            }
         }
         return published
     }

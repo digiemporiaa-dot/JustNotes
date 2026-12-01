@@ -516,5 +516,9 @@ class CallControllerTest {
         runCurrent()
         repeat(8) { tick() }
         assertEquals(2, media.cameraRestarts)
+
+        c.hangup()
+        runCurrent()
+        assertEquals("the Calls page shows how often the camera was restarted", 2, repo.diagnostics.single()["cameraRestarts"])
     }
 }
