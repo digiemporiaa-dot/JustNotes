@@ -34,6 +34,8 @@ data class StatsSample(
      * any encoding, so it keeps counting when nobody watches; null where the phone does not report it.
      */
     val sourceFrames: Long? = null,
+    /** Video frames this phone has encoded so far, all layers (outbound-rtp); null where not reported. */
+    val framesEncoded: Long? = null,
 )
 
 /** Reads the standard WebRTC stats types (inbound-rtp, outbound-rtp, candidate-pair, local-candidate). */
@@ -75,6 +77,8 @@ object WebRtcStats {
             availableOutgoingBitrate = pairs.firstNotNullOfOrNull { it.num("availableOutgoingBitrate") },
             sourceFrames = publisher.filter { it.type == "media-source" && it.kind() == "video" }
                 .mapNotNull { it.num("frames")?.toLong() }.takeIf { it.isNotEmpty() }?.sum(),
+            framesEncoded = publisher.filter { it.type == "outbound-rtp" && it.kind() == "video" }
+                .mapNotNull { it.num("framesEncoded")?.toLong() }.takeIf { it.isNotEmpty() }?.sum(),
         )
     }
 

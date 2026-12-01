@@ -80,16 +80,23 @@ class CallStatsTest {
 
     @Test
     fun `camera frames are read from the video media-source and a still count means a stopped camera`() {
-        val pub = publisher + RawStat("ms1", "media-source", mapOf("kind" to "video", "frames" to 1234L)) +
+        val pub = publisher.map { if (it.id == "o2") it.copy(members = it.members + ("framesEncoded" to 500L)) else if (it.id == "o1") it.copy(members = it.members + ("framesEncoded" to 300L)) else it } +
+            RawStat("ms1", "media-source", mapOf("kind" to "video", "frames" to 1234L)) +
             RawStat("ms2", "media-source", mapOf("kind" to "audio", "frames" to 99L))
         assertEquals(1234L, WebRtcStats.sample(pub, subscriber).sourceFrames)
+        assertEquals("all simulcast layers", 800L, WebRtcStats.sample(pub, subscriber).framesEncoded)
         assertNull(WebRtcStats.sample(publisher, subscriber).sourceFrames)
+        assertNull(WebRtcStats.sample(publisher, subscriber).framesEncoded)
 
-        fun s(vararg f: Long?) = f.map { StatsSample(sourceFrames = it) }
-        assertTrue(app.vaultchat.domain.call.CameraStall.stalled(s(90, 120, 120, 120)))
-        assertFalse(app.vaultchat.domain.call.CameraStall.stalled(s(120, 120, 150)))
-        assertFalse("too few samples", app.vaultchat.domain.call.CameraStall.stalled(s(120, 120)))
-        assertFalse("never started", app.vaultchat.domain.call.CameraStall.stalled(s(0, 0, 0)))
-        assertFalse("not reported", app.vaultchat.domain.call.CameraStall.stalled(s(null, null, null)))
+        fun s(vararg f: Pair<Long?, Long?>) = f.map { StatsSample(sourceFrames = it.first, framesEncoded = it.second) }
+        val stall = app.vaultchat.domain.call.CameraStall
+        assertTrue("both still", stall.stalled(s(90L to 80L, 120L to 110L, 120L to 110L, 120L to 110L)))
+        assertFalse("camera moving", stall.stalled(s(120L to 110L, 120L to 110L, 150L to 110L)))
+        assertFalse("source count stuck but encoding goes on (v1003 false restart)", stall.stalled(s(120L to 100L, 120L to 130L, 120L to 160L)))
+        assertFalse("encoding paused (nobody watching) but the camera goes on", stall.stalled(s(100L to 50L, 130L to 50L, 160L to 50L)))
+        assertFalse("too few samples", stall.stalled(s(120L to 1L, 120L to 1L)))
+        assertFalse("never started", stall.stalled(s(0L to 0L, 0L to 0L, 0L to 0L)))
+        assertFalse("not reported", stall.stalled(s(null to null, null to null, null to null)))
+        assertFalse("encoded count not reported", stall.stalled(s(120L to null, 120L to null, 120L to null)))
     }
 }

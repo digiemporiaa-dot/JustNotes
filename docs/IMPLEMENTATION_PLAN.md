@@ -431,7 +431,7 @@ the deployed system.
 
 | Item | Status | Evidence |
 |---|---|---|
-| Cause not yet known (which version, phone and what the other side sees still to be confirmed). Fixed meanwhile: (1) a camera republish (quality change, automatic restart) unpublished the old camera before publishing the new one, so a failed publish left the call with no camera; it now falls back to LiveKit's own camera track, as the first publish does. (2) The call diagnostics carry `cameraRestarts` when the automatic restart ran, so the Admin Console Calls page shows whether it fired | Code written; unit test (`CallControllerTest`); **CI, APK and phone check pending** | — |
+| Cause not yet known (which version, phone and what the other side sees still to be confirmed). Fixed meanwhile: (1) a camera republish (quality change, automatic restart) unpublished the old camera before publishing the new one, so a failed publish left the call with no camera; it now falls back to LiveKit's own camera track, as the first publish does. (2) The call diagnostics carry `cameraRestarts` when the automatic restart ran, so the Admin Console Calls page shows whether it fired. (3) The owner then reported the own video going black **on both phones** (not only the Fold), which points at the v1003 automatic restart firing when it should not; a restart now needs the encoded-frame count (outbound-rtp `framesEncoded`) to stand still too, not only the camera's source count | Code written; unit test (`CallControllerTest`); **CI, APK and phone check pending** | — |
 
 ### Review follow-ups (owner 2026-11-30: "poora review karo pehle")
 

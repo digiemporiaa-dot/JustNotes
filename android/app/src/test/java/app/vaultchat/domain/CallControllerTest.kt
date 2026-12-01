@@ -491,17 +491,17 @@ class CallControllerTest {
         val c = controller()
         c.startOutgoing("conn", CallKind.VIDEO, "bob")
         runCurrent()
-        media.nextStats = StatsSample(sourceFrames = 100)
+        media.nextStats = StatsSample(sourceFrames = 100, framesEncoded = 90)
         media.events.emit(MediaEvent.RemoteJoined)
         runCurrent()
         fun tick() { advanceTimeBy(CallController.STATS_INTERVAL_MS); runCurrent() }
 
         // Frames keep coming: nothing happens.
-        for (f in listOf(160L, 220L, 280L)) { media.nextStats = StatsSample(sourceFrames = f); tick() }
+        for (f in listOf(160L, 220L, 280L)) { media.nextStats = StatsSample(sourceFrames = f, framesEncoded = f - 10); tick() }
         assertEquals(0, media.cameraRestarts)
 
         // The camera stops: restarted once three samples agree.
-        media.nextStats = StatsSample(sourceFrames = 400)
+        media.nextStats = StatsSample(sourceFrames = 400, framesEncoded = 390)
         repeat(3) { tick() }
         assertEquals(1, media.cameraRestarts)
 
