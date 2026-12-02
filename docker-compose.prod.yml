@@ -59,10 +59,13 @@ services:
       APP_UPLOAD_TOKEN: ${APP_UPLOAD_TOKEN:-}
       # Snaps (D-27): files wait here until opened (then deleted) or for at most 24 h. Not backed up.
       SNAPS_DIR: /snaps
+      # Call recordings (D-33, provisional/testing): audio files, kept 7 days then deleted. Not backed up.
+      RECORDINGS_DIR: /recordings
     volumes:
       - vaultchat-backups:/backups:ro
       - vaultchat-app-updates:/app-updates
       - vaultchat-snaps:/snaps
+      - vaultchat-recordings:/recordings
       # Secret files placed on the VPS by hand (never in git), readable by the container's user
       # (uid 1000): chown 1000 <file> && chmod 400 <file>. Empty directory = push disabled.
       - /opt/vaultchat/secrets:/run/secrets/vaultchat:ro
@@ -173,6 +176,7 @@ volumes:
   vaultchat-backups:
   vaultchat-app-updates:
   vaultchat-snaps:
+  vaultchat-recordings:
 
 networks:
   # Coolify's shared network, where its PostgreSQL resource lives (created by Coolify; `docker

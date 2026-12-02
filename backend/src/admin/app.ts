@@ -12,6 +12,7 @@ import type { Database } from "../db/database.js";
 import { AppError } from "../errors.js";
 import { audit } from "../auth/audit.js";
 import type { AuthService } from "../auth/service.js";
+import type { RecordingService } from "../recordings/service.js";
 import { MAX_USERS } from "../auth/service.js";
 import { safeEqual } from "../auth/tokens.js";
 import { proxyNetworkGuard } from "./network.js";
@@ -35,6 +36,8 @@ export interface AdminAppDeps {
   settings?: SettingsService;
   /** Location sharing (D-06): shown per user; each view of a point is audited. */
   location?: LocationService;
+  /** Call recordings (D-33, provisional/testing): listed and streamed to the admin. */
+  recordings?: RecordingService;
   logger?: FastifyServerOptions["logger"];
 }
 
@@ -93,9 +96,11 @@ export function buildAdminApp(deps: AdminAppDeps): FastifyInstance {
     reply.header("Referrer-Policy", "no-referrer");
     // Only the location page may show a map, framed from openstreetmap.org (owner decision 2026-11-03).
     const map = request.routeOptions.url === "/admin/users/:id/location" ? " frame-src https://www.openstreetmap.org;" : "";
+    // Only the recordings page plays audio, served from this same origin (D-33).
+    const audio = request.routeOptions.url === "/admin/recordings" ? " media-src 'self';" : "";
     reply.header(
       "Content-Security-Policy",
-      `default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none';${map}`,
+      `default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none';${map}${audio}`,
     );
   });
 
@@ -537,6 +542,28 @@ export function buildAdminApp(deps: AdminAppDeps): FastifyInstance {
       <p class="muted">Call records and quality summaries are deleted 24 hours after the call (D-12). Numbers only: no media, no IP addresses.</p>
       <table><thead><tr><th>Started</th><th>Who</th><th>Kind</th><th>Outcome</th><th>Connected for</th><th>Quality (per phone)</th></tr></thead>
       <tbody>${rows.join("") || `<tr><td colspan="6" class="muted">No calls in the last 24 hours.</td></tr>`}</tbody></table>`, nav(request)));
+  });
+
+  const { recordings } = deps;
+  app.get("/admin/recordings", { preHandler: requireAdmin }, async (request, reply) => {
+    if (!recordings) return html(reply, page("Recordings", `<h1>Recordings</h1><p class="muted">Call recording is not configured (RECORDINGS_DIR unset).</p>`, nav(request)));
+    const rows = (await recordings.recent()).map((r) => {
+      const dur = r.durationSec != null ? `${Math.floor(r.durationSec / 60)}:${String(r.durationSec % 60).padStart(2, "0")}` : "\u2014";
+      const mb = (r.sizeBytes / 1_000_000).toFixed(1);
+      return `<tr><td>${fmt(r.createdAt)}</td><td>${esc(r.uploader.username)} \u2194 ${esc(r.peer.username)}</td><td>${esc(r.kind)}</td><td>${dur}</td><td>${mb} MB</td>
+        <td><audio controls preload="none" src="/admin/recordings/${esc(r.id)}/audio"></audio> \u00b7 <a href="/admin/recordings/${esc(r.id)}/audio" download>download</a></td></tr>`;
+    });
+    return html(reply, page("Recordings", `<h1>Call recordings</h1>
+      <p class="muted">Audio only (D-33, testing). Recorded on a participant's phone with both people shown a recording banner. Deleted after 7 days. Audio is never in the database or backups.</p>
+      <table><thead><tr><th>When</th><th>Between</th><th>Kind</th><th>Length</th><th>Size</th><th>Audio</th></tr></thead>
+      <tbody>${rows.join("") || `<tr><td colspan="6" class="muted">No recordings in the last 7 days.</td></tr>`}</tbody></table>`, nav(request)));
+  });
+
+  app.get<{ Params: { id: string } }>("/admin/recordings/:id/audio", { preHandler: requireAdmin, schema: { params: idParams } }, async (request, reply) => {
+    const file = recordings ? await recordings.open(request.params.id) : null;
+    if (!file) return html(reply, page("Not found", "<p>Recording not found.</p>", nav(request)), 404);
+    reply.header("Content-Type", "audio/mp4").header("Content-Length", String(file.sizeBytes)).header("Content-Disposition", `attachment; filename="recording-${request.params.id}.m4a"`);
+    return reply.send(file.stream);
   });
 
   return app;
