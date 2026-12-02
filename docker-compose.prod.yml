@@ -164,6 +164,9 @@ services:
     image: redis:7.4-alpine   # pinned; internal only, not published
     restart: unless-stopped
     <<: *hardening
+    # Start as the image's own `redis` user. As root, the image's entrypoint chowns /data and switches user,
+    # which cap_drop ALL + no-new-privileges forbid, so the container exited at once (2026-12-02, exit 127).
+    user: redis
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     networks: [default]
     logging: *logging
