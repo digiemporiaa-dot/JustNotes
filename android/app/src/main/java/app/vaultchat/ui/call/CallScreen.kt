@@ -132,9 +132,9 @@ import app.vaultchat.ui.permissions.PermissionPreferences
 import app.vaultchat.ui.permissions.openAppSettings
 import app.vaultchat.ui.permissions.rememberPermissionRequest
 import android.content.Context
-import android.content.ContextWrapper
 import android.view.WindowManager
 import androidx.compose.runtime.saveable.rememberSaveable
+import app.vaultchat.ui.components.findActivity
 
 /**
  * The call screen: outgoing ringing, incoming ringing, connecting, active and ended states.
@@ -758,14 +758,6 @@ private const val CONTROLS_HIDE_MS = 4_000L
 /** The front camera's light in a video call: warm white. */
 private val CallGlow = Color(0xFFFFF6E8)
 
-private fun Context.findActivity(): Activity? {
-    var c: Context? = this
-    while (c is ContextWrapper) {
-        if (c is Activity) return c
-        c = c.baseContext
-    }
-    return null
-}
 
 // The reference video-call layout (active_video_call.html, 2026-11-20) in the app's dark greens (owner,
 // 2026-11-20: "core app ke green UI mein"); red stays for ending the call.

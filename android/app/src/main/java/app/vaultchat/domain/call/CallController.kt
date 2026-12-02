@@ -2,6 +2,7 @@ package app.vaultchat.domain.call
 
 import app.vaultchat.domain.realtime.RealtimeSignal
 import app.vaultchat.domain.realtime.RealtimeSignals
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelChildren
@@ -11,6 +12,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -126,7 +128,13 @@ class CallController(
         scope.launch {
             when (val r = repo.start(connectionId, kind)) {
                 is CallResult.Ok -> {
-                    _state.update { it.copy(callId = r.value.callId, phase = CallPhase.RINGING_OUT) }
+                    // Hung up while the call was being created (no call id yet, so the server was not told):
+                    // cancel it now instead of letting it ring the other phone (audit 2026-12-02).
+                    val before = _state.getAndUpdate { if (it.phase == CallPhase.ENDED) it else it.copy(callId = r.value.callId, phase = CallPhase.RINGING_OUT) }
+                    if (before.phase == CallPhase.ENDED) {
+                        repo.cancel(r.value.callId)
+                        return@launch
+                    }
                     listenToMedia()
                     if (!joinMedia(r.value, kind)) return@launch
                     pollStatus()
@@ -235,6 +243,8 @@ class CallController(
                 try {
                     val fixed = wanted.capture
                     if (fixed != null) media.setVideoQuality(fixed, forced = true) else media.setVideoQuality(media.autoQuality, forced = false)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                     // The camera could not restart at that size; the call goes on as it was.
                 }
@@ -252,6 +262,8 @@ class CallController(
                 val s = _state.value
                 try {
                     if (microphone) media.setMicrophoneEnabled(s.micOn) else media.setCameraEnabled(s.cameraOn)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                     // Not connected yet, or the device refused: connect() applies the wish later.
                 }
@@ -273,6 +285,8 @@ class CallController(
         scope.launch {
             try {
                 media.requestPeerSwitchCamera()
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 // Nothing reaches the peer if the connection is down; the button simply does nothing.
             }
@@ -295,6 +309,8 @@ class CallController(
         scope.launch {
             try {
                 media.requestPeerCameraZoom(z)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 // Nothing reaches the peer if the connection is down; the choice simply does nothing.
             }
@@ -320,6 +336,8 @@ class CallController(
         media.connect(join.livekitUrl, join.livekitToken, video = kind == CallKind.VIDEO, micOn = _state.value.micOn, cameraOn = _state.value.cameraOn)
         media.setSpeakerphone(_state.value.speakerOn)
         true
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: Exception) {
         finish(CallEndReason.FAILED, notifyServer = true, serverReason = "error")
         false

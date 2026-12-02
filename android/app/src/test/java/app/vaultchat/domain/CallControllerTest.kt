@@ -35,7 +35,12 @@ class FakeCallRepo : CallRepository {
     val calls = mutableListOf<String>()
     val diagnostics = mutableListOf<Map<String, Any?>>()
 
-    override suspend fun start(connectionId: String, kind: CallKind) = startResult.also { calls += "start" }
+    /** When set, start() waits for it, like a slow network while the call is being created. */
+    var startGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+    override suspend fun start(connectionId: String, kind: CallKind): CallResult<JoinInfo> {
+        startGate?.await()
+        return startResult.also { calls += "start" }
+    }
     override suspend fun current() = CallResult.Ok(null)
     override suspend fun get(callId: String) = CallResult.Ok(CallInfo(callId, CallKind.VIDEO, status, true, "bob")).also { calls += "get" }
     override suspend fun accept(callId: String) = CallResult.Ok(JoinInfo(callId, "wss://lk", "tok", 45)).also { calls += "accept" }
@@ -520,5 +525,26 @@ class CallControllerTest {
         c.hangup()
         runCurrent()
         assertEquals("the Calls page shows how often the camera was restarted", 2, repo.diagnostics.single()["cameraRestarts"])
+    }
+
+    @Test
+    fun `hanging up while the call is still being created cancels it on the server and never rings`() = runTest {
+        val c = controller()
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        repo.startGate = gate
+        c.startOutgoing("conn", CallKind.VIDEO, "bob")
+        runCurrent()
+        assertEquals(CallPhase.STARTING, c.state.value.phase)
+
+        c.hangup()
+        runCurrent()
+        assertEquals(CallPhase.ENDED, c.state.value.phase)
+
+        // The server answers after the hang-up: the call is cancelled, not brought back.
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(CallPhase.ENDED, c.state.value.phase)
+        assertEquals(listOf("start", "cancel"), repo.calls)
+        assertFalse("no media join for a call the person hung up", media.connected)
     }
 }

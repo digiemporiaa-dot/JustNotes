@@ -109,6 +109,23 @@ describe.skipIf(!TEST_DB_URL)("Admin Console (PostgreSQL)", () => {
     expect((await app.inject({ method: "GET", url: "/admin/users", headers: { cookie } })).statusCode).toBe(200);
   });
 
+  it("refuses other containers on the proxy network (TRUST_PROXY ranges) but not the tunnel", async () => {
+    const guarded = buildAdminApp({ config: { ...config, TRUST_PROXY: ["10.0.1.0/24"] }, prisma: database.prisma, database, auth, admin: adminService,
+      media: null, pushEnabled: false, realtime: new RealtimeHub(), settings: new SettingsService(database.prisma, defaultSettings(45), 0),
+      location: new LocationService(database.prisma), logger: false });
+    await guarded.ready();
+    try {
+      const container = await guarded.inject({ method: "GET", url: "/admin/login", remoteAddress: "10.0.1.9" });
+      expect(container.statusCode).toBe(404);
+      expect(container.body).toBe("Not found");
+      for (const tunnel of ["127.0.0.1", "10.0.1.1", "172.18.0.1"]) {
+        expect((await guarded.inject({ method: "GET", url: "/admin/login", remoteAddress: tunnel })).statusCode, tunnel).toBe(200);
+      }
+    } finally {
+      await guarded.close();
+    }
+  });
+
   it("allows exactly one administrator", async () => {
     await createAdmin();
     await expect(adminService.createAdmin("other", ADMIN_PASSWORD, generateTotpSecret())).rejects.toThrow(/already exists/);

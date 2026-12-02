@@ -3,10 +3,8 @@ import { authOf, requireUser } from "../auth/plugin.js";
 import type { AuthService } from "../auth/service.js";
 import type { CallService, CallView, JoinInfo } from "../calls/service.js";
 import type { MediaGateway } from "../calls/media.js";
+import { UUID, idParams, emptyBody } from "./schemas.js";
 
-const UUID = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
-const idParams = { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string", pattern: UUID } } } as const;
-const emptyBody = { type: "object", additionalProperties: false, properties: {} } as const;
 
 const joinSchema = {
   type: "object",

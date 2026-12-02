@@ -14,6 +14,10 @@ import { PrismaDatabase } from "../src/db/database.js";
 import { PushService, type PushTransport } from "../src/push/service.js";
 import { RealtimeHub } from "../src/realtime/hub.js";
 import { defaultSettings, SettingsService } from "../src/settings/service.js";
+import { LocationService } from "../src/location/service.js";
+import { NoteService } from "../src/notes/service.js";
+import { ProfileService } from "../src/profile/service.js";
+import { SnapService } from "../src/snaps/service.js";
 import { captureLogs, resetDatabase, TEST_DB_URL, testConfig } from "./helpers.js";
 
 /**
@@ -67,18 +71,25 @@ describe.skipIf(!TEST_DB_URL)("security (PostgreSQL)", () => {
     const captured = captureLogs(config);
     logs = captured.lines;
     const push = new PushService(database.prisma, pushTransport);
+    const hub = new RealtimeHub();
+    const chat = new ChatService(database.prisma, undefined, push);
     app = buildApp({
       config,
       database: { checkReadiness: database.checkReadiness.bind(database), close: async () => {} },
       auth,
       connections: new ConnectionService(database.prisma),
       calls: new CallService(database.prisma, media, 45, undefined, push),
-      chat: new ChatService(database.prisma, undefined, push),
+      chat,
       media,
       push,
-      realtime: { hub: new RealtimeHub() },
+      realtime: { hub },
       settings: new SettingsService(database.prisma, defaultSettings(45)),
       updates: { store: new AppUpdateStore(tmpdir()), uploadToken: "test-only-upload-token-0123456789abcdef" },
+      // Every feature area, as in server.ts, so the checks below cover all of their routes (audit 2026-12-02).
+      location: new LocationService(database.prisma),
+      snaps: new SnapService(database.prisma, tmpdir(), undefined, push, hub),
+      notes: new NoteService(database.prisma, hub),
+      profile: new ProfileService(database.prisma, chat),
       logger: captured.logger,
     });
     routes = [];
@@ -97,8 +108,12 @@ describe.skipIf(!TEST_DB_URL)("security (PostgreSQL)", () => {
   it("every API route except login, refresh and the version check refuses anonymous and malformed credentials", async () => {
     // Guard against a vacuous pass: the inventory must include every feature area.
     const names = routes.map((r) => `${r.method} ${r.url}`);
-    expect(names.length).toBeGreaterThanOrEqual(25);
-    for (const must of ["GET /api/v1/me", "POST /api/v1/connection-qr", "POST /api/v1/calls", "POST /api/v1/conversations/:id/messages", "PUT /api/v1/devices/push-token", "GET /api/v1/ws"]) {
+    expect(names.length).toBeGreaterThanOrEqual(40);
+    for (const must of [
+      "GET /api/v1/me", "POST /api/v1/connection-qr", "POST /api/v1/calls", "POST /api/v1/conversations/:id/messages",
+      "PUT /api/v1/devices/push-token", "GET /api/v1/ws", "GET /api/v1/location-sharing", "GET /api/v1/snaps",
+      "GET /api/v1/notes", "PUT /api/v1/me/avatar",
+    ]) {
       expect(names).toContain(must);
     }
 
@@ -110,6 +125,14 @@ describe.skipIf(!TEST_DB_URL)("security (PostgreSQL)", () => {
         expect({ route: `${method} ${url}`, status: r.statusCode }).toEqual({ route: `${method} ${url}`, status: 401 });
       }
     }
+  });
+
+  it("routes without a limit of their own still have a per-IP ceiling (600 a minute)", async () => {
+    const hit = () => app.inject({ method: "GET", url: "/api/v1/me", headers: { authorization: "Bearer vca_not-a-real-token-000000" }, remoteAddress: "198.51.100.7" });
+    for (let i = 0; i < 600; i++) expect((await hit()).statusCode).toBe(401);
+    const limited = await hit();
+    expect(limited.statusCode).toBe(429);
+    expect(limited.json().error.code).toBe("RATE_LIMITED");
   });
 
   it("a session that must change its password can use nothing else", async () => {

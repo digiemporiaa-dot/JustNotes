@@ -1,8 +1,5 @@
 package app.vaultchat.ui.home
 
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.geometry.Offset
 import android.Manifest
 import android.annotation.SuppressLint
 import android.os.Build
@@ -23,7 +20,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.draw.clip
 import app.vaultchat.ui.components.SkeletonRow
 import app.vaultchat.ui.components.UnreadBadge
 import app.vaultchat.ui.components.VaultIconButton
@@ -34,11 +30,9 @@ import app.vaultchat.ui.theme.Spacing
 import app.vaultchat.ui.theme.panel
 import app.vaultchat.ui.theme.screenBackground
 import app.vaultchat.ui.components.SegmentedSwitch
-import app.vaultchat.ui.components.pressScale
 import app.vaultchat.ui.components.staggeredAppear
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -55,15 +49,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -78,14 +69,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import app.vaultchat.ui.components.AppIcons
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.AlertDialog
@@ -94,7 +83,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -118,6 +106,8 @@ import app.vaultchat.ui.components.InitialsAvatar
 import app.vaultchat.ui.components.PrimaryButton
 import app.vaultchat.ui.components.StatusBanner
 import app.vaultchat.ui.profile.MyAvatarButton
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 
 /**
  * Home: the chat list (D-21: one row per connected person). Calls start from a chat's header.
@@ -274,14 +264,6 @@ private fun Header(listState: LazyListState, searching: Boolean, onSearch: () ->
         )
         // The user's own avatar; tapping it picks a built-in one (D-32, owner 2026-11-23).
         MyAvatarButton(modifier = Modifier.padding(end = Spacing.xs), onChangePassword = onChangePassword)
-    }
-}
-
-/** A tonal circle holding one icon. */
-@Composable
-fun RoundIconButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Box(modifier = modifier.padding(4.dp).size(44.dp).panel(CircleShape), contentAlignment = Alignment.Center) {
-        IconButton(onClick = onClick) { content() }
     }
 }
 

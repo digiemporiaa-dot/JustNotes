@@ -14,6 +14,7 @@ import { audit } from "../auth/audit.js";
 import type { AuthService } from "../auth/service.js";
 import { MAX_USERS } from "../auth/service.js";
 import { safeEqual } from "../auth/tokens.js";
+import { proxyNetworkGuard } from "./network.js";
 import { buildLoggerOptions } from "../logger.js";
 import { ADMIN_SESSION_POLICY, AdminLoginError, type AdminContext, type AdminService } from "./service.js";
 import { csrfField, esc, fmt, page } from "./views.js";
@@ -75,8 +76,11 @@ export function buildAdminApp(deps: AdminAppDeps): FastifyInstance {
   // Defence in depth (D-05): the console is only for the SSH tunnel. A request that came through a reverse
   // proxy (Traefik always adds these headers) means the admin port was published by mistake — as happened on
   // 2026-11-30, when the domain was routed to port 3001 — so it gets a bare 404 that does not reveal the console.
+  // Also refused: other containers on the shared proxy network (TRUST_PROXY ranges), which can reach port 3001
+  // directly without any proxy header (audit 2026-12-02). The tunnel arrives from loopback or the gateway.
+  const fromProxyNetwork = proxyNetworkGuard(config.TRUST_PROXY);
   app.addHook("onRequest", async (request, reply) => {
-    if (PROXY_HEADERS.some((h) => request.headers[h] !== undefined)) {
+    if (PROXY_HEADERS.some((h) => request.headers[h] !== undefined) || fromProxyNetwork(request.socket.remoteAddress)) {
       return reply.status(404).header("Cache-Control", "no-store").type("text/plain; charset=utf-8").send("Not found");
     }
   });

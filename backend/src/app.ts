@@ -31,6 +31,7 @@ import type { ProfileService } from "./profile/service.js";
 import type { NoteService } from "./notes/service.js";
 import type { SnapService } from "./snaps/service.js";
 import { AppError, appError } from "./errors.js";
+import { UserRateLimiter } from "./connections/service.js";
 
 export interface AppDeps {
   config: Config;
@@ -89,11 +90,20 @@ export function buildApp({ config, database, auth, connections, calls, chat, med
 
   if (auth) {
     app.register(async (api) => {
-      // Per-route limits only (in-memory store: a single backend instance, docs/02 ADR-07).
+      // Per-route limits (in-memory store: a single backend instance, docs/02 ADR-07).
       await api.register(rateLimit, {
         global: false,
         errorResponseBuilder: (_req, context) =>
           new AppError(429, "RATE_LIMITED", "Too many requests. Try again later.", undefined, Math.ceil(context.ttl / 1000)),
+      });
+      // Plus one per-IP ceiling for every route, checked BEFORE authentication (audit 2026-12-02): routes without a
+      // limit of their own had none, and per-route limits run after the route's own auth hook, so requests with a
+      // made-up token (each still a database lookup) were never counted. Its own counter: a second @fastify/rate-limit
+      // hook would mark the request as limited and switch the per-route limits off.
+      const ceiling = new UserRateLimiter(600, 60_000);
+      api.addHook("onRequest", async (request) => {
+        const wait = ceiling.take(request.ip, Date.now());
+        if (wait > 0) throw new AppError(429, "RATE_LIMITED", "Too many requests. Try again later.", undefined, wait);
       });
       if (settings) {
         // Apps send X-App-Version (their versionCode). Builds older than the admin's minimum are

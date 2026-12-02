@@ -433,6 +433,24 @@ the deployed system.
 |---|---|---|
 | Cause not yet known (which version, phone and what the other side sees still to be confirmed). Fixed meanwhile: (1) a camera republish (quality change, automatic restart) unpublished the old camera before publishing the new one, so a failed publish left the call with no camera; it now falls back to LiveKit's own camera track, as the first publish does. (2) The call diagnostics carry `cameraRestarts` when the automatic restart ran, so the Admin Console Calls page shows whether it fired. (3) The owner then reported the own video going black **on both phones** (not only the Fold), which points at the v1003 automatic restart firing when it should not; a restart now needs the encoded-frame count (outbound-rtp `framesEncoded`) to stand still too, not only the camera's source count. Also `cross-spawn` 7.1.2 (CI `npm audit` failed on GHSA-ghv9-86vm-4v8m) | Built; CI run 46700925414 green; v1004 (run 46704333934) on the server, HTTP 200; also carries the "720p" badge fix; **not yet tried on the phones** | `CallControllerTest`, `CallStatsTest` (both counts, the v1003 false-restart case) |
 
+### Code quality audit fixes (owner 2026-12-02: "fix krdo dono bugs aur quick wins")
+
+From `CODE_QUALITY_REPORT.md` (69/100 at 6bf0e12).
+
+| Item | Status | Evidence |
+|---|---|---|
+| Bug: hanging up while a call is still being created let it ring the other phone / come back. `startOutgoing` now cancels on the server when the call was ended meanwhile; `CallController` catches rethrow `CancellationException` | Done locally; **CI pending** | `CallControllerTest` (hang-up during start: `start`, `cancel`, no media join) |
+| Bug: snap photo decoded at full sensor size (50–200 MP) with no error handling. Capture capped near 12 MP (4000×3000, closest lower), the full frame is recycled after the upright copy, and a decode failure leaves the camera usable instead of crashing | Done locally; **CI and phone check pending** | — |
+| `CallService.end` updates only from the status it read and re-reads if it changed (an accept in between was stored as cancelled with a false missed call) | Done | Backend tests pass |
+| Security route inventory covers location, snaps, notes and profile (40+ routes) | Done | `security.integration.test.ts` |
+| A per-IP ceiling of 600 requests a minute on every API route, checked before authentication (per-route limits run after the route's auth hook, so made-up tokens were never counted; a second `@fastify/rate-limit` hook would switch the per-route limits off, so it has its own counter) | Done | New test: 600 × 401, then 429 |
+| Admin Console also refuses other containers on the proxy network (`TRUST_PROXY` ranges, except the network's gateway) | Done; **needs a backend redeploy** | `test/admin-network.test.ts`, admin integration test |
+| Sweeps never overlap (one run at a time); `snapSweep` cleared at shutdown | Done | — |
+| Index `messages_reply_to_id_idx` (partial) — migration `20261202060000_message_reply_index` | Done; **needs a backend redeploy** | Applied to the test database |
+| Shared `routes/schemas.ts` (UUID, idParams, emptyBody); one `findActivity`; dead composables removed (`LocationSettingsDialog`, settings rows, `RoundIconButton`) | Done | Typecheck, lint |
+| CI: refuses to skip database tests when `TEST_DATABASE_URL` is missing; Gradle wrapper validation; Dependabot (npm, Gradle, Actions, Docker); `.editorconfig`; `SNAPS_DIR` in `.env.example`; README and backend README status | Done | — |
+| Not done: Prettier/ktlint (would reformat most files in one change; left for a separate step), Gradle `distributionSha256Sum` (checksum host not reachable from here; wrapper validation added instead) | Open | — |
+
 ### Review follow-ups (owner 2026-11-30: "poora review karo pehle")
 
 Review of the whole repository: backend typecheck, lint and 160 tests pass locally against PostgreSQL 16; `npm audit --omit=dev` 0 vulnerabilities; Android CI green. Findings, in the owner's order:

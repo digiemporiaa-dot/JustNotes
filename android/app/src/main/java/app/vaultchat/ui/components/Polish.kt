@@ -27,7 +27,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,16 +38,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.vaultchat.ui.theme.Radii
-import app.vaultchat.ui.theme.panel
 import app.vaultchat.ui.theme.Sizes
 import app.vaultchat.ui.theme.Spacing
+import androidx.compose.runtime.getValue
 
 /**
  * Shared building blocks of the UI upgrade (docs/ui-upgrade): one look for icon buttons, badges, section
@@ -149,79 +145,6 @@ fun TypingDots(modifier: Modifier = Modifier, color: Color = MaterialTheme.color
             Box(Modifier.size(5.dp).alpha(a).background(color, CircleShape))
         }
     }
-}
-
-/** A small uppercase section heading for settings and grouped lists. */
-@Composable
-fun SectionHeader(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text.uppercase(),
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = 0.8.sp,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier.padding(start = Spacing.xl, end = Spacing.xl, top = Spacing.xxl, bottom = Spacing.sm).semantics { heading() },
-    )
-}
-
-/** A rounded group of settings rows, as one tonal card. */
-@Composable
-fun SettingsGroup(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Column(
-        modifier = modifier.fillMaxWidth().padding(horizontal = Spacing.screen).panel(RoundedCornerShape(Radii.card)),
-    ) { content() }
-}
-
-/**
- * One settings row: icon, title, optional description and a trailing element (value, chevron or switch).
- * Without [onClick] it is information only.
- */
-@Composable
-fun SettingsRow(
-    title: String,
-    modifier: Modifier = Modifier,
-    icon: ImageVector? = null,
-    description: String? = null,
-    enabled: Boolean = true,
-    onClick: (() -> Unit)? = null,
-    trailing: (@Composable () -> Unit)? = null,
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick) else Modifier)
-            .alpha(if (enabled) 1f else 0.45f)
-            .padding(horizontal = Spacing.lg, vertical = Spacing.md),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.lg),
-    ) {
-        if (icon != null) {
-            Box(
-                modifier = Modifier.size(34.dp).background(MaterialTheme.colorScheme.background, RoundedCornerShape(10.dp)),
-                contentAlignment = Alignment.Center,
-            ) { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(Sizes.iconSm + 2.dp)) }
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (description != null) {
-                Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        trailing?.invoke()
-    }
-}
-
-/** A thin divider inside a settings group, inset past the icon. */
-@Composable
-fun SettingsDivider() {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .padding(start = 66.dp)
-            .height(0.5.dp)
-            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
-    )
 }
 
 /** A grey placeholder chat row while the list loads, gently pulsing. */
