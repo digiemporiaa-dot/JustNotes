@@ -51,7 +51,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
       - name: Fixed test signing key (from secrets)
         env:
           KEYSTORE_B64: ${{ secrets.VAULTCHAT_TEST_KEYSTORE_B64 }}
