@@ -91,6 +91,41 @@ describe.skipIf(!TEST_DB_URL)("Admin Console (PostgreSQL)", () => {
     expect(res.body).not.toContain("<form");
   });
 
+  it("answers a bare 404 to anything that came through a reverse proxy, even with a valid session", async () => {
+    await createAdmin();
+    const { cookie } = await loginCookie();
+    for (const header of ["x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "forwarded"]) {
+      for (const url of ["/admin/login", "/admin/users", "/healthz"]) {
+        const res = await app.inject({ method: "GET", url, headers: { cookie, [header]: "203.0.113.7" } });
+        expect(res.statusCode, `${header} ${url}`).toBe(404);
+        expect(res.body).toBe("Not found");
+        expect(res.body).not.toContain("Admin");
+      }
+    }
+    const login = await app.inject({ method: "POST", url: "/admin/login", headers: { "x-forwarded-for": "203.0.113.7" }, payload: { username: "root", password: ADMIN_PASSWORD, totp: code() } });
+    expect(login.statusCode).toBe(404);
+    expect(login.headers["set-cookie"]).toBeUndefined();
+    // Through the tunnel (no proxy headers) it still works.
+    expect((await app.inject({ method: "GET", url: "/admin/users", headers: { cookie } })).statusCode).toBe(200);
+  });
+
+  it("refuses other containers on the proxy network (TRUST_PROXY ranges) but not the tunnel", async () => {
+    const guarded = buildAdminApp({ config: { ...config, TRUST_PROXY: ["10.0.1.0/24"] }, prisma: database.prisma, database, auth, admin: adminService,
+      media: null, pushEnabled: false, realtime: new RealtimeHub(), settings: new SettingsService(database.prisma, defaultSettings(45), 0),
+      location: new LocationService(database.prisma), logger: false });
+    await guarded.ready();
+    try {
+      const container = await guarded.inject({ method: "GET", url: "/admin/login", remoteAddress: "10.0.1.9" });
+      expect(container.statusCode).toBe(404);
+      expect(container.body).toBe("Not found");
+      for (const tunnel of ["127.0.0.1", "10.0.1.1", "172.18.0.1"]) {
+        expect((await guarded.inject({ method: "GET", url: "/admin/login", remoteAddress: tunnel })).statusCode, tunnel).toBe(200);
+      }
+    } finally {
+      await guarded.close();
+    }
+  });
+
   it("allows exactly one administrator", async () => {
     await createAdmin();
     await expect(adminService.createAdmin("other", ADMIN_PASSWORD, generateTotpSecret())).rejects.toThrow(/already exists/);

@@ -29,6 +29,13 @@ data class StatsSample(
     val protocol: String? = null,
     /** The sender's bandwidth estimate for this connection, bits per second (candidate-pair stats). */
     val availableOutgoingBitrate: Double? = null,
+    /**
+     * Frames the camera has delivered to this phone's video source so far ("media-source" stats), before
+     * any encoding, so it keeps counting when nobody watches; null where the phone does not report it.
+     */
+    val sourceFrames: Long? = null,
+    /** Video frames this phone has encoded so far, all layers (outbound-rtp); null where not reported. */
+    val framesEncoded: Long? = null,
 )
 
 /** Reads the standard WebRTC stats types (inbound-rtp, outbound-rtp, candidate-pair, local-candidate). */
@@ -68,6 +75,10 @@ object WebRtcStats {
             candidateType = local?.str("candidateType"),
             protocol = local?.str("protocol"),
             availableOutgoingBitrate = pairs.firstNotNullOfOrNull { it.num("availableOutgoingBitrate") },
+            sourceFrames = publisher.filter { it.type == "media-source" && it.kind() == "video" }
+                .mapNotNull { it.num("frames")?.toLong() }.takeIf { it.isNotEmpty() }?.sum(),
+            framesEncoded = publisher.filter { it.type == "outbound-rtp" && it.kind() == "video" }
+                .mapNotNull { it.num("framesEncoded")?.toLong() }.takeIf { it.isNotEmpty() }?.sum(),
         )
     }
 
@@ -143,4 +154,21 @@ class CallStatsAggregator {
     private fun List<Double>.averageOrNull(): Double? = if (isEmpty()) null else average()
 
     private fun round1(v: Double): Double = (v * 10).roundToInt() / 10.0
+}
+
+/**
+ * The live badge at the top of a video call (owner 2026-11-30: show the latency on screen): received
+ * resolution and frame rate, then the round-trip time of the connection in use, e.g. "720p · 30 fps · 45 ms".
+ * The round trip is this phone ↔ the media server and back (candidate-pair stats), not phone to phone.
+ * Null until the statistics know at least one of them.
+ */
+fun callBadgeText(s: StatsSample?): String? {
+    if (s == null) return null
+    val parts = buildList {
+        // "720p" names the short side: a phone held upright sends 720 x 1280, which is 720p, not "1280p".
+        val h = listOfNotNull(s.recvWidth, s.recvHeight).minOrNull()
+        h?.let { add(s.recvFps?.let { fps -> "${it}p · ${fps.roundToInt()} fps" } ?: "${it}p") }
+        s.rttMs?.let { add("${it.roundToInt()} ms") }
+    }
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }

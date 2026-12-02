@@ -5,14 +5,12 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.provider.Settings
-import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -20,7 +18,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -28,13 +25,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -51,7 +45,8 @@ import app.vaultchat.platform.location.LocationUi
 import app.vaultchat.ui.components.PrimaryButton
 import app.vaultchat.ui.permissions.openAppSettings
 import kotlinx.coroutines.launch
-import java.time.Instant
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 
 /**
  * Covers the app while location sharing is not on (owner decision D-06): the user reads what is shared
@@ -158,52 +153,3 @@ private fun ConsentPoints(points: List<String>) {
         points.forEach { Text("•  $it", style = MaterialTheme.typography.bodyMedium) }
     }
 }
-
-/** From the menu: what is shared, when it was last sent and seen, and the switch to turn it off. */
-@Composable
-fun LocationSettingsDialog(ui: LocationUi, sharing: LocationSharing, onDismiss: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    // What the user agreed to: fetched from the server, or the last copy fetched while offline.
-    var consent by remember { mutableStateOf(sharing.cachedConsent()) }
-    LaunchedEffect(Unit) { sharing.consent()?.let { consent = it } }
-    var confirmOff by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.location_settings_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
-                consent?.let { ConsentPoints(it.points) }
-                Text(stringResource(R.string.location_last_sent, ui.lastSentAt?.let { ago(it) } ?: "—"), style = MaterialTheme.typography.bodySmall)
-                Text(stringResource(R.string.location_last_viewed, ui.lastViewedByAdminAt?.let { ago(it) } ?: stringResource(R.string.location_never)), style = MaterialTheme.typography.bodySmall)
-                if (confirmOff) {
-                    Text(stringResource(R.string.location_off_warning), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-                }
-                if (failed) Text(stringResource(R.string.location_error_failed), color = MaterialTheme.colorScheme.error)
-                when {
-                    ui.sending -> Text(stringResource(R.string.location_indicator_sending), style = MaterialTheme.typography.bodySmall)
-                    ui.unavailable -> Text(stringResource(R.string.location_indicator_unavailable), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                    ui.sendError != null -> Text(stringResource(R.string.location_indicator_send_failed, ui.sendError), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                }
-                TextButton(onClick = { sharing.sendNow() }, enabled = !ui.sending) { Text(stringResource(R.string.location_send_now)) }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                if (!confirmOff) {
-                    confirmOff = true
-                } else {
-                    scope.launch {
-                        val ok = sharing.disable()
-                        failed = !ok
-                        if (ok) onDismiss()
-                    }
-                }
-            }) { Text(stringResource(if (confirmOff) R.string.location_turn_off_confirm else R.string.location_turn_off)) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) } },
-    )
-}
-
-private fun ago(at: Instant): String =
-    DateUtils.getRelativeTimeSpanString(at.toEpochMilli(), System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()

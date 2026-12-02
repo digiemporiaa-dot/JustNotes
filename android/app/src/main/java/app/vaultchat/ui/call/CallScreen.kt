@@ -119,6 +119,7 @@ import app.vaultchat.platform.call.AudioOutput
 import app.vaultchat.domain.connection.ConnResult
 import app.vaultchat.VaultChatApplication
 import app.vaultchat.domain.call.StatsSample
+import app.vaultchat.domain.call.callBadgeText
 import app.vaultchat.BuildConfig
 import app.vaultchat.domain.call.CallEndReason
 import app.vaultchat.domain.call.CallKind
@@ -131,9 +132,9 @@ import app.vaultchat.ui.permissions.PermissionPreferences
 import app.vaultchat.ui.permissions.openAppSettings
 import app.vaultchat.ui.permissions.rememberPermissionRequest
 import android.content.Context
-import android.content.ContextWrapper
 import android.view.WindowManager
 import androidx.compose.runtime.saveable.rememberSaveable
+import app.vaultchat.ui.components.findActivity
 
 /**
  * The call screen: outgoing ringing, incoming ringing, connecting, active and ended states.
@@ -516,6 +517,11 @@ fun CallScreen(
                     )
                 }
 
+                // Recording banner (D-33): always visible to BOTH people while the call is recorded (consent).
+                if (state.recording) {
+                    RecordingBanner(Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 8.dp))
+                }
+
                 // The other person's mute stays visible with the controls hidden too.
                 if (!controlsVisible && peerMuted) {
                     MutedPill(
@@ -575,7 +581,7 @@ fun CallScreen(
                                 phase = phase,
                                 onMinimize = onMinimize,
                                 onChat = onOpenChat?.takeIf { state.phase in setOf(CallPhase.ACTIVE, CallPhase.RECONNECTING, CallPhase.CONNECTING) },
-                                resolution = resolutionText(liveStats),
+                                resolution = callBadgeText(liveStats),
                                 quality = quality,
                             )
                             if (peerMuted) {
@@ -621,6 +627,12 @@ fun CallScreen(
                                             onClick = { dismiss(); viewModel.controller.toggleNoiseReduction() },
                                         )
                                     }
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(if (state.recording) R.string.call_record_stop else R.string.call_record)) },
+                                        enabled = state.phase == CallPhase.ACTIVE,
+                                        onClick = { dismiss(); viewModel.controller.toggleRecording() },
+                                    )
                                 },
                                 onMenuOpen = { switchMenuOpen = it },
                             )
@@ -739,6 +751,9 @@ fun CallScreen(
                                 output = outputButton,
                             noiseFilter = if (viewModel.controller.noiseReductionAvailable) state.noiseReduction else null,
                             onNoiseFilter = viewModel.controller::toggleNoiseReduction,
+                            recording = state.recording,
+                            onRecording = viewModel.controller::toggleRecording,
+                            recordingEnabled = state.phase == CallPhase.ACTIVE,
                             endLabel = stringResource(
                                 if (state.phase == CallPhase.STARTING || state.phase == CallPhase.RINGING_OUT) R.string.action_cancel else R.string.call_end,
                             ),
@@ -757,14 +772,6 @@ private const val CONTROLS_HIDE_MS = 4_000L
 /** The front camera's light in a video call: warm white. */
 private val CallGlow = Color(0xFFFFF6E8)
 
-private fun Context.findActivity(): Activity? {
-    var c: Context? = this
-    while (c is ContextWrapper) {
-        if (c is Activity) return c
-        c = c.baseContext
-    }
-    return null
-}
 
 // The reference video-call layout (active_video_call.html, 2026-11-20) in the app's dark greens (owner,
 // 2026-11-20: "core app ke green UI mein"); red stays for ending the call.
@@ -778,12 +785,6 @@ private val RefError = Color(0xFFC81E1E)
 private val RefSuccess = VaultGreen.Sage
 private val RefWarning = Color(0xFFE0A33A)
 
-/** "720p · 30 fps" of the video being received, from the call statistics; null until known. */
-private fun resolutionText(s: StatsSample?): String? {
-    val h = s?.recvHeight ?: return null
-    val fps = s.recvFps
-    return if (fps != null) "${h}p · ${fps.roundToInt()} fps" else "${h}p"
-}
 
 /** Header: minimise, the other person's name with the time and connection, and the live resolution. */
 @Composable
@@ -1173,6 +1174,25 @@ private fun MutedPill(text: String, modifier: Modifier = Modifier) {
     }
 }
 
+@Composable
+private fun RecordingBanner(modifier: Modifier = Modifier) {
+    // A gently pulsing red dot plus the word, so the other person always knows the call is being recorded.
+    val transition = rememberInfiniteTransition(label = "rec")
+    val alpha by transition.animateFloat(1f, 0.3f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "recdot")
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color.Black.copy(alpha = 0.65f))
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+    ) {
+        Box(Modifier.size(10.dp).graphicsLayer { this.alpha = alpha }.background(EndRed, CircleShape))
+        Spacer(Modifier.width(8.dp))
+        Text(stringResource(R.string.call_recording_banner), color = Color.White, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
 private val EndRed = Color(0xFFB3261E)
 private val AcceptGreen = VaultGreen.Pine
 private val Tonal = VaultGreen.Forest
@@ -1309,6 +1329,9 @@ private fun Controls(
     /** Null when the phone cannot run the noise filter. */
     noiseFilter: Boolean?,
     onNoiseFilter: () -> Unit,
+    recording: Boolean,
+    onRecording: () -> Unit,
+    recordingEnabled: Boolean,
     endLabel: String,
     onEnd: () -> Unit,
 ) {
@@ -1367,6 +1390,9 @@ private fun Controls(
             FilledTonalButton(onClick = onNoiseFilter) {
                 Text(stringResource(if (noiseFilter) R.string.call_noise_filter_on else R.string.call_noise_filter_off))
             }
+        }
+        FilledTonalButton(onClick = onRecording, enabled = recordingEnabled) {
+            Text(stringResource(if (recording) R.string.call_record_stop else R.string.call_record))
         }
         // End call is set apart and coloured so it is hard to hit by accident (docs/15 §4).
         Button(

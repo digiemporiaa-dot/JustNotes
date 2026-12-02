@@ -176,19 +176,25 @@ export class CallService {
 
   /** Either participant hangs up. Idempotent: ending an already-ended call is a no-op. */
   async end(userId: string, callId: string, reason: EndReason): Promise<void> {
-    const call = await this.prisma.call.findUnique({ where: { id: callId } });
-    if (!call || (call.callerUserId !== userId && call.calleeUserId !== userId)) throw appError(404, "NOT_FOUND");
-    if (!LIVE.includes(call.status as (typeof LIVE)[number])) return;
-    const updated = await this.prisma.call.updateMany({
-      where: { id: callId, status: { in: [...LIVE] } },
-      // Hanging up before the other side answered is a cancel/decline, not a completed call.
-      data: { status: call.status === "ringing" ? (call.callerUserId === userId ? "cancelled" : "declined") : "ended", endReason: reason, endedAt: this.now() },
-    });
-    if (updated.count === 1) {
-      this.changed(call);
-      await this.closeRoom(call);
-      // The caller hung up while it still rang: a missed call for the other person.
-      if (call.status === "ringing" && call.callerUserId === userId) this.missed(call);
+    // The new status depends on the status read (ringing → cancelled/declined, else ended), so the update only
+    // applies if the call is still in that status; if it changed meanwhile (e.g. accepted), read again
+    // (audit 2026-12-02: an accept between read and update was stored as cancelled with a false missed call).
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const call = await this.prisma.call.findUnique({ where: { id: callId } });
+      if (!call || (call.callerUserId !== userId && call.calleeUserId !== userId)) throw appError(404, "NOT_FOUND");
+      if (!LIVE.includes(call.status as (typeof LIVE)[number])) return;
+      const updated = await this.prisma.call.updateMany({
+        where: { id: callId, status: call.status },
+        // Hanging up before the other side answered is a cancel/decline, not a completed call.
+        data: { status: call.status === "ringing" ? (call.callerUserId === userId ? "cancelled" : "declined") : "ended", endReason: reason, endedAt: this.now() },
+      });
+      if (updated.count === 1) {
+        this.changed(call);
+        await this.closeRoom(call);
+        // The caller hung up while it still rang: a missed call for the other person.
+        if (call.status === "ringing" && call.callerUserId === userId) this.missed(call);
+        return;
+      }
     }
   }
 

@@ -560,6 +560,30 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
         }
     }
 
+    /** The size the camera was last published at (the user's pick or Auto), reused by [restartCamera]. */
+    private var publishedQuality: CaptureQuality? = null
+
+    /**
+     * Republishes the camera in use at the same size and facing (a fresh capture), for a camera that stopped
+     * delivering frames, e.g. when a foldable phone was folded or unfolded (owner 2026-11-30). Same lock as the
+     * front/back flip, so the two never run at once.
+     */
+    override suspend fun restartCamera(): Boolean {
+        if (!joined || !flipLock.tryLock()) return false
+        try {
+            val publication = room.localParticipant.getTrackPublication(Track.Source.CAMERA) ?: return false
+            val old = publication.track as? LocalVideoTrack ?: return false
+            if (publication.muted) return false
+            return republishCamera(old, publishedQuality ?: quality, forced = userPicked)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            return false
+        } finally {
+            flipLock.unlock()
+        }
+    }
+
     /** A size picked while the camera was off; applied when it is turned back on. */
     private var pending: Pair<CaptureQuality, Boolean>? = null
 
@@ -619,9 +643,20 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
         )
         if (published) {
             _localVideo.value = fresh
+            publishedQuality = quality
         } else {
             fresh.stopCapture()
             fresh.dispose()
+            // The old camera is already unpublished: without this the call would go on with no camera at all
+            // (owner 2026-12-01: "camera band ho jata hai"). LiveKit's own camera track, as in publishOwnCamera.
+            try {
+                participant.setCameraEnabled(true)
+                _localVideo.value = participant.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Nothing more to try; the camera button can still turn it on again.
+            }
         }
         return published
     }

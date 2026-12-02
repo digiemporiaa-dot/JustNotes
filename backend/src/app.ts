@@ -26,11 +26,14 @@ import { locationRoutes } from "./routes/location.js";
 import type { LocationService } from "./location/service.js";
 import { snapRoutes } from "./routes/snaps.js";
 import { noteRoutes } from "./routes/notes.js";
+import { recordingRoutes } from "./routes/recordings.js";
 import { profileRoutes } from "./routes/profile.js";
 import type { ProfileService } from "./profile/service.js";
 import type { NoteService } from "./notes/service.js";
+import type { RecordingService } from "./recordings/service.js";
 import type { SnapService } from "./snaps/service.js";
 import { AppError, appError } from "./errors.js";
+import { UserRateLimiter } from "./connections/service.js";
 
 export interface AppDeps {
   config: Config;
@@ -54,12 +57,14 @@ export interface AppDeps {
   /** Snaps (D-27). */
   snaps?: SnapService;
   notes?: NoteService;
+  /** Call recording (D-33, provisional/testing). */
+  recordings?: RecordingService;
   profile?: ProfileService;
   /** Overrides the logger (tests pass `false` or a capturing stream). */
   logger?: FastifyServerOptions["logger"];
 }
 
-export function buildApp({ config, database, auth, connections, calls, chat, media, push, realtime, settings, updates, location, snaps, notes, profile, logger }: AppDeps): FastifyInstance {
+export function buildApp({ config, database, auth, connections, calls, chat, media, push, realtime, settings, updates, location, snaps, notes, profile, recordings, logger }: AppDeps): FastifyInstance {
   const app = Fastify({
     logger: logger ?? buildLoggerOptions(config),
     // Client-supplied request IDs are not trusted; every request gets a fresh one.
@@ -89,11 +94,20 @@ export function buildApp({ config, database, auth, connections, calls, chat, med
 
   if (auth) {
     app.register(async (api) => {
-      // Per-route limits only (in-memory store: a single backend instance, docs/02 ADR-07).
+      // Per-route limits (in-memory store: a single backend instance, docs/02 ADR-07).
       await api.register(rateLimit, {
         global: false,
         errorResponseBuilder: (_req, context) =>
           new AppError(429, "RATE_LIMITED", "Too many requests. Try again later.", undefined, Math.ceil(context.ttl / 1000)),
+      });
+      // Plus one per-IP ceiling for every route, checked BEFORE authentication (audit 2026-12-02): routes without a
+      // limit of their own had none, and per-route limits run after the route's own auth hook, so requests with a
+      // made-up token (each still a database lookup) were never counted. Its own counter: a second @fastify/rate-limit
+      // hook would mark the request as limited and switch the per-route limits off.
+      const ceiling = new UserRateLimiter(600, 60_000);
+      api.addHook("onRequest", async (request) => {
+        const wait = ceiling.take(request.ip, Date.now());
+        if (wait > 0) throw new AppError(429, "RATE_LIMITED", "Too many requests. Try again later.", undefined, wait);
       });
       if (settings) {
         // Apps send X-App-Version (their versionCode). Builds older than the admin's minimum are
@@ -153,6 +167,7 @@ export function buildApp({ config, database, auth, connections, calls, chat, med
       if (updates) await api.register(appUpdateRoutes, { auth, ...updates });
       if (location) await api.register(locationRoutes, { auth, location });
       if (snaps) await api.register(snapRoutes, { auth, snaps });
+      if (recordings) await api.register(recordingRoutes, { auth, recordings });
       if (notes) await api.register(noteRoutes, { auth, notes });
       if (profile) await api.register(profileRoutes, { auth, profile });
       if (realtime) {
@@ -163,7 +178,7 @@ export function buildApp({ config, database, auth, connections, calls, chat, med
     }, { prefix: "/api/v1" });
   }
 
-  if (calls && media) app.register(livekitWebhookRoutes, { calls, media });
+  if (calls && media) app.register(livekitWebhookRoutes, { calls, media, ...(recordings ? { recordings } : {}) });
 
   app.addHook("onClose", async () => {
     await database.close();

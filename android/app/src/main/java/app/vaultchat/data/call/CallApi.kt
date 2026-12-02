@@ -86,6 +86,10 @@ class RemoteCallRepository(private val http: HttpJson, private val caller: Autho
         http.post<EndCallBody, Unit>("api/v1/calls/$callId/end", EndCallBody(reason), EndCallBody.serializer(), null, it)
     }.map { }
 
+    override suspend fun startRecording(callId: String): CallResult<Unit> = empty("api/v1/calls/$callId/recording/start")
+
+    override suspend fun stopRecording(callId: String): CallResult<Unit> = empty("api/v1/calls/$callId/recording/stop")
+
     override suspend fun diagnostics(callId: String, summary: Map<String, Any?>): CallResult<Unit> {
         val json = JsonObject(summary.mapValues { (_, v) -> v.toJson() })
         return caller.call<Unit> {

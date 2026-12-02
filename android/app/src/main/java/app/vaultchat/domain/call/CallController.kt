@@ -2,6 +2,7 @@ package app.vaultchat.domain.call
 
 import app.vaultchat.domain.realtime.RealtimeSignal
 import app.vaultchat.domain.realtime.RealtimeSignals
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelChildren
@@ -11,6 +12,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -61,6 +63,8 @@ data class CallState(
     val peerCameraZoom: Float = 1f,
     /** Bumped each time the other person zooms this phone's camera, so the UI can show a brief notice. */
     val cameraZoomedByPeer: Int = 0,
+    /** Call recording (D-33): the call is being recorded; both phones show a "Recording" banner. */
+    val recording: Boolean = false,
 )
 
 /**
@@ -95,6 +99,8 @@ class CallController(
         fun clampZoom(zoom: Float): Float = if (zoom.isNaN()) 1f else zoom.coerceIn(1f, MAX_CAMERA_ZOOM)
         /** How often call statistics are sampled while media flows (docs/08 §11). */
         const val STATS_INTERVAL_MS = 2_000L
+        /** At most one automatic camera restart in this time, so a camera that cannot recover is not hammered. */
+        const val CAMERA_RESTART_COOLDOWN_MS = 10_000L
     }
 
     private val _state = MutableStateFlow(CallState())
@@ -113,6 +119,9 @@ class CallController(
     private val stats = CallStatsAggregator()
     /** The last few samples, for the quality recommendation. */
     private val recent = ArrayDeque<StatsSample>()
+    private var lastCameraRestartMs: Long? = null
+    /** Automatic camera restarts in this call (sent with the diagnostics, so the Calls page shows them). */
+    private var cameraRestarts = 0
     private var startedAtMs: Long? = null
 
     /** Caller side: create the call, join the room while it rings. */
@@ -121,7 +130,13 @@ class CallController(
         scope.launch {
             when (val r = repo.start(connectionId, kind)) {
                 is CallResult.Ok -> {
-                    _state.update { it.copy(callId = r.value.callId, phase = CallPhase.RINGING_OUT) }
+                    // Hung up while the call was being created (no call id yet, so the server was not told):
+                    // cancel it now instead of letting it ring the other phone (audit 2026-12-02).
+                    val before = _state.getAndUpdate { if (it.phase == CallPhase.ENDED) it else it.copy(callId = r.value.callId, phase = CallPhase.RINGING_OUT) }
+                    if (before.phase == CallPhase.ENDED) {
+                        repo.cancel(r.value.callId)
+                        return@launch
+                    }
                     listenToMedia()
                     if (!joinMedia(r.value, kind)) return@launch
                     pollStatus()
@@ -230,6 +245,8 @@ class CallController(
                 try {
                     val fixed = wanted.capture
                     if (fixed != null) media.setVideoQuality(fixed, forced = true) else media.setVideoQuality(media.autoQuality, forced = false)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                     // The camera could not restart at that size; the call goes on as it was.
                 }
@@ -247,6 +264,8 @@ class CallController(
                 val s = _state.value
                 try {
                     if (microphone) media.setMicrophoneEnabled(s.micOn) else media.setCameraEnabled(s.cameraOn)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                     // Not connected yet, or the device refused: connect() applies the wish later.
                 }
@@ -268,6 +287,8 @@ class CallController(
         scope.launch {
             try {
                 media.requestPeerSwitchCamera()
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 // Nothing reaches the peer if the connection is down; the button simply does nothing.
             }
@@ -290,9 +311,28 @@ class CallController(
         scope.launch {
             try {
                 media.requestPeerCameraZoom(z)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 // Nothing reaches the peer if the connection is down; the choice simply does nothing.
             }
+        }
+    }
+
+    /**
+     * Call recording (D-33): start or stop recording this call's audio. Only in an active voice/video call,
+     * never the walkie-talkie. The banner on both phones follows the server's recording.changed signal, so the
+     * state here is confirmed by that; a failure leaves it as it was.
+     */
+    fun toggleRecording() {
+        val s = _state.value
+        val id = s.callId ?: return
+        if (s.kind == CallKind.TALK || s.phase != CallPhase.ACTIVE) return
+        val turnOn = !s.recording
+        scope.launch {
+            val r = if (turnOn) repo.startRecording(id) else repo.stopRecording(id)
+            // Reflect it at once for this phone; the recording.changed signal confirms for both.
+            if (r is CallResult.Ok) _state.update { it.copy(recording = turnOn) }
         }
     }
 
@@ -315,6 +355,8 @@ class CallController(
         media.connect(join.livekitUrl, join.livekitToken, video = kind == CallKind.VIDEO, micOn = _state.value.micOn, cameraOn = _state.value.cameraOn)
         media.setSpeakerphone(_state.value.speakerOn)
         true
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: Exception) {
         finish(CallEndReason.FAILED, notifyServer = true, serverReason = "error")
         false
@@ -362,7 +404,15 @@ class CallController(
         poller = scope.launch {
             val wake = Channel<Unit>(Channel.CONFLATED)
             signals?.let { live ->
-                launch { live.signals.collect { if (it is RealtimeSignal.CallChanged && it.callId == _state.value.callId) wake.trySend(Unit) } }
+                launch {
+                    live.signals.collect {
+                        when {
+                            it is RealtimeSignal.CallChanged && it.callId == _state.value.callId -> wake.trySend(Unit)
+                            // Either phone starting/stopping recording flips the banner on both (D-33).
+                            it is RealtimeSignal.RecordingChanged && it.callId == _state.value.callId -> _state.update { s -> s.copy(recording = it.on) }
+                        }
+                    }
+                }
             }
             while (isActive) {
                 val waitMs = if (signals?.connected?.value == true) SIGNALLED_STATUS_POLL_MS else STATUS_POLL_MS
@@ -409,11 +459,25 @@ class CallController(
                     if (recent.size > 5) recent.removeFirst()
                     if (_state.value.kind == CallKind.VIDEO) {
                         _state.update { s -> s.copy(recommendedQuality = QualityAdvisor.recommend(recent)) }
+                        restartFrozenCamera()
                     }
                 }
                 delay(STATS_INTERVAL_MS)
             }
         }
+    }
+
+    /** Reopens the camera when its frames stopped ([CameraStall]) while it is on in an active video call. */
+    private fun restartFrozenCamera() {
+        val s = _state.value
+        if (!s.cameraOn || s.phase != CallPhase.ACTIVE || !CameraStall.stalled(recent)) return
+        val now = nowMs()
+        lastCameraRestartMs?.let { if (now - it < CAMERA_RESTART_COOLDOWN_MS) return }
+        lastCameraRestartMs = now
+        cameraRestarts++
+        // The new camera starts counting from zero; judge it on its own samples.
+        recent.clear()
+        scope.launch { media.restartCamera() }
     }
 
     private fun startWatchdog(timeoutMs: Long, stillBad: () -> Boolean) {
@@ -451,7 +515,7 @@ class CallController(
                         "endReason" to reason.name.lowercase(),
                         "durationSec" to durationSec,
                         "reconnects" to ended.reconnects,
-                    ) + quality,
+                    ) + (if (cameraRestarts > 0) mapOf("cameraRestarts" to cameraRestarts) else emptyMap()) + quality,
                 )
             }
         }

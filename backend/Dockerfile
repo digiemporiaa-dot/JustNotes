@@ -42,7 +42,7 @@ COPY --from=prune /app/consents ./consents
 COPY --from=prune /app/prisma/migrations ./prisma/migrations
 # In-app updates: the latest uploaded APK (a volume in production; the root filesystem is read-only).
 # Snaps (D-27): files waiting to be opened (a volume in production). Owned by node, or uploads fail.
-RUN mkdir /app-updates /snaps && chown node:node /app-updates /snaps
+RUN mkdir /app-updates /snaps /recordings && chown node:node /app-updates /snaps /recordings
 USER node
 EXPOSE 3000 3001
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

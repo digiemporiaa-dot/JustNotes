@@ -24,6 +24,8 @@ export type ErrorCode =
   | "CALL_NOT_ACTIVE"
   | "MEDIA_UNAVAILABLE"
   | "SNAPS_UNAVAILABLE"
+  | "RECORDINGS_UNAVAILABLE"
+  | "NOT_RECORDABLE"
   | "CONVERSATION_CLEARED"
   | "LEASE_EXPIRED"
   | "MESSAGE_TOO_LONG"
@@ -92,6 +94,8 @@ export const DEFAULT_MESSAGES: Record<ErrorCode, string> = {
   CALL_NOT_ACTIVE: "This call is no longer ringing or active.",
   MEDIA_UNAVAILABLE: "Calling is temporarily unavailable.",
   SNAPS_UNAVAILABLE: "Snaps are not available on this server.",
+  RECORDINGS_UNAVAILABLE: "Call recording is not available on this server.",
+  NOT_RECORDABLE: "This call cannot be recorded.",
   CONVERSATION_CLEARED: "The chat was cleared. Your message was not sent.",
   LEASE_EXPIRED: "You left the chat. Open it again to continue.",
   MESSAGE_TOO_LONG: "The message is too long.",
