@@ -47,7 +47,7 @@ jobs:
       - name: URL is https
         run: |
           case "$API_URL" in https://*/) ;; *) echo "api_url must start with https:// and end with /"; exit 1 ;; esac
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 17
