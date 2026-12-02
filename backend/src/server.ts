@@ -102,6 +102,9 @@ async function main() {
   // Ring timeouts and stuck calls: checked every 5 seconds.
   const callSweep = setInterval(oneAtATime("call sweep", () => calls.sweep()), 5_000);
   callSweep.unref();
+  // Active calls whose LiveKit room is gone (e.g. LiveKit restarted mid-call): checked every 30 seconds.
+  const orphanSweep = setInterval(oneAtATime("call room check", () => calls.endOrphaned()), 30_000);
+  orphanSweep.unref();
   // Chat exits by lapsed presence lease and the 24 h backstop (D-02): checked every 15 seconds.
   const chatSweep = setInterval(oneAtATime("chat sweep", () => chat.sweep()), 15_000);
   chatSweep.unref();
@@ -118,6 +121,7 @@ async function main() {
     shuttingDown = true;
     clearInterval(housekeeping);
     clearInterval(callSweep);
+    clearInterval(orphanSweep);
     clearInterval(chatSweep);
     clearInterval(snapSweep);
     clearInterval(recordingSweep);

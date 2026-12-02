@@ -16,6 +16,11 @@ const LIVE = ["ringing", "accepted", "active"] as const;
 /** Caller and callee must join within this time after acceptance, or the call fails (docs/08 §4.1). */
 export const JOIN_TIMEOUT_MS = 30 * SECOND;
 
+/**
+ * An active call whose LiveKit room is gone or empty for this long is ended by the server ([CallService.endOrphaned]).
+ */
+export const ORPHAN_GRACE_MS = 60 * SECOND;
+
 /** Walkie-talkie: how long the other phone has to wake up and join before the message is given up. */
 export const TALK_WAIT_MS = 25 * SECOND;
 /** Walkie-talkie: longest a message may last (D-26: 10 s), counted from when the other phone accepted. */
@@ -60,6 +65,9 @@ export class CallService {
    * rang), so the chat can show a "Missed call" line. Set by the server; never for the walkie-talkie.
    */
   onMissed: ((call: { connectionId: string; callerUserId: string; kind: "video" | "voice" }) => void) | null = null;
+
+  /** When each active call was first seen without anyone in its LiveKit room ([endOrphaned]). */
+  private readonly orphanSince = new Map<string, number>();
 
   private missed(call: Call) {
     if (call.kind !== "video" && call.kind !== "voice") return;
@@ -272,6 +280,51 @@ export class CallService {
       }
     }
     return stale.length;
+  }
+
+  /**
+   * Ends active video and voice calls whose LiveKit room is gone, or has had nobody in it, for [ORPHAN_GRACE_MS].
+   * LiveKit's room_finished webhook normally ends a call; it never arrives when LiveKit restarts during a call
+   * (2026-12-02: a call stayed "active" after a redeploy and every new call got CALL_IN_PROGRESS). Does nothing
+   * while LiveKit cannot be reached, so an outage alone never ends a call. Run every 30 seconds.
+   */
+  async endOrphaned(): Promise<number> {
+    if (!this.media?.liveRooms) return 0;
+    const active = await this.prisma.call.findMany({ where: { kind: { not: "talk" }, status: "active" } });
+    const ids = new Set(active.map((c) => c.id));
+    for (const id of [...this.orphanSince.keys()]) if (!ids.has(id)) this.orphanSince.delete(id);
+    if (active.length === 0) return 0;
+    let rooms: Map<string, number>;
+    try {
+      rooms = await this.media.liveRooms();
+    } catch {
+      return 0;
+    }
+    const now = this.now().getTime();
+    let ended = 0;
+    for (const call of active) {
+      if ((rooms.get(call.livekitRoom) ?? 0) > 0) {
+        this.orphanSince.delete(call.id);
+        continue;
+      }
+      const since = this.orphanSince.get(call.id);
+      if (since === undefined) {
+        this.orphanSince.set(call.id, now);
+        continue;
+      }
+      if (now - since < ORPHAN_GRACE_MS) continue;
+      this.orphanSince.delete(call.id);
+      const r = await this.prisma.call.updateMany({
+        where: { id: call.id, status: "active" },
+        data: { status: "ended", endReason: "room_gone", endedAt: new Date(now) },
+      });
+      if (r.count === 1) {
+        ended++;
+        this.changed(call);
+        await this.closeRoom(call);
+      }
+    }
+    return ended;
   }
 
   // ---------------------------------------------------------------------------------------------
