@@ -597,7 +597,7 @@ async function backupStatus(file: string | undefined): Promise<string> {
     const at = new Date((await readFile(file, "utf8")).trim());
     if (Number.isNaN(at.getTime())) return "status file unreadable";
     const hours = (Date.now() - at.getTime()) / 3_600_000;
-    return `${at.toISOString().slice(0, 16).replace("T", " ")} UTC (${hours.toFixed(1)} h ago)${hours > 36 ? " — OLDER THAN 36 HOURS" : ""}`;
+    return `${fmt(at)} (${hours.toFixed(1)} h ago)${hours > 36 ? " — OLDER THAN 36 HOURS" : ""}`;
   } catch {
     return "no successful backup reported yet";
   }

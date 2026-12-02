@@ -52,7 +52,11 @@ export function csrfField(csrf: string): string {
   return `<input type="hidden" name="csrf" value="${esc(csrf)}">`;
 }
 
+/** India Standard Time (Asia/Kolkata), UTC+05:30 all year (no daylight saving). Owner 2026-12-02. */
+const IST_OFFSET_MS = (5 * 60 + 30) * 60_000;
+
+/** "YYYY-MM-DD HH:MM IST": the Admin Console shows times in India Standard Time (owner 2026-12-02). */
 export function fmt(date: Date | null | undefined): string {
   if (!date) return "—";
-  return `${date.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  return `${new Date(date.getTime() + IST_OFFSET_MS).toISOString().slice(0, 16).replace("T", " ")} IST`;
 }
