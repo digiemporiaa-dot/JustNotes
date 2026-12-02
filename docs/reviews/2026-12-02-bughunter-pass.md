@@ -12,7 +12,13 @@
 
 ## Findings
 
-### 1. ACCEPTED (Medium) — a captured refresh token is valid for the session's lifetime; reuse is not detected
+### 1. FIXED 2026-12-02 (was ACCEPTED, Medium) — a captured refresh token is valid for the session's lifetime; reuse is not detected
+
+> **Fixed at the owner's request (2026-12-02):** `refresh()` now ends the session (`refresh_reuse`) when the previous
+> token is presented after its new tokens are in use and more than 2 minutes after the rotation. Tests:
+> "a stolen refresh token is detected…" and "an unsaved answer is still renewed later…". D-28 amended in docs/17.
+> Correction to the first version of this report: a new login on another phone already ended a stolen session; the
+> real gap was that, without a new login, thief and phone kept the session silently forever.
 
 - **Where:** `backend/src/auth/service.ts` `refresh()` (the `previousRefreshTokenHash` branch, ~226-238) and `authenticate()` (~200-205).
 - **What the hunt-session / hunt-ato model expects:** a rotated refresh token, if replayed after the new one is in use, must revoke the whole token family (Auth0 / OAuth-Security-BCP reuse-detection).

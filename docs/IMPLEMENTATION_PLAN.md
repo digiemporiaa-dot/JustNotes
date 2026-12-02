@@ -433,6 +433,12 @@ the deployed system.
 |---|---|---|
 | Cause not yet known (which version, phone and what the other side sees still to be confirmed). Fixed meanwhile: (1) a camera republish (quality change, automatic restart) unpublished the old camera before publishing the new one, so a failed publish left the call with no camera; it now falls back to LiveKit's own camera track, as the first publish does. (2) The call diagnostics carry `cameraRestarts` when the automatic restart ran, so the Admin Console Calls page shows whether it fired. (3) The owner then reported the own video going black **on both phones** (not only the Fold), which points at the v1003 automatic restart firing when it should not; a restart now needs the encoded-frame count (outbound-rtp `framesEncoded`) to stand still too, not only the camera's source count. Also `cross-spawn` 7.1.2 (CI `npm audit` failed on GHSA-ghv9-86vm-4v8m) | Built; CI run 46700925414 green; v1004 (run 46704333934) on the server, HTTP 200; also carries the "720p" badge fix; **not yet tried on the phones** | `CallControllerTest`, `CallStatsTest` (both counts, the v1003 false-restart case) |
 
+### Refresh-token reuse detection (owner 2026-12-02: "ko solve krdo", D-28 narrowed)
+
+| Item | Status | Evidence |
+|---|---|---|
+| A previous refresh token presented after its new tokens are in use (and > 2 min after the rotation) ends the session for both holders (`refresh_reuse`, audit `auth.refresh_reuse_detected`). Lost or unsaved answers whose tokens were never used are still renewed, at any time; two refreshes at once still both succeed. No app change: the app already signs out when a refresh is refused | Done locally; **CI and a backend redeploy pending** | `auth.integration.test.ts` (theft detected, thief and phone both out, sign-in again works; unsaved answer renewed 10 min later; grace window); 168 tests pass |
+
 ### Code quality audit fixes (owner 2026-12-02: "fix krdo dono bugs aur quick wins")
 
 From `CODE_QUALITY_REPORT.md` (69/100 at 6bf0e12).
