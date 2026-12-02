@@ -13,6 +13,8 @@ export interface MediaGateway {
   verifyWebhook(body: string, authHeader: string | undefined): Promise<MediaWebhookEvent>;
   /** Throws if the media server's API cannot be reached (Admin Console health). */
   ping?(): Promise<void>;
+  /** The rooms LiveKit holds now and how many people are in each. Throws if LiveKit cannot be reached. */
+  liveRooms?(): Promise<Map<string, number>>;
   /**
    * Call recording (D-33): starts an audio-only room-composite egress writing an OGG file to [filepath]
    * (a path on the shared recordings volume). Returns the egress id. Absent on the test fake.
@@ -76,6 +78,11 @@ export class LiveKitGateway implements MediaGateway {
 
   async ping(): Promise<void> {
     await this.rooms.listRooms();
+  }
+
+  async liveRooms(): Promise<Map<string, number>> {
+    const rooms = await this.rooms.listRooms();
+    return new Map(rooms.map((r) => [r.name, r.numParticipants]));
   }
 
   async joinToken(identity: string, displayName: string, room: string, listenOnly = false): Promise<string> {
