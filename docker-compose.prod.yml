@@ -158,7 +158,7 @@ services:
 
   # Call recording (D-33, provisional/testing). Redis coordinates LiveKit with the egress worker; the egress
   # worker records an audio-only mix of a room and writes the OGG file to the shared recordings volume, which
-  # the backend reads. To remove recording: delete these two services, the `redis:` block in LIVEKIT_CONFIG,
+  # the backend reads. To remove recording: delete these three services (with recordings-init), the `redis:` block in LIVEKIT_CONFIG,
   # and RECORDINGS_DIR. Not needed for calls, chat, snaps or notes.
   vaultchat-redis:
     image: redis:7.4-alpine   # pinned; internal only, not published
@@ -170,6 +170,24 @@ services:
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     # Named `vaultchat-redis`, never `redis`: LiveKit is also on the `coolify` network, where `redis` is
     # Coolify's own password-protected Redis, so LiveKit connected there and exited (2026-12-02).
+    networks: [default]
+    logging: *logging
+
+  recordings-init:
+    # One-shot on every `up`: makes the shared recordings volume writable by the egress worker, whose user is
+    # not the backend's (uid 1000). Without it the egress recorded the audio and then failed to save it
+    # ("open /recordings/<id>.ogg: permission denied", 2026-12-02). Reuses the Redis image (already pulled).
+    image: redis:7.4-alpine
+    restart: "no"
+    read_only: true
+    user: "0:0"
+    cap_drop: ["ALL"]
+    cap_add: ["CHOWN", "FOWNER"]
+    security_opt: ["no-new-privileges:true"]
+    entrypoint: ["sh", "-c", "chown 1000:1000 /recordings && chmod 0777 /recordings"]
+    volumes:
+      - vaultchat-recordings:/recordings
+    # Needs no network; `default` only because Coolify attaches a network to every service.
     networks: [default]
     logging: *logging
 
@@ -194,6 +212,9 @@ services:
         insecure: true
         log_level: info
         enable_chrome_sandbox: false
+    depends_on:
+      recordings-init:
+        condition: service_completed_successfully
     volumes:
       - vaultchat-recordings:/recordings
     networks: [default]
