@@ -39,7 +39,7 @@ jobs:
       FCM_API_KEY: ${{ vars.VAULTCHAT_FCM_API_KEY }}
       FCM_SENDER_ID: ${{ vars.VAULTCHAT_FCM_SENDER_ID }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Each run gets a higher version number than the last; the first test builds were version 1. The
       # offset is 1000 since the repository was recreated (2026-11-30): run numbers restarted at 1, and the
       # phones already had versions up to about 175, which Android would not let a lower number replace.
