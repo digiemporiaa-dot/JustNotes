@@ -42,6 +42,8 @@
          wrote so it can be uploaded. The app never records call audio itself. -->
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <!-- Telephony is not required (tablets/ChromeOS without a SIM still run the app; the dialpad is just hidden-value there). -->
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <!-- Read the phone's call-recording files on Android 11+ (they live outside app-specific storage). -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
