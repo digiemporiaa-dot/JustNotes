@@ -169,10 +169,12 @@ services:
     logging: *logging
 
   egress:
-    image: livekit/egress:v1.9.0   # pinned; read release notes before changing
+    image: livekit/egress:v1.15.0   # pinned (checked on Docker Hub 2026-12-02); read release notes before changing
     restart: unless-stopped
     # Egress runs headless Chrome for the audio mix, so it needs a writable /tmp and more room than the others.
     tmpfs: ["/tmp"]
+    # Chrome needs a large /dev/shm; Docker's 64 MB default makes it crash mid-recording.
+    shm_size: 1gb
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
     environment:
