@@ -163,8 +163,15 @@ services:
   redis:
     image: redis:7.4-alpine   # pinned; internal only, not published
     restart: unless-stopped
-    <<: *hardening
+    # Run as the redis user directly: the image's root entrypoint uses gosu to drop privileges, which
+    # no-new-privileges blocks (that crashed it with exit 127, 2026-12-02). No persistence, so read-only root
+    # is fine; /data and /tmp are tmpfs.
+    user: redis
     command: ["redis-server", "--save", "", "--appendonly", "no"]
+    read_only: true
+    tmpfs: ["/data", "/tmp"]
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     networks: [default]
     logging: *logging
 
