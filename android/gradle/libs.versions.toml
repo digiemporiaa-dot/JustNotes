@@ -1,7 +1,7 @@
 # Versions are well-established releases. Update to current stable versions when the build is run
 # with Android SDK access (see docs/IMPLEMENTATION_PLAN.md).
 [versions]
-agp = "8.7.3"
+agp = "9.5.3"
 kotlin = "2.1.0"
 composeBom = "2024.12.01"
 coreKtx = "1.15.0"
