@@ -129,7 +129,7 @@ services:
         # Redis lets the server coordinate with the egress worker for call recording (D-33). Only
         # reachable on the internal network; no password needed (not published).
         redis:
-          address: redis:6379
+          address: vaultchat-redis:6379
         logging:
           level: info
     ports:
@@ -168,7 +168,11 @@ services:
     # which cap_drop ALL + no-new-privileges forbid, so the container exited at once (2026-12-02, exit 127).
     user: redis
     command: ["redis-server", "--save", "", "--appendonly", "no"]
-    networks: [default]
+    # Reached as `vaultchat-redis`, never `redis`: LiveKit is also on the `coolify` network, where `redis` is
+    # Coolify's own password-protected Redis, so LiveKit connected there and exited (2026-12-02).
+    networks:
+      default:
+        aliases: [vaultchat-redis]
     logging: *logging
 
   egress:
@@ -185,7 +189,7 @@ services:
       # LiveKit server; Redis is the internal coordinator. Audio files land on the shared recordings volume.
       EGRESS_CONFIG_BODY: |
         redis:
-          address: redis:6379
+          address: vaultchat-redis:6379
         api_key: ${LIVEKIT_API_KEY:?}
         api_secret: ${LIVEKIT_API_SECRET:?}
         ws_url: ws://livekit:7880
