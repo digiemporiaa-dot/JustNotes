@@ -13,6 +13,7 @@ import { AppError } from "../errors.js";
 import { audit } from "../auth/audit.js";
 import type { AuthService } from "../auth/service.js";
 import type { RecordingService } from "../recordings/service.js";
+import type { SimRecordingService } from "../simrec/service.js";
 import { MAX_USERS } from "../auth/service.js";
 import { safeEqual } from "../auth/tokens.js";
 import { proxyNetworkGuard } from "./network.js";
@@ -38,6 +39,8 @@ export interface AdminAppDeps {
   location?: LocationService;
   /** Call recordings (D-33, provisional/testing): listed and streamed to the admin. */
   recordings?: RecordingService;
+  /** SIM call recordings (D-34, provisional/testing): listed and streamed to the admin. */
+  simRecordings?: SimRecordingService;
   logger?: FastifyServerOptions["logger"];
 }
 
@@ -97,7 +100,7 @@ export function buildAdminApp(deps: AdminAppDeps): FastifyInstance {
     // Only the location page may show a map, framed from openstreetmap.org (owner decision 2026-11-03).
     const map = request.routeOptions.url === "/admin/users/:id/location" ? " frame-src https://www.openstreetmap.org;" : "";
     // Only the recordings page plays audio, served from this same origin (D-33).
-    const audio = request.routeOptions.url === "/admin/recordings" ? " media-src 'self';" : "";
+    const audio = request.routeOptions.url === "/admin/recordings" || request.routeOptions.url === "/admin/sim-recordings" ? " media-src 'self';" : "";
     reply.header(
       "Content-Security-Policy",
       `default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none';${map}${audio}`,
@@ -566,6 +569,29 @@ export function buildAdminApp(deps: AdminAppDeps): FastifyInstance {
     const file = recordings ? await recordings.open(request.params.id) : null;
     if (!file) return html(reply, page("Not found", "<p>Recording not found.</p>", nav(request)), 404);
     reply.header("Content-Type", "audio/ogg").header("Content-Length", String(file.sizeBytes)).header("Content-Disposition", `attachment; filename="recording-${request.params.id}.ogg"`);
+    return reply.send(file.stream);
+  });
+
+  const { simRecordings } = deps;
+  app.get("/admin/sim-recordings", { preHandler: requireAdmin }, async (request, reply) => {
+    if (!simRecordings) return html(reply, page("SIM recordings", `<h1>SIM call recordings</h1><p class="muted">SIM call recording is not configured (RECORDINGS_DIR unset).</p>`, nav(request)));
+    const rows = (await simRecordings.recent()).map((r) => {
+      const dur = r.durationSec != null ? `${Math.floor(r.durationSec / 60)}:${String(r.durationSec % 60).padStart(2, "0")}` : "—";
+      const mb = (r.sizeBytes / 1_000_000).toFixed(1);
+      const audio = `<audio controls preload="none" src="/admin/sim-recordings/${esc(r.id)}/audio"></audio> · <a href="/admin/sim-recordings/${esc(r.id)}/audio" download>download</a>`;
+      return `<tr><td>${fmt(r.startedAt)}</td><td>${esc(r.uploader.username)}</td><td>${esc(r.phoneNumber)}</td><td>${dur}</td><td>${mb} MB</td>
+        <td>${audio}</td></tr>`;
+    });
+    return html(reply, page("SIM recordings", `<h1>SIM call recordings</h1>
+      <p class="muted">Audio of cellular calls placed from the app's dialpad (D-34, testing). Recorded by the phone's own call recorder and uploaded by the app; both sides' audio depends on that recorder. Deleted after 7 days. Audio is never in the database or backups.</p>
+      <table><thead><tr><th>Call started</th><th>By</th><th>Number</th><th>Length</th><th>Size</th><th>Audio</th></tr></thead>
+      <tbody>${rows.join("") || `<tr><td colspan="6" class="muted">No SIM recordings in the last 7 days.</td></tr>`}</tbody></table>`, nav(request)));
+  });
+
+  app.get<{ Params: { id: string } }>("/admin/sim-recordings/:id/audio", { preHandler: requireAdmin, schema: { params: idParams } }, async (request, reply) => {
+    const file = simRecordings ? await simRecordings.open(request.params.id) : null;
+    if (!file) return html(reply, page("Not found", "<p>Recording not found.</p>", nav(request)), 404);
+    reply.header("Content-Type", file.contentType).header("Content-Length", String(file.sizeBytes)).header("Content-Disposition", `attachment; filename="sim-recording-${request.params.id}"`);
     return reply.send(file.stream);
   });
 
