@@ -142,6 +142,21 @@
     <string name="chat_missed_call_short">Missed call</string>
     <string name="chat_call_back">Call back</string>
     <string name="snap_button">Snap</string>
+    <!-- Dialpad for SIM call recording (D-34, owner 2026-12-02). -->
+    <string name="dialer_title">Dialpad</string>
+    <string name="dialer_hint">Enter a number</string>
+    <string name="dialer_call">Call &amp; record</string>
+    <string name="dialer_dialing">Calling…</string>
+    <string name="dialer_finding">Call ended — looking for the recording…</string>
+    <string name="dialer_uploading">Uploading the recording…</string>
+    <string name="dialer_uploaded">Recording uploaded to admin.</string>
+    <string name="dialer_upload_pending">Recording found; it will upload when you are online.</string>
+    <string name="dialer_no_recording">No recording found. Is your phone\'s call recording turned on?</string>
+    <string name="dialer_setup_title">One-time setup</string>
+    <string name="dialer_setup_body">Turn on your phone\'s own call recording in the Phone app settings, allow calling, and allow file access so the app can upload the recording. The app does not record the call itself.</string>
+    <string name="dialer_allow_calling">Allow calling</string>
+    <string name="dialer_allow_files">Allow file access</string>
+    <string name="dialer_open_phone_settings">Open phone settings</string>
     <string name="snap_hint">Tap for a photo · hold for a video (up to %1$d s)</string>
     <string name="snap_send_to">Send to…</string>
     <string name="snap_send_count">Send (%1$d)</string>
