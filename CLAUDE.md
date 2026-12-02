@@ -53,6 +53,7 @@ decisions there are either recorded as decided or still open; never decide an op
   2026-11-23), who can only add lines; do not widen that (other users, the administrator, editing others' text) without the owner.
 - Do not claim end-to-end encryption, guaranteed screenshot prevention, or guaranteed deletion. (Chats set
   `FLAG_SECURE` per D-23, which stops ordinary screenshots and recordings, not another camera or a rooted phone.)
+- Call recording is provisional/testing: in-app calls via consent banner (D-33), and SIM/cellular calls via the app's dialpad + the phone's own recorder (D-34, owner 2026-12-02). The app never captures call audio itself, never promises both-sides audio on every phone, and never uploads recordings of calls not placed from its dialpad. Both are to be reverted later.
 - Do not claim the VPS supports N simultaneous calls or 1080p without real-device test results.
 - Never deploy to or modify the live server as part of documentation or code work unless asked.
 
