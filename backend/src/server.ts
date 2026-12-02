@@ -68,7 +68,7 @@ async function main() {
     : undefined;
   const location = new LocationService(database.prisma);
   const snaps = new SnapService(database.prisma, config.SNAPS_DIR ?? null, undefined, push, hub);
-  const recordings = new RecordingService(database.prisma, config.RECORDINGS_DIR ?? null);
+  const recordings = new RecordingService(database.prisma, config.RECORDINGS_DIR ?? null, media, hub);
   connections.snaps = snaps;
   const app = buildApp({ config, database, auth, connections, calls, chat, media, push, realtime: { hub }, settings, location, snaps, notes: new NoteService(database.prisma, hub), profile: new ProfileService(database.prisma, chat), recordings, ...(updates ? { updates } : {}) });
   logPush = (msg, extra) => app.log.warn(extra ?? {}, msg);

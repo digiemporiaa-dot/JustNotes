@@ -18,6 +18,7 @@ import { LocationService } from "../src/location/service.js";
 import { NoteService } from "../src/notes/service.js";
 import { ProfileService } from "../src/profile/service.js";
 import { SnapService } from "../src/snaps/service.js";
+import { RecordingService } from "../src/recordings/service.js";
 import { captureLogs, resetDatabase, TEST_DB_URL, testConfig } from "./helpers.js";
 
 /**
@@ -90,6 +91,7 @@ describe.skipIf(!TEST_DB_URL)("security (PostgreSQL)", () => {
       snaps: new SnapService(database.prisma, tmpdir(), undefined, push, hub),
       notes: new NoteService(database.prisma, hub),
       profile: new ProfileService(database.prisma, chat),
+      recordings: new RecordingService(database.prisma, tmpdir(), media, hub),
       logger: captured.logger,
     });
     routes = [];

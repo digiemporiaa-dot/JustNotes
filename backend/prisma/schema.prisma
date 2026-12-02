@@ -409,8 +409,12 @@ model CallRecording {
   peerUserId     String   @map("peer_user_id") @db.Uuid
   /// "voice" | "video" — the call's kind (we record audio either way; CHECK in SQL)
   kind           String
-  sizeBytes      Int      @map("size_bytes")
+  sizeBytes      Int      @default(0) @map("size_bytes")
   durationSec    Int?     @map("duration_sec")
+  /// LiveKit egress job id, so the egress_ended webhook can finalise this row.
+  egressId       String?  @unique @map("egress_id")
+  /// "recording" (egress running) | "ready" (file written) | "failed"
+  status         String   @default("recording")
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   call     Call? @relation(fields: [callId], references: [id], onDelete: SetNull)

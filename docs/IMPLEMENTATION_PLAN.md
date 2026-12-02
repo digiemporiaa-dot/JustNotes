@@ -433,6 +433,17 @@ the deployed system.
 |---|---|---|
 | Cause not yet known (which version, phone and what the other side sees still to be confirmed). Fixed meanwhile: (1) a camera republish (quality change, automatic restart) unpublished the old camera before publishing the new one, so a failed publish left the call with no camera; it now falls back to LiveKit's own camera track, as the first publish does. (2) The call diagnostics carry `cameraRestarts` when the automatic restart ran, so the Admin Console Calls page shows whether it fired. (3) The owner then reported the own video going black **on both phones** (not only the Fold), which points at the v1003 automatic restart firing when it should not; a restart now needs the encoded-frame count (outbound-rtp `framesEncoded`) to stand still too, not only the camera's source count. Also `cross-spawn` 7.1.2 (CI `npm audit` failed on GHSA-ghv9-86vm-4v8m) | Built; CI run 46700925414 green; v1004 (run 46704333934) on the server, HTTP 200; also carries the "720p" badge fix; **not yet tried on the phones** | `CallControllerTest`, `CallStatsTest` (both counts, the v1003 false-restart case) |
 
+### Call recording (owner 2026-12-02, D-33 — PROVISIONAL / testing, to be reverted)
+
+Audio-only recording of in-app voice/video calls, **consent shown to both** (banner), **manual** record button, **7-day** retention, admin playback. Owner chose **Option 2 (server-side LiveKit Egress)** for clean both-sides audio. SIM/cellular calls are out of scope (Android blocks them for a sideloaded app). The walkie-talkie is never recorded (D-26).
+
+| Item | Status | Evidence |
+|---|---|---|
+| Backend: `call_recordings` table (migrations `20261202120000`, `20261202130000`), `RecordingService` (start/stop/finalise/sweep via egress), `EgressClient` in the LiveKit gateway (audio-only room-composite, OGG), `POST /api/v1/calls/:id/recording/start` and `/stop`, egress finalised on the LiveKit webhook, `recording.changed` realtime signal to both, Admin Console **Recordings** page (play/download, 7-day retention), `RECORDINGS_DIR` env | Done locally; **CI pending** | `test/recordings.integration.test.ts` (start/stop, egress webhook finalise, failed egress, walkie-talkie refused, not-configured 503); 172 tests pass |
+| Infra: `docker-compose.prod.yml` adds **Redis** + **LiveKit Egress** services, LiveKit `redis:` config, shared recordings volume; images pinned (`redis:7.4-alpine`, `livekit/egress:v1.9.0` — **verify the tag**) | Written; **owner must redeploy** (two new containers; ~extra RAM/CPU on the VPS) | — |
+| Android: record button on the call screen (not the walkie-talkie), "Recording" banner shown to both via `recording.changed` | **Not started** (next) | — |
+| Revert plan | Pending | Remove the two services + `redis:` block + `RECORDINGS_DIR`; drop the table/route/admin page/app button |
+
 ### Refresh-token reuse detection (owner 2026-12-02: "ko solve krdo", D-28 narrowed)
 
 | Item | Status | Evidence |

@@ -126,6 +126,10 @@ services:
           api_key: ${LIVEKIT_API_KEY:?}
           urls:
             - http://backend:3000/internal/livekit/webhook
+        # Redis lets the server coordinate with the egress worker for call recording (D-33). Only
+        # reachable on the internal network; no password needed (not published).
+        redis:
+          address: redis:6379
         logging:
           level: info
     ports:
@@ -150,6 +154,42 @@ services:
       - traefik.http.routers.vaultchat-rtc.priority=1000
       - traefik.http.routers.vaultchat-rtc.service=vaultchat-rtc
       - traefik.http.services.vaultchat-rtc.loadbalancer.server.port=7880
+    logging: *logging
+
+  # Call recording (D-33, provisional/testing). Redis coordinates LiveKit with the egress worker; the egress
+  # worker records an audio-only mix of a room and writes the OGG file to the shared recordings volume, which
+  # the backend reads. To remove recording: delete these two services, the `redis:` block in LIVEKIT_CONFIG,
+  # and RECORDINGS_DIR. Not needed for calls, chat, snaps or notes.
+  redis:
+    image: redis:7.4-alpine   # pinned; internal only, not published
+    restart: unless-stopped
+    <<: *hardening
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    networks: [default]
+    logging: *logging
+
+  egress:
+    image: livekit/egress:v1.9.0   # pinned; read release notes before changing
+    restart: unless-stopped
+    # Egress runs headless Chrome for the audio mix, so it needs a writable /tmp and more room than the others.
+    tmpfs: ["/tmp"]
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      # The whole egress config (read from EGRESS_CONFIG_BODY). The API key/secret match the backend and the
+      # LiveKit server; Redis is the internal coordinator. Audio files land on the shared recordings volume.
+      EGRESS_CONFIG_BODY: |
+        redis:
+          address: redis:6379
+        api_key: ${LIVEKIT_API_KEY:?}
+        api_secret: ${LIVEKIT_API_SECRET:?}
+        ws_url: ws://livekit:7880
+        insecure: true
+        log_level: info
+        enable_chrome_sandbox: false
+    volumes:
+      - vaultchat-recordings:/recordings
+    networks: [default]
     logging: *logging
 
   backup:

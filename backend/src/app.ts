@@ -178,7 +178,7 @@ export function buildApp({ config, database, auth, connections, calls, chat, med
     }, { prefix: "/api/v1" });
   }
 
-  if (calls && media) app.register(livekitWebhookRoutes, { calls, media });
+  if (calls && media) app.register(livekitWebhookRoutes, { calls, media, ...(recordings ? { recordings } : {}) });
 
   app.addHook("onClose", async () => {
     await database.close();

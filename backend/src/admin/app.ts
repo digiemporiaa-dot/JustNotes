@@ -550,11 +550,14 @@ export function buildAdminApp(deps: AdminAppDeps): FastifyInstance {
     const rows = (await recordings.recent()).map((r) => {
       const dur = r.durationSec != null ? `${Math.floor(r.durationSec / 60)}:${String(r.durationSec % 60).padStart(2, "0")}` : "\u2014";
       const mb = (r.sizeBytes / 1_000_000).toFixed(1);
-      return `<tr><td>${fmt(r.createdAt)}</td><td>${esc(r.uploader.username)} \u2194 ${esc(r.peer.username)}</td><td>${esc(r.kind)}</td><td>${dur}</td><td>${mb} MB</td>
-        <td><audio controls preload="none" src="/admin/recordings/${esc(r.id)}/audio"></audio> \u00b7 <a href="/admin/recordings/${esc(r.id)}/audio" download>download</a></td></tr>`;
+      const audio = r.status === "ready"
+        ? `<audio controls preload="none" src="/admin/recordings/${esc(r.id)}/audio"></audio> \u00b7 <a href="/admin/recordings/${esc(r.id)}/audio" download>download</a>`
+        : r.status === "recording" ? `<span class="muted">recording\u2026</span>` : `<span class="muted">failed</span>`;
+      return `<tr><td>${fmt(r.createdAt)}</td><td>${esc(r.uploader.username)} \u2194 ${esc(r.peer.username)}</td><td>${esc(r.kind)}</td><td>${dur}</td><td>${r.status === "ready" ? `${mb} MB` : "\u2014"}</td>
+        <td>${audio}</td></tr>`;
     });
     return html(reply, page("Recordings", `<h1>Call recordings</h1>
-      <p class="muted">Audio only (D-33, testing). Recorded on a participant's phone with both people shown a recording banner. Deleted after 7 days. Audio is never in the database or backups.</p>
+      <p class="muted">Audio only (D-33, testing). Recorded server-side (LiveKit Egress) while a participant had recording on and both people saw a recording banner. Deleted after 7 days. Audio is never in the database or backups.</p>
       <table><thead><tr><th>When</th><th>Between</th><th>Kind</th><th>Length</th><th>Size</th><th>Audio</th></tr></thead>
       <tbody>${rows.join("") || `<tr><td colspan="6" class="muted">No recordings in the last 7 days.</td></tr>`}</tbody></table>`, nav(request)));
   });
@@ -562,7 +565,7 @@ export function buildAdminApp(deps: AdminAppDeps): FastifyInstance {
   app.get<{ Params: { id: string } }>("/admin/recordings/:id/audio", { preHandler: requireAdmin, schema: { params: idParams } }, async (request, reply) => {
     const file = recordings ? await recordings.open(request.params.id) : null;
     if (!file) return html(reply, page("Not found", "<p>Recording not found.</p>", nav(request)), 404);
-    reply.header("Content-Type", "audio/mp4").header("Content-Length", String(file.sizeBytes)).header("Content-Disposition", `attachment; filename="recording-${request.params.id}.m4a"`);
+    reply.header("Content-Type", "audio/ogg").header("Content-Length", String(file.sizeBytes)).header("Content-Disposition", `attachment; filename="recording-${request.params.id}.ogg"`);
     return reply.send(file.stream);
   });
 

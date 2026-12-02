@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -8,21 +8,13 @@ import { PasswordHasher } from "../src/auth/passwords.js";
 import { AuthService } from "../src/auth/service.js";
 import { ConnectionService } from "../src/connections/service.js";
 import { CallService } from "../src/calls/service.js";
+import type { MediaGateway, MediaWebhookEvent } from "../src/calls/media.js";
 import { PrismaDatabase } from "../src/db/database.js";
 import { RecordingService } from "../src/recordings/service.js";
+import { RealtimeHub } from "../src/realtime/hub.js";
 import { resetDatabase, TEST_DB_URL, testConfig } from "./helpers.js";
 
-const M4A = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypM4A "), Buffer.alloc(600, 9)]);
-
-const media = {
-  publicUrl: "wss://rtc.example.test",
-  createRoom: async () => {},
-  deleteRoom: async () => {},
-  joinToken: async () => "jwt",
-  verifyWebhook: async () => ({ event: "none" as const }),
-};
-
-describe.skipIf(!TEST_DB_URL)("call recordings (PostgreSQL, D-33)", () => {
+describe.skipIf(!TEST_DB_URL)("call recordings via egress (PostgreSQL, D-33)", () => {
   const config = testConfig({ DATABASE_URL: TEST_DB_URL ?? "postgresql://unused/x" });
   let database: PrismaDatabase;
   let auth: AuthService;
@@ -33,25 +25,40 @@ describe.skipIf(!TEST_DB_URL)("call recordings (PostgreSQL, D-33)", () => {
   let ip = 0;
   const now = () => (clockMs === null ? new Date() : new Date(clockMs));
 
+  // A fake LiveKit that records the egress calls and lets the test drive the file path.
+  const egress: { started: { room: string; filepath: string; egressId: string }[]; stopped: string[] } = { started: [], stopped: [] };
+  let nextEgress = 0;
+  const media: MediaGateway = {
+    publicUrl: "wss://rtc.example.test",
+    createRoom: async () => {},
+    deleteRoom: async () => {},
+    joinToken: async () => "jwt",
+    verifyWebhook: async () => ({ event: "none" }),
+    startAudioEgress: async (room, filepath) => {
+      const egressId = `EG_${++nextEgress}`;
+      egress.started.push({ room, filepath, egressId });
+      return egressId;
+    },
+    stopEgress: async (id) => { egress.stopped.push(id); },
+  };
+
   beforeAll(() => {
     database = new PrismaDatabase(config, "prisma/migrations");
     auth = new AuthService(database.prisma, new PasswordHasher({ memoryCost: 1024, timeCost: 1 }));
   });
   afterAll(async () => { await database.close(); });
   beforeEach(async () => {
-    clockMs = null;
+    clockMs = null; egress.started.length = 0; egress.stopped.length = 0; nextEgress = 0;
     await resetDatabase(database.prisma);
     await database.prisma.$executeRawUnsafe('TRUNCATE "call_recordings", "calls" CASCADE');
     dir = mkdtempSync(join(tmpdir(), "rec-"));
-    recordings = new RecordingService(database.prisma, dir, now);
-    const connections = new ConnectionService(database.prisma);
+    recordings = new RecordingService(database.prisma, dir, media, new RealtimeHub(), now);
     app = buildApp({
       config,
       database: { checkReadiness: database.checkReadiness.bind(database), close: async () => {} },
-      auth, connections,
+      auth, connections: new ConnectionService(database.prisma),
       calls: new CallService(database.prisma, media, 45),
-      recordings,
-      logger: false,
+      media, recordings, logger: false,
     });
     await app.ready();
   });
@@ -66,10 +73,8 @@ describe.skipIf(!TEST_DB_URL)("call recordings (PostgreSQL, D-33)", () => {
   }
   const api = (t: string, method: "GET" | "POST", url: string, payload?: object) =>
     app.inject({ method, url: `/api/v1${url}`, headers: { authorization: `Bearer ${t}` }, ...(method === "POST" ? { payload: payload ?? {} } : {}) });
-  const uploadRec = (t: string, callId: string, body: Buffer, type = "audio/mp4") =>
-    app.inject({ method: "POST", url: `/api/v1/calls/${callId}/recording?durationSec=42`, headers: { authorization: `Bearer ${t}`, "content-type": type }, payload: body });
 
-  async function callBetween() {
+  async function liveCall() {
     const alice = await token("alice");
     const bob = await token("bob");
     const qr = (await api(alice, "POST", "/connection-qr")).json();
@@ -79,50 +84,76 @@ describe.skipIf(!TEST_DB_URL)("call recordings (PostgreSQL, D-33)", () => {
     return { alice, bob, callId: start.callId as string };
   }
 
-  it("a participant uploads a recording, the admin sees it, and it is deleted after 7 days", async () => {
-    const { alice, bob, callId } = await callBetween();
+  it("a participant starts and stops recording; the egress webhook finalises it for the admin", async () => {
+    const { alice, callId } = await liveCall();
 
-    // A stranger cannot upload for this call.
+    // A stranger cannot start recording this call.
     const carol = await token("carol");
-    expect((await uploadRec(carol, callId, M4A)).statusCode).toBe(404);
+    expect((await api(carol, "POST", `/calls/${callId}/recording/start`)).statusCode).toBe(404);
 
-    const up = await uploadRec(alice, callId, M4A);
-    expect(up.statusCode).toBe(201);
-    expect(readdirSync(dir)).toHaveLength(1);
+    const started = await api(alice, "POST", `/calls/${callId}/recording/start`);
+    expect(started.statusCode).toBe(200);
+    expect(egress.started).toHaveLength(1);
+    expect(egress.started[0]!.filepath).toBe(join(dir, `${started.json().id}.ogg`));
 
-    const rows = await recordings.recent();
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ kind: "video", durationSec: 42, uploader: { username: "alice" }, peer: { username: "bob" } });
+    // While it runs the admin sees "recording…", not yet downloadable.
+    let rows = await recordings.recent();
+    expect(rows).toMatchObject([{ status: "recording", uploader: { username: "alice" }, peer: { username: "bob" } }]);
+    expect(await recordings.open(started.json().id)).toBeNull();
 
-    const file = await recordings.open(rows[0]!.id);
+    // Pressing a second time does nothing new.
+    expect((await api(alice, "POST", `/calls/${callId}/recording/start`)).json().id).toBe(started.json().id);
+    expect(egress.started).toHaveLength(1);
+
+    // Stop → the egress is stopped.
+    expect((await api(alice, "POST", `/calls/${callId}/recording/stop`)).statusCode).toBe(200);
+    expect(egress.stopped).toEqual([egress.started[0]!.egressId]);
+
+    // The egress_ended webhook finalises the row. Simulate the file the egress wrote.
+    writeFileSync(egress.started[0]!.filepath, Buffer.alloc(4096, 1));
+    const ended: MediaWebhookEvent = { event: "egress_ended", egressId: egress.started[0]!.egressId, egressDone: "complete", egressSizeBytes: 4096, egressDurationSec: 37 };
+    await recordings.finalizeFromEgress(ended);
+
+    rows = await recordings.recent();
+    expect(rows).toMatchObject([{ status: "ready", durationSec: 37, sizeBytes: 4096 }]);
+    const file = await recordings.open(started.json().id);
     expect(file).not.toBeNull();
 
-    // After 7 days the sweep removes the row and the file.
+    // After 7 days the sweep removes it.
     clockMs = Date.now() + 7 * 24 * 3600_000 + 60_000;
     expect(await recordings.sweep()).toBe(1);
-    expect(readdirSync(dir)).toHaveLength(0);
     expect(await recordings.recent()).toHaveLength(0);
-    // bob was a participant too; both uploads work, but here just confirm bob could.
-    expect(bob).toBeTruthy();
   });
 
-  it("rejects a non-audio body and bytes that are not a real container", async () => {
-    const { alice, callId } = await callBetween();
-    expect((await uploadRec(alice, callId, M4A, "text/plain")).statusCode).toBe(415);
-    expect((await uploadRec(alice, callId, Buffer.alloc(600, 1))).statusCode).toBe(400);
-    expect(readdirSync(dir)).toHaveLength(0);
+  it("a failed egress marks the recording failed, not downloadable", async () => {
+    const { alice, callId } = await liveCall();
+    const started = await api(alice, "POST", `/calls/${callId}/recording/start`);
+    await recordings.finalizeFromEgress({ event: "egress_ended", egressId: egress.started[0]!.egressId, egressDone: "failed" });
+    expect((await recordings.recent())[0]).toMatchObject({ status: "failed" });
+    expect(await recordings.open(started.json().id)).toBeNull();
+  });
+
+  it("the walkie-talkie is never recorded, and recording needs a live call", async () => {
+    const alice = await token("alice");
+    const bob = await token("bob");
+    const qr = (await api(alice, "POST", "/connection-qr")).json();
+    const r = (await api(bob, "POST", "/connection-requests", { token: qr.token })).json();
+    const conn = (await api(alice, "POST", `/connection-requests/${r.id}/accept`)).json();
+    const talk = (await api(alice, "POST", "/calls", { connectionId: conn.id, kind: "talk" })).json();
+    expect((await api(alice, "POST", `/calls/${talk.callId}/recording/start`)).statusCode).toBe(409);
+    expect(egress.started).toHaveLength(0);
   });
 
   it("refuses when recording is not configured (no RECORDINGS_DIR)", async () => {
-    const off = new RecordingService(database.prisma, null, now);
+    const off = new RecordingService(database.prisma, null, media, new RealtimeHub(), now);
     const offApp = buildApp({
       config, database: { checkReadiness: database.checkReadiness.bind(database), close: async () => {} },
-      auth, connections: new ConnectionService(database.prisma), calls: new CallService(database.prisma, media, 45), recordings: off, logger: false,
+      auth, connections: new ConnectionService(database.prisma), calls: new CallService(database.prisma, media, 45), media, recordings: off, logger: false,
     });
     await offApp.ready();
     try {
-      const { alice, callId } = await callBetween();
-      expect((await offApp.inject({ method: "POST", url: `/api/v1/calls/${callId}/recording`, headers: { authorization: `Bearer ${alice}`, "content-type": "audio/mp4" }, payload: M4A })).statusCode).toBe(503);
+      const { alice, callId } = await liveCall();
+      expect((await offApp.inject({ method: "POST", url: `/api/v1/calls/${callId}/recording/start`, headers: { authorization: `Bearer ${alice}` }, payload: {} })).statusCode).toBe(503);
     } finally {
       await offApp.close();
     }
