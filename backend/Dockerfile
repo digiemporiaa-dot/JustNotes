@@ -3,7 +3,7 @@
 #   docker build --target migrate -t vaultchat-migrate . → one-shot `prisma migrate deploy` + grants
 # No secrets are baked in: configuration comes from the environment at run time.
 
-FROM node:22.22.0-bookworm-slim AS build
+FROM node:26.13.1-bookworm-slim AS build
 # OpenSSL before `npm ci`: Prisma picks its migration engine by the OpenSSL it finds. Without it the
 # install fetches the wrong engine, and the read-only migrate container then fails trying to fetch
 # another ("Can't write to /app/node_modules/@prisma/engines"). The runtime image does not need it:
@@ -31,7 +31,7 @@ CMD ["sh", "-c", "npx --no-install prisma migrate deploy && node dist/db/apply-g
 FROM build AS prune
 RUN npm prune --omit=dev --ignore-scripts
 
-FROM node:22.22.0-bookworm-slim AS runtime
+FROM node:26.13.1-bookworm-slim AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=prune /app/package.json ./
