@@ -442,7 +442,7 @@ Review of the whole repository: backend typecheck, lint and 160 tests pass local
 | 1. Admin Console guard: requests that came through a reverse proxy get a bare 404 (docs/05) | Done locally; **needs CI and a backend redeploy** (the server deploys `main`) | `test/admin.integration.test.ts` (every proxy header, with a valid session, login refused, tunnel still works); 161 tests pass |
 | 2. Daily backup scheduled on the VPS | Not started | — |
 | 3. Coolify: secrets not passed at build time | Owner to untick "Available at Buildtime" | — |
-| 4. APK size (94 MB; phone build has no R8) | Not started | — |
+| 4. APK size (94 MB; phone build had no R8). Owner 2026-12-02 "fix krdo": the phone build now runs R8 with resource shrinking (extra keep rules for WebRTC JNI, LiveKit protobufs, our JNI and enums), packs only arm64-v8a and armeabi-v7a (x86 is for emulators), and stores native libraries compressed; the workflow prints what the APK is made of and keeps R8's `mapping.txt` with the artifact | Code written; **CI, a hand-installed test on one phone (all features), then publish** | — |
 | 5. TURN over 443 for networks that only allow 443 (D-15) | Not started; only if a network fails | — |
 | 6. Split `CallScreen.kt`, `ChatScreen.kt`, `SnapCamera.kt` (1100–1500 lines) | Not started; with the UI/UX work | — |
 | 7–9. Admin title still "Vault Chat Admin"; base image pinned by tag, not digest; no UI tests | Not started | — |
