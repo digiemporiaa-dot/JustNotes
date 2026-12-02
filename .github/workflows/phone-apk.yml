@@ -95,7 +95,7 @@ jobs:
           echo "APK size: $(( $(stat -c %s out/vaultchat-debug.apk) / 1000000 )) MB"
           unzip -lv out/vaultchat-debug.apk | awk 'NR>3 && $8 != "" {split($8, p, "/"); k = (p[1] == "lib") ? "lib/" p[2] : (p[1] ~ /\.dex$/ ? "dex" : p[1]); sz[k] += $3} END {for (k in sz) printf "  %-22s %6.1f MB\n", k, sz[k] / 1e6}' | sort -k2 -nr
       # Saved before the in-app upload, so the APK can be installed by hand even if that upload fails.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: vaultchat-debug-apk
           path: android/out/
