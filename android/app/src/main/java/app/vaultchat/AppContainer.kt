@@ -20,6 +20,10 @@ import kotlinx.coroutines.SupervisorJob
 import app.vaultchat.data.push.PushTokenApi
 import app.vaultchat.data.app.AppVersionApi
 import app.vaultchat.data.snap.RemoteSnapRepository
+import app.vaultchat.data.simrec.RemoteSimRecordingRepository
+import app.vaultchat.domain.simrec.SimRecordingUploader
+import app.vaultchat.platform.simrec.OemCallRecordingFinder
+import app.vaultchat.platform.simrec.SimCallCoordinator
 import app.vaultchat.domain.snap.SnapRepository
 import app.vaultchat.ui.call.CallSession
 import app.vaultchat.data.app.ApkDownloader
@@ -76,6 +80,10 @@ class AppContainer(context: Context) {
     /** Snaps (D-27). */
     val snapRepository: SnapRepository = RemoteSnapRepository(BuildConfig.API_BASE_URL, http, caller)
 
+    /** SIM call recording via the app's dialpad (D-34, provisional/testing). The coordinator is created below,
+     *  after applicationScope, which it needs. */
+    val simRecordingUploader: SimRecordingUploader = RemoteSimRecordingRepository(BuildConfig.API_BASE_URL, http, caller)
+
     /** Live change signals; run by the navigation host while signed in and in front. */
     val realtime = RealtimeClient(BuildConfig.API_BASE_URL, http, caller)
 
@@ -83,6 +91,9 @@ class AppContainer(context: Context) {
 
     /** For work that must finish after a screen closes (e.g. the chat exit request). */
     val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** SIM call recording coordinator (D-34): places the call, finds the OEM recording, uploads it. */
+    val simCallCoordinator = SimCallCoordinator(appContext, OemCallRecordingFinder(), simRecordingUploader, applicationScope)
 
     /** Location sharing with the administrator (D-06); the app is used only while it is on. */
     val locationApi = LocationApi(httpJson, caller)

@@ -37,6 +37,16 @@
     <!-- Asks to be left out of battery optimisation, so calls still ring with the app closed
          (docs/10-notifications.md §6). Allowed for this sideloaded app; Android shows its own dialog. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- SIM call recording via the app's dialpad (D-34, owner 2026-12-02, provisional/testing): place a
+         cellular call, watch its state to know when it ends, and read the file the phone's own call recorder
+         wrote so it can be uploaded. The app never records call audio itself. -->
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <!-- Telephony is not required (tablets/ChromeOS without a SIM still run the app; the dialpad is just hidden-value there). -->
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+    <!-- Read the phone's call-recording files on Android 11+ (they live outside app-specific storage). -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
 
     <!-- allowBackup=false and the extraction rules keep session tokens out of cloud and
          device-transfer backups (docs/04-accounts-and-authentication.md §4). -->
