@@ -19,6 +19,8 @@ sealed interface RealtimeSignal {
     data class ConnectionChanged(val requestId: String) : RealtimeSignal
     /** A note this user can see was written, changed, deleted or got a line (live notes, owner 2026-11-26). */
     data class NotesChanged(val noteId: String) : RealtimeSignal
+    /** Recording of this call started or stopped (D-33): both phones show/hide the "Recording" banner. */
+    data class RecordingChanged(val callId: String, val on: Boolean) : RealtimeSignal
 }
 
 interface RealtimeSignals {

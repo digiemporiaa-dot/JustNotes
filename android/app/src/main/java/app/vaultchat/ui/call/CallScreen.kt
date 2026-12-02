@@ -517,6 +517,11 @@ fun CallScreen(
                     )
                 }
 
+                // Recording banner (D-33): always visible to BOTH people while the call is recorded (consent).
+                if (state.recording) {
+                    RecordingBanner(Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 8.dp))
+                }
+
                 // The other person's mute stays visible with the controls hidden too.
                 if (!controlsVisible && peerMuted) {
                     MutedPill(
@@ -622,6 +627,12 @@ fun CallScreen(
                                             onClick = { dismiss(); viewModel.controller.toggleNoiseReduction() },
                                         )
                                     }
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(if (state.recording) R.string.call_record_stop else R.string.call_record)) },
+                                        enabled = state.phase == CallPhase.ACTIVE,
+                                        onClick = { dismiss(); viewModel.controller.toggleRecording() },
+                                    )
                                 },
                                 onMenuOpen = { switchMenuOpen = it },
                             )
@@ -740,6 +751,9 @@ fun CallScreen(
                                 output = outputButton,
                             noiseFilter = if (viewModel.controller.noiseReductionAvailable) state.noiseReduction else null,
                             onNoiseFilter = viewModel.controller::toggleNoiseReduction,
+                            recording = state.recording,
+                            onRecording = viewModel.controller::toggleRecording,
+                            recordingEnabled = state.phase == CallPhase.ACTIVE,
                             endLabel = stringResource(
                                 if (state.phase == CallPhase.STARTING || state.phase == CallPhase.RINGING_OUT) R.string.action_cancel else R.string.call_end,
                             ),
@@ -1160,6 +1174,25 @@ private fun MutedPill(text: String, modifier: Modifier = Modifier) {
     }
 }
 
+@Composable
+private fun RecordingBanner(modifier: Modifier = Modifier) {
+    // A gently pulsing red dot plus the word, so the other person always knows the call is being recorded.
+    val transition = rememberInfiniteTransition(label = "rec")
+    val alpha by transition.animateFloat(1f, 0.3f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "recdot")
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color.Black.copy(alpha = 0.65f))
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+    ) {
+        Box(Modifier.size(10.dp).graphicsLayer { this.alpha = alpha }.background(EndRed, CircleShape))
+        Spacer(Modifier.width(8.dp))
+        Text(stringResource(R.string.call_recording_banner), color = Color.White, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
 private val EndRed = Color(0xFFB3261E)
 private val AcceptGreen = VaultGreen.Pine
 private val Tonal = VaultGreen.Forest
@@ -1296,6 +1329,9 @@ private fun Controls(
     /** Null when the phone cannot run the noise filter. */
     noiseFilter: Boolean?,
     onNoiseFilter: () -> Unit,
+    recording: Boolean,
+    onRecording: () -> Unit,
+    recordingEnabled: Boolean,
     endLabel: String,
     onEnd: () -> Unit,
 ) {
@@ -1354,6 +1390,9 @@ private fun Controls(
             FilledTonalButton(onClick = onNoiseFilter) {
                 Text(stringResource(if (noiseFilter) R.string.call_noise_filter_on else R.string.call_noise_filter_off))
             }
+        }
+        FilledTonalButton(onClick = onRecording, enabled = recordingEnabled) {
+            Text(stringResource(if (recording) R.string.call_record_stop else R.string.call_record))
         }
         // End call is set apart and coloured so it is hard to hit by accident (docs/15 §4).
         Button(
