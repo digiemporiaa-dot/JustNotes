@@ -40,9 +40,6 @@ interface CallRepository {
     suspend fun cancel(callId: String): CallResult<Unit>
     suspend fun end(callId: String, reason: String): CallResult<Unit>
     suspend fun diagnostics(callId: String, summary: Map<String, Any?>): CallResult<Unit>
-    /** Call recording (D-33): start/stop recording the call this user is in. */
-    suspend fun startRecording(callId: String): CallResult<Unit>
-    suspend fun stopRecording(callId: String): CallResult<Unit>
 }
 
 /** What the call logic needs from the media layer (LiveKit on Android, a fake in tests). */

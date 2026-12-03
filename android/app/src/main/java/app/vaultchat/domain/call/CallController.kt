@@ -63,8 +63,6 @@ data class CallState(
     val peerCameraZoom: Float = 1f,
     /** Bumped each time the other person zooms this phone's camera, so the UI can show a brief notice. */
     val cameraZoomedByPeer: Int = 0,
-    /** Call recording (D-33): the call is being recorded; both phones show a "Recording" banner. */
-    val recording: Boolean = false,
 )
 
 /**
@@ -319,23 +317,6 @@ class CallController(
         }
     }
 
-    /**
-     * Call recording (D-33): start or stop recording this call's audio. Only in an active voice/video call,
-     * never the walkie-talkie. The banner on both phones follows the server's recording.changed signal, so the
-     * state here is confirmed by that; a failure leaves it as it was.
-     */
-    fun toggleRecording() {
-        val s = _state.value
-        val id = s.callId ?: return
-        if (s.kind == CallKind.TALK || s.phase != CallPhase.ACTIVE) return
-        val turnOn = !s.recording
-        scope.launch {
-            val r = if (turnOn) repo.startRecording(id) else repo.stopRecording(id)
-            // Reflect it at once for this phone; the recording.changed signal confirms for both.
-            if (r is CallResult.Ok) _state.update { it.copy(recording = turnOn) }
-        }
-    }
-
     fun toggleSpeaker() {
         val on = !_state.value.speakerOn
         _state.update { it.copy(speakerOn = on) }
@@ -404,15 +385,7 @@ class CallController(
         poller = scope.launch {
             val wake = Channel<Unit>(Channel.CONFLATED)
             signals?.let { live ->
-                launch {
-                    live.signals.collect {
-                        when {
-                            it is RealtimeSignal.CallChanged && it.callId == _state.value.callId -> wake.trySend(Unit)
-                            // Either phone starting/stopping recording flips the banner on both (D-33).
-                            it is RealtimeSignal.RecordingChanged && it.callId == _state.value.callId -> _state.update { s -> s.copy(recording = it.on) }
-                        }
-                    }
-                }
+                launch { live.signals.collect { if (it is RealtimeSignal.CallChanged && it.callId == _state.value.callId) wake.trySend(Unit) } }
             }
             while (isActive) {
                 val waitMs = if (signals?.connected?.value == true) SIGNALLED_STATUS_POLL_MS else STATUS_POLL_MS

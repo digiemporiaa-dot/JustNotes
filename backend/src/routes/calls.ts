@@ -3,7 +3,6 @@ import { authOf, requireUser } from "../auth/plugin.js";
 import type { AuthService } from "../auth/service.js";
 import type { CallService, CallView, JoinInfo } from "../calls/service.js";
 import type { MediaGateway } from "../calls/media.js";
-import type { RecordingService } from "../recordings/service.js";
 import { UUID, idParams, emptyBody } from "./schemas.js";
 
 
@@ -159,7 +158,7 @@ export async function callRoutes(app: FastifyInstance, opts: { auth: AuthService
  * a hash of the raw body, so the body is kept as text. Must not be routed by the public proxy
  * (docs/16-deployment-and-operations.md §5); the signature check applies regardless.
  */
-export async function livekitWebhookRoutes(app: FastifyInstance, opts: { calls: CallService; media: MediaGateway; recordings?: RecordingService }) {
+export async function livekitWebhookRoutes(app: FastifyInstance, opts: { calls: CallService; media: MediaGateway }) {
   app.addContentTypeParser(["application/webhook+json", "application/json"], { parseAs: "string", bodyLimit: 65_536 }, (_req, body, done) => done(null, body));
 
   app.post("/internal/livekit/webhook", async (request, reply) => {
@@ -171,8 +170,6 @@ export async function livekitWebhookRoutes(app: FastifyInstance, opts: { calls: 
       return reply.status(401).send({ error: { code: "UNAUTHENTICATED", message: "Invalid webhook signature.", requestId: request.id } });
     }
     await opts.calls.handleWebhook(event);
-    // Egress events finalise a recording row (D-33); other events are ignored here.
-    if (opts.recordings) await opts.recordings.finalizeFromEgress(event);
     return reply.status(200).send({ ok: true });
   });
 }

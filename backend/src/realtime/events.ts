@@ -12,9 +12,7 @@ export type RealtimeEvent =
   | { type: "snap.changed"; connectionId: string }
   | { type: "connection.changed"; requestId: string }
   /** A note was written, changed, deleted or got a line (owner 2026-11-26: live notes). To its writer and their connections. */
-  | { type: "notes.changed"; noteId: string }
-  /** Recording of this call started or stopped (D-33): both participants show/hide the "Recording" banner. */
-  | { type: "recording.changed"; callId: string; on: boolean };
+  | { type: "notes.changed"; noteId: string };
 
 export interface EventPublisher {
   /** Best effort and immediate: users without an open socket simply miss it (they poll or get a push). */

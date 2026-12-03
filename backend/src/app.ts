@@ -25,14 +25,10 @@ import { appUpdateRoutes, type AppUpdateRouteOptions } from "./routes/app-update
 import { locationRoutes } from "./routes/location.js";
 import type { LocationService } from "./location/service.js";
 import { snapRoutes } from "./routes/snaps.js";
-import { simRecordingRoutes } from "./routes/sim-recordings.js";
 import { noteRoutes } from "./routes/notes.js";
-import { recordingRoutes } from "./routes/recordings.js";
 import { profileRoutes } from "./routes/profile.js";
 import type { ProfileService } from "./profile/service.js";
 import type { NoteService } from "./notes/service.js";
-import type { RecordingService } from "./recordings/service.js";
-import type { SimRecordingService } from "./simrec/service.js";
 import type { SnapService } from "./snaps/service.js";
 import { AppError, appError } from "./errors.js";
 import { UserRateLimiter } from "./connections/service.js";
@@ -59,15 +55,12 @@ export interface AppDeps {
   /** Snaps (D-27). */
   snaps?: SnapService;
   notes?: NoteService;
-  /** Call recording (D-33, provisional/testing). */
-  recordings?: RecordingService;
-  simRecordings?: SimRecordingService;
   profile?: ProfileService;
   /** Overrides the logger (tests pass `false` or a capturing stream). */
   logger?: FastifyServerOptions["logger"];
 }
 
-export function buildApp({ config, database, auth, connections, calls, chat, media, push, realtime, settings, updates, location, snaps, notes, profile, recordings, simRecordings, logger }: AppDeps): FastifyInstance {
+export function buildApp({ config, database, auth, connections, calls, chat, media, push, realtime, settings, updates, location, snaps, notes, profile, logger }: AppDeps): FastifyInstance {
   const app = Fastify({
     logger: logger ?? buildLoggerOptions(config),
     // Client-supplied request IDs are not trusted; every request gets a fresh one.
@@ -170,8 +163,6 @@ export function buildApp({ config, database, auth, connections, calls, chat, med
       if (updates) await api.register(appUpdateRoutes, { auth, ...updates });
       if (location) await api.register(locationRoutes, { auth, location });
       if (snaps) await api.register(snapRoutes, { auth, snaps });
-      if (recordings) await api.register(recordingRoutes, { auth, recordings });
-      if (simRecordings) await api.register(simRecordingRoutes, { auth, simRecordings });
       if (notes) await api.register(noteRoutes, { auth, notes });
       if (profile) await api.register(profileRoutes, { auth, profile });
       if (realtime) {
@@ -182,7 +173,7 @@ export function buildApp({ config, database, auth, connections, calls, chat, med
     }, { prefix: "/api/v1" });
   }
 
-  if (calls && media) app.register(livekitWebhookRoutes, { calls, media, ...(recordings ? { recordings } : {}) });
+  if (calls && media) app.register(livekitWebhookRoutes, { calls, media });
 
   app.addHook("onClose", async () => {
     await database.close();

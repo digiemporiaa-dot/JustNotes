@@ -335,14 +335,6 @@ daily `pg_dump` (custom format) with `--exclude-table-data=messages --exclude-ta
 encrypted, uploaded offsite; only the last 24 hours of backups kept (D-12); monthly restore test into a scratch database.
 
 
-## SIM call recordings (D-34, migration `20261202140000_sim_recordings`)
-
-`sim_call_recordings`: one row per uploaded SIM-call recording (provisional/testing). `id` uuid,
-`uploader_user_id` → users (cascade), `phone_number` text (dialled number), `direction` text
-(`outgoing`|`incoming`), `client_ref` text (the app's per-call key; unique with `uploader_user_id` so a retried
-upload cannot store twice), `started_at` timestamptz, `duration_sec` int?, `size_bytes` int, `created_at`
-timestamptz. Audio bytes live on disk under the recordings volume's `sim/` folder, never in the database or
-backups; swept after 7 days. Reverts with D-33.
 
 ## Snaps (D-27, migration `20261119060000_snaps`)
 

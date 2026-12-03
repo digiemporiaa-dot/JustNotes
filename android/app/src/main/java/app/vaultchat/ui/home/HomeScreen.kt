@@ -129,8 +129,6 @@ fun HomeScreen(
     onOpenMap: () -> Unit = {},
     /** The user's own password change (owner 2026-11-23), from the avatar sheet. */
     onChangePassword: () -> Unit = {},
-    /** The dialpad for SIM call recording (D-34, owner 2026-12-02). */
-    onOpenDialer: () -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -169,7 +167,6 @@ fun HomeScreen(
             Header(
                 listState = listState,
                 onChangePassword = onChangePassword,
-                onOpenDialer = onOpenDialer,
                 searching = searching || state.query.isNotEmpty(),
                 onSearch = {
                     if (searching || state.query.isNotEmpty()) {
@@ -237,7 +234,7 @@ fun HomeScreen(
  * is the floating "Connect" button over the list (owner 2026-11-22: Google Messages-like look). No Settings button (removed by the owner, 2026-11-20) and no sign-out (owner request 2026-11-02).
  */
 @Composable
-private fun Header(listState: LazyListState, searching: Boolean, onSearch: () -> Unit, onChangePassword: () -> Unit, onOpenDialer: () -> Unit = {}) {
+private fun Header(listState: LazyListState, searching: Boolean, onSearch: () -> Unit, onChangePassword: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(start = Spacing.xl, end = Spacing.sm, top = Spacing.lg, bottom = Spacing.xs),
         verticalAlignment = Alignment.CenterVertically,
@@ -264,12 +261,6 @@ private fun Header(listState: LazyListState, searching: Boolean, onSearch: () ->
             icon = if (searching) Icons.Filled.Close else Icons.Filled.Search,
             contentDescription = stringResource(if (searching) R.string.home_search_close else R.string.home_search_hint),
             onClick = onSearch,
-        )
-        // Dialpad for SIM call recording (D-34, owner 2026-12-02).
-        VaultIconButton(
-            icon = AppIcons.PhoneInHand,
-            contentDescription = stringResource(R.string.dialer_title),
-            onClick = onOpenDialer,
         )
         // The user's own avatar; tapping it picks a built-in one (D-32, owner 2026-11-23).
         MyAvatarButton(modifier = Modifier.padding(end = Spacing.xs), onChangePassword = onChangePassword)
