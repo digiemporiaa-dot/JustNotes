@@ -73,14 +73,8 @@ Opaque random tokens, stored only as SHA-256 hashes in the `sessions` table
   answer, e.g. a weak network or the app closed mid-request); once the new tokens are in use, the previous token
   showing up again still ends the session (`auth.refresh_reuse_detected`). Column `sessions.refresh_confirmed`
   (migration `20261102130000_session_refresh_confirmed`). This fixed users being logged out without reason.
-- **Reuse detection back, narrowed (owner 2026-12-02):** the previous refresh token is renewed only while the new tokens
-  from that rotation have not been used (`refresh_confirmed = false`) or within `SESSION_POLICY.reuseGraceMs` (2 min) of
-  the rotation. Otherwise it means a second device holds the session: the session is revoked (`refresh_reuse`, audit
-  `auth.refresh_reuse_detected`), which logs out both the thief and the real phone; the person signs in again. Rotation
-  time is derived from `access_expires_at − 15 min` (no new column). Trade-off: a phone that used new tokens but could
-  not save them and is then restarted is signed out once.
 - **Stay signed in (D-28, 2026-11-19):** the previous refresh token is now renewed at any time while the session is
-  valid (no more `refresh_reuse` revocation — **superseded 2026-12-02, see above**), two refreshes at once both succeed, and an unknown access token answers
+  valid (no more `refresh_reuse` revocation), two refreshes at once both succeed, and an unknown access token answers
   `401 TOKEN_EXPIRED` so the phone refreshes; the app ends its local session only when the refresh itself is refused.
   Cause of the remaining logouts: a request or the live connection still holding the access token another request had
   just replaced got `SESSION_REVOKED`, and the app signed out.

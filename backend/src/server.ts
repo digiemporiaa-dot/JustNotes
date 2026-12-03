@@ -1,7 +1,6 @@
 import { LocationService } from "./location/service.js";
 import { resolve } from "node:path";
 import { buildAdminApp } from "./admin/app.js";
-import { SimRecordingService } from "./simrec/service.js";
 import { AdminService } from "./admin/service.js";
 import { buildApp } from "./app.js";
 import { PasswordHasher } from "./auth/passwords.js";
@@ -20,7 +19,6 @@ import { PrismaDatabase } from "./db/database.js";
 import { audit } from "./auth/audit.js";
 import { AppUpdateStore } from "./updates/store.js";
 import { SnapService } from "./snaps/service.js";
-import { RecordingService } from "./recordings/service.js";
 import { NoteService } from "./notes/service.js";
 
 async function main() {
@@ -69,31 +67,13 @@ async function main() {
     : undefined;
   const location = new LocationService(database.prisma);
   const snaps = new SnapService(database.prisma, config.SNAPS_DIR ?? null, undefined, push, hub);
-  const recordings = new RecordingService(database.prisma, config.RECORDINGS_DIR ?? null, media, hub);
-  const simRecordings = new SimRecordingService(database.prisma, config.RECORDINGS_DIR ?? null);
   connections.snaps = snaps;
-  const app = buildApp({ config, database, auth, connections, calls, chat, media, push, realtime: { hub }, settings, location, snaps, notes: new NoteService(database.prisma, hub), profile: new ProfileService(database.prisma, chat), recordings, ...(simRecordings.enabled ? { simRecordings } : {}), ...(updates ? { updates } : {}) });
+  const app = buildApp({ config, database, auth, connections, calls, chat, media, push, realtime: { hub }, settings, location, snaps, notes: new NoteService(database.prisma, hub), profile: new ProfileService(database.prisma, chat), ...(updates ? { updates } : {}) });
   logPush = (msg, extra) => app.log.warn(extra ?? {}, msg);
   // The database is owned (and closed) by the public app; the admin app shares it.
-  const adminApp = buildAdminApp({ config, prisma: database.prisma, database, auth, admin, media, pushEnabled: push.enabled, realtime: hub, settings, location, ...(config.RECORDINGS_DIR ? { recordings } : {}), ...(simRecordings.enabled ? { simRecordings } : {}) });
+  const adminApp = buildAdminApp({ config, prisma: database.prisma, database, auth, admin, media, pushEnabled: push.enabled, realtime: hub, settings, location });
 
   const retention = new RetentionService(database.prisma);
-  /**
-   * Runs [task] unless its previous run is still going (audit 2026-12-02): with a slow database, a sweep every
-   * 5 s would otherwise start again before the last one ended, and the runs would pile up.
-   */
-  const oneAtATime = (name: string, task: () => Promise<unknown>) => {
-    let running = false;
-    return () => {
-      if (running) return;
-      running = true;
-      task()
-        .catch((err: unknown) => app.log.warn({ err }, `${name} failed`))
-        .finally(() => {
-          running = false;
-        });
-    };
-  };
   // Hourly housekeeping: spent QR tokens and records past their retention period (D-12).
   // Failures are logged and retried next hour.
   const housekeeping = setInterval(() => {
@@ -102,23 +82,20 @@ async function main() {
   }, 60 * 60 * 1000);
   housekeeping.unref();
   // Ring timeouts and stuck calls: checked every 5 seconds.
-  const callSweep = setInterval(oneAtATime("call sweep", () => calls.sweep()), 5_000);
+  const callSweep = setInterval(() => {
+    calls.sweep().catch((err: unknown) => app.log.warn({ err }, "call sweep failed"));
+  }, 5_000);
   callSweep.unref();
-  // Active calls whose LiveKit room is gone (e.g. LiveKit restarted mid-call): checked every 30 seconds.
-  const orphanSweep = setInterval(oneAtATime("call room check", () => calls.endOrphaned()), 30_000);
-  orphanSweep.unref();
   // Chat exits by lapsed presence lease and the 24 h backstop (D-02): checked every 15 seconds.
-  const chatSweep = setInterval(oneAtATime("chat sweep", () => chat.sweep()), 15_000);
+  const chatSweep = setInterval(() => {
+    chat.sweep().catch((err: unknown) => app.log.warn({ err }, "chat sweep failed"));
+  }, 15_000);
   chatSweep.unref();
   // Unopened snaps are deleted after 24 h (D-27): checked every 10 minutes.
-  const snapSweep = setInterval(oneAtATime("snap sweep", () => snaps.sweep()), 10 * 60_000);
+  const snapSweep = setInterval(() => {
+    snaps.sweep().catch((err: unknown) => app.log.warn({ err }, "snap sweep failed"));
+  }, 10 * 60_000);
   snapSweep.unref();
-  // Call recordings (D-33): delete those older than 7 days, checked hourly.
-  const recordingSweep = setInterval(oneAtATime("recording sweep", () => recordings.sweep()), 60 * 60_000);
-  recordingSweep.unref();
-  // SIM call recordings (D-34): delete those older than 7 days, checked hourly.
-  const simRecordingSweep = setInterval(oneAtATime("sim recording sweep", () => simRecordings.sweep()), 60 * 60_000);
-  simRecordingSweep.unref();
 
   let shuttingDown = false;
   const shutdown = (signal: string) => {
@@ -126,11 +103,7 @@ async function main() {
     shuttingDown = true;
     clearInterval(housekeeping);
     clearInterval(callSweep);
-    clearInterval(orphanSweep);
     clearInterval(chatSweep);
-    clearInterval(snapSweep);
-    clearInterval(recordingSweep);
-    clearInterval(simRecordingSweep);
     app.log.info({ signal }, "shutting down");
     const force = setTimeout(() => {
       app.log.error("shutdown timed out, forcing exit");

@@ -1,12 +1,10 @@
-# Just Notes backend
+# Vault Chat backend
 
 Node.js + TypeScript + Fastify + PostgreSQL (Prisma 7). Design: `../docs/02-architecture.md`,
 API: `../docs/14-api-contracts.md`, status: `../docs/IMPLEMENTATION_PLAN.md`.
 
-Scope: accounts and sessions, QR pairing, chat, calls (LiveKit), snaps, notes, location, profile, push (FCM),
-in-app updates, realtime signals (`/api/v1/ws`), and the Admin Console on a second port (`src/admin`,
-SSH tunnel only). Integration tests need `TEST_DATABASE_URL` (a disposable database); in CI they refuse to be
-skipped.
+Current scope (Phase 1): configuration, logging, error handling, `/healthz`, `/readyz`, database
+connectivity. No accounts or app features yet.
 
 ## Local setup
 

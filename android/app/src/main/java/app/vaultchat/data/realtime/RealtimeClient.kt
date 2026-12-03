@@ -113,7 +113,6 @@ class RealtimeClient(
             "snap.changed" -> field("connectionId")?.let { RealtimeSignal.SnapChanged(it) }
             "connection.changed" -> field("requestId")?.let { RealtimeSignal.ConnectionChanged(it) }
             "notes.changed" -> field("noteId")?.let { RealtimeSignal.NotesChanged(it) }
-            "recording.changed" -> field("callId")?.let { RealtimeSignal.RecordingChanged(it, frame.data["on"]?.jsonPrimitive?.contentOrNull == "true") }
             else -> null
         }
     } catch (_: Exception) {

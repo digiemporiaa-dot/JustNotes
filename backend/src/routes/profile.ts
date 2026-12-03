@@ -2,8 +2,8 @@ import type { FastifyInstance } from "fastify";
 import { authOf, requireUser } from "../auth/plugin.js";
 import type { AuthService } from "../auth/service.js";
 import { AVATARS, NICKNAME_MAX, type ProfileService } from "../profile/service.js";
-import { UUID } from "./schemas.js";
 
+const UUID = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
 
 /** Avatars and nicknames (D-32, docs/14-api-contracts.md §profile). */
 export async function profileRoutes(app: FastifyInstance, opts: { auth: AuthService; profile: ProfileService }) {

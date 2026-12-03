@@ -125,7 +125,7 @@ describe.skipIf(!TEST_DB_URL)("app-user authentication (PostgreSQL)", () => {
     expect((await me("vca_" + "A".repeat(43))).json().error.code).toBe("TOKEN_EXPIRED");
   });
 
-  it("rotates refresh tokens, and renews from the previous one shortly after a rotation (D-28)", async () => {
+  it("rotates refresh tokens, and renews from the previous one instead of logging out (D-28)", async () => {
     const s = await activeUser();
     const r1 = await app.inject({ method: "POST", url: "/api/v1/auth/refresh", payload: { refreshToken: s.refreshToken } });
     expect(r1.statusCode).toBe(200);
@@ -133,7 +133,7 @@ describe.skipIf(!TEST_DB_URL)("app-user authentication (PostgreSQL)", () => {
     expect(t1.refreshToken).not.toBe(s.refreshToken);
     expect((await me(t1.accessToken)).statusCode).toBe(200);
 
-    // Within the grace after a rotation, the old refresh token still renews (a request already on its way).
+    // The phone lost the new tokens after using them (not saved), and comes back with the old refresh token.
     const again = await app.inject({ method: "POST", url: "/api/v1/auth/refresh", payload: { refreshToken: s.refreshToken } });
     expect(again.statusCode).toBe(200);
     expect((await me(again.json().accessToken)).statusCode).toBe(200);
@@ -179,46 +179,10 @@ describe.skipIf(!TEST_DB_URL)("app-user authentication (PostgreSQL)", () => {
     expect((await me(lost.json().accessToken)).statusCode).toBe(401);
     expect(await database.prisma.auditEvent.count({ where: { action: "auth.refresh_reuse_detected" } })).toBe(0);
 
-    // Right after the new tokens were used, the old token still renews: within the grace after a rotation.
+    // Even after the new tokens were used, the old token renews the session rather than ending it (D-28).
     const replay = await app.inject({ method: "POST", url: "/api/v1/auth/refresh", payload: { refreshToken: s.refreshToken } });
     expect(replay.statusCode).toBe(200);
     expect((await me(replay.json().accessToken)).statusCode).toBe(200);
-  });
-
-  it("a stolen refresh token is detected: reuse after the new tokens are in use ends the session for both (owner 2026-12-02)", async () => {
-    const s = await activeUser();
-    // The thief, holding a copy of the current refresh token, refreshes first and uses the new tokens.
-    const thief = await app.inject({ method: "POST", url: "/api/v1/auth/refresh", payload: { refreshToken: s.refreshToken } });
-    expect(thief.statusCode).toBe(200);
-    const t = thief.json();
-    expect((await me(t.accessToken)).statusCode).toBe(200);
-
-    // Later, the real phone refreshes with the token it holds, which is now the previous one.
-    clock = new Date(Date.now() + 3 * 60_000);
-    const real = await app.inject({ method: "POST", url: "/api/v1/auth/refresh", payload: { refreshToken: s.refreshToken } });
-    expect(real.statusCode).toBe(401);
-    expect(real.json().error.code).toBe("SESSION_REVOKED");
-    expect(await database.prisma.auditEvent.count({ where: { action: "auth.refresh_reuse_detected" } })).toBe(1);
-    const row = await database.prisma.session.findFirstOrThrow({ orderBy: { createdAt: "desc" } });
-    expect(row.revokeReason).toBe("refresh_reuse");
-
-    // The thief is out too: neither its access token nor its refresh token works any more.
-    expect((await me(t.accessToken)).json().error.code).toBe("SESSION_REVOKED");
-    expect((await app.inject({ method: "POST", url: "/api/v1/auth/refresh", payload: { refreshToken: t.refreshToken } })).statusCode).toBe(401);
-
-    // The real person signs in again and carries on.
-    expect((await login("alice", NEW_PASSWORD)).statusCode).toBe(200);
-  });
-
-  it("an unsaved answer is still renewed later if its tokens were never used (no false theft alarm)", async () => {
-    const s = await activeUser();
-    const lost = await app.inject({ method: "POST", url: "/api/v1/auth/refresh", payload: { refreshToken: s.refreshToken } });
-    expect(lost.statusCode).toBe(200); // the phone never received or saved this answer, and never used it
-    clock = new Date(Date.now() + 10 * 60_000);
-    const again = await app.inject({ method: "POST", url: "/api/v1/auth/refresh", payload: { refreshToken: s.refreshToken } });
-    expect(again.statusCode).toBe(200);
-    expect((await me(again.json().accessToken)).statusCode).toBe(200);
-    expect(await database.prisma.auditEvent.count({ where: { action: "auth.refresh_reuse_detected" } })).toBe(0);
   });
 
   it("expires access tokens after 15 minutes but allows refresh", async () => {

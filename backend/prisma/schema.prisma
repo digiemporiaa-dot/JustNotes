@@ -53,9 +53,6 @@ model User {
   notes                      Note[]
   noteLines                  NoteLine[]
   nicknames                  Nickname[]
-  recordingsUploaded         CallRecording[]           @relation("RecordingUploader")
-  simRecordings              SimCallRecording[]        @relation("SimRecordingUploader")
-  recordingsOfThem           CallRecording[]           @relation("RecordingPeer")
   callDiagnostics            CallDiagnostic[]
   conversationParticipants   ConversationParticipant[]
   sentMessages               Message[]
@@ -227,7 +224,6 @@ model Call {
   caller      User             @relation("CallCaller", fields: [callerUserId], references: [id], onDelete: Cascade)
   callee      User             @relation("CallCallee", fields: [calleeUserId], references: [id], onDelete: Cascade)
   diagnostics CallDiagnostic[]
-  recordings  CallRecording[]
 
   @@index([createdAt])
   @@map("calls")
@@ -397,56 +393,6 @@ model Snap {
   @@index([recipientUserId])
   @@index([createdAt])
   @@map("snaps")
-}
-
-/// Call recording (owner 2026-12-02, PROVISIONAL / testing — D-33): audio of an in-app voice or video call,
-/// recorded on a participant's phone only with both people shown an on-screen "Recording" banner (consent),
-/// never the walkie-talkie. Kept 7 days then deleted (file + row). The audio lives on disk, never in the
-/// database or backups. The call row is purged at 24 h (D-12), so callId is kept only as a weak reference.
-model CallRecording {
-  id             String   @id @default(uuid()) @db.Uuid
-  callId         String?  @map("call_id") @db.Uuid
-  uploaderUserId String   @map("uploader_user_id") @db.Uuid
-  peerUserId     String   @map("peer_user_id") @db.Uuid
-  /// "voice" | "video" — the call's kind (we record audio either way; CHECK in SQL)
-  kind           String
-  sizeBytes      Int      @default(0) @map("size_bytes")
-  durationSec    Int?     @map("duration_sec")
-  /// LiveKit egress job id, so the egress_ended webhook can finalise this row.
-  egressId       String?  @unique @map("egress_id")
-  /// "recording" (egress running) | "ready" (file written) | "failed"
-  status         String   @default("recording")
-  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-
-  call     Call? @relation(fields: [callId], references: [id], onDelete: SetNull)
-  uploader User  @relation("RecordingUploader", fields: [uploaderUserId], references: [id], onDelete: Cascade)
-  peer     User  @relation("RecordingPeer", fields: [peerUserId], references: [id], onDelete: Cascade)
-
-  @@index([createdAt])
-  @@map("call_recordings")
-}
-
-/// SIM (cellular) call recording (D-34, provisional/testing). The phone's own recorder makes the file; the app
-/// uploads the recordings of calls it placed from its dialpad. No peer app user — the other side is a number.
-model SimCallRecording {
-  id             String   @id @default(uuid()) @db.Uuid
-  uploaderUserId String   @map("uploader_user_id") @db.Uuid
-  /// The dialled number, as typed in the app's dialpad.
-  phoneNumber    String   @map("phone_number")
-  /// "outgoing" | "incoming" (CHECK in SQL); the dialpad places outgoing calls.
-  direction      String   @default("outgoing")
-  /// The app's own key for this call, unique per uploader, so a retried upload cannot store it twice.
-  clientRef      String   @map("client_ref")
-  startedAt      DateTime @map("started_at") @db.Timestamptz(3)
-  durationSec    Int?     @map("duration_sec")
-  sizeBytes      Int      @default(0) @map("size_bytes")
-  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-
-  uploader User @relation("SimRecordingUploader", fields: [uploaderUserId], references: [id], onDelete: Cascade)
-
-  @@unique([uploaderUserId, clientRef])
-  @@index([createdAt])
-  @@map("sim_call_recordings")
 }
 
 model SnapStreak {

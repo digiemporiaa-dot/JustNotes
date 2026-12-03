@@ -4,8 +4,9 @@ import { authOf, requireUser } from "../auth/plugin.js";
 import type { AuthService } from "../auth/service.js";
 import { appError } from "../errors.js";
 import type { SnapKind, SnapService } from "../snaps/service.js";
-import { idParams } from "./schemas.js";
 
+const UUID = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
+const idParams = { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string", pattern: UUID } } } as const;
 const TYPES: Record<SnapKind, string> = { photo: "image/jpeg", video: "video/mp4" };
 
 /** Snaps (D-27, docs/14-api-contracts.md §5a). The media bytes are never logged. */

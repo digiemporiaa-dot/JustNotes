@@ -57,8 +57,6 @@ export class UserRateLimiter {
 
   /** Returns seconds to wait, or 0 if the action is allowed (and counts it). */
   take(key: string, now: number): number {
-    // Keyed by IP for the API-wide ceiling, so drop finished windows now and then instead of growing forever.
-    if (this.windows.size > 10_000) for (const [k, v] of this.windows) if (now - v.start >= this.windowMs) this.windows.delete(k);
     const w = this.windows.get(key);
     if (!w || now - w.start >= this.windowMs) {
       this.windows.set(key, { start: now, count: 1 });

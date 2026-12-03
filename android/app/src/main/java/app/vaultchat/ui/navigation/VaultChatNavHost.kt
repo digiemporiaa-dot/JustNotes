@@ -57,7 +57,6 @@ import app.vaultchat.ui.connect.ScanQrScreen
 import app.vaultchat.ui.connect.ScanQrViewModel
 import app.vaultchat.ui.connect.ShowQrScreen
 import app.vaultchat.ui.connect.ShowQrViewModel
-import app.vaultchat.ui.dialer.DialpadScreen
 import app.vaultchat.ui.home.HomeScreen
 import app.vaultchat.ui.notes.NoteEditorScreen
 import app.vaultchat.ui.notes.NoteEditorViewModel
@@ -97,10 +96,6 @@ data object HomeRoute
 /** Just Notes: the screen the app opens on (D-31). */
 @Serializable
 data object NotesRoute
-
-/** The dialpad for SIM call recording (D-34, owner 2026-12-02). */
-@Serializable
-data object DialerRoute
 
 /** One note; [id] is null for a new one. */
 @Serializable
@@ -377,12 +372,7 @@ fun VaultChatNavHost(container: AppContainer) {
                 onSnapTo = { c -> navController.navigate(SnapCameraRoute(c.id)) },
                 onOpenMap = { navController.navigate(MapRoute) { launchSingleTop = true } },
                 onChangePassword = { navController.navigate(ChangePasswordRoute(forced = false)) },
-                onOpenDialer = { navController.navigate(DialerRoute) },
             )
-        }
-        composable<DialerRoute> {
-            LaunchedEffect(Unit) { container.simCallCoordinator.retryPending() }
-            DialpadScreen(coordinator = container.simCallCoordinator, onBack = { navController.popBackStack() })
         }
         composable<ChatRoute> { entry ->
             val route = entry.toRoute<ChatRoute>()

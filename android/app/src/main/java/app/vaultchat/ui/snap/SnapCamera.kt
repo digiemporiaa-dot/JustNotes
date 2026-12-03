@@ -46,6 +46,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Matrix
@@ -157,12 +158,10 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import app.vaultchat.ui.components.findActivity
 
 /** What was just taken, before it is sent: a photo in memory, or a video in a temporary file. */
 private sealed interface Taken {
@@ -463,11 +462,7 @@ private fun CaptureView(
             .setResolutionSelector(
                 ResolutionSelector.Builder()
                     .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
-                    // At most about 12 MP: still well above the 3264 px that is sent, but a 50-200 MP sensor's full
-                    // frame would need 200-800 MB as a bitmap before it is scaled down (audit 2026-12-02).
-                    .setResolutionStrategy(
-                        ResolutionStrategy(android.util.Size(4000, 3000), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER),
-                    )
+                    .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
                     .build(),
             )
             .build()
@@ -615,23 +610,15 @@ private fun CaptureView(
                 // Decoding a full-resolution photo takes a moment: off the main thread, so
                 // the camera screen never freezes (owner, 2026-11-19: smoother UI).
                 scope.launch {
-                    val photo = try {
-                        withContext(Dispatchers.Default) {
-                            try {
-                                toUprightJpeg(image.toBitmap(), image.imageInfo.rotationDegrees, mirror)
-                            } finally {
-                                image.close()
-                            }
+                    val photo = withContext(Dispatchers.Default) {
+                        try {
+                            toUprightJpeg(image.toBitmap(), image.imageInfo.rotationDegrees, mirror)
+                        } finally {
+                            image.close()
                         }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Throwable) {
-                        // Out of memory or a decoding failure: no photo, but the camera stays usable instead of
-                        // the app closing (audit 2026-12-02).
-                        null
                     }
                     taking = false
-                    photo?.let(onPhoto)
+                    onPhoto(photo)
                 }
             }
             override fun onError(exception: ImageCaptureException) {
@@ -1018,6 +1005,15 @@ private fun CameraToggle(
     }
 }
 
+/** Finds the activity behind a Compose context (for the screen brightness). */
+private fun Context.findActivity(): Activity? {
+    var c: Context? = this
+    while (c is ContextWrapper) {
+        if (c is Activity) return c
+        c = c.baseContext
+    }
+    return null
+}
 
 private val GlowWhite = Color(0xFFFFF6E8)
 
@@ -1042,10 +1038,7 @@ private fun toUprightJpeg(raw: Bitmap, rotation: Int, mirror: Boolean): Taken.Ph
         // A front-camera photo comes out as the preview showed it (mirrored), as in Snapchat (owner, 2026-11-19).
         if (mirror) postScale(-1f, 1f)
     }
-    val upright = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
-    // The full-size frame is not needed once the upright copy exists; free it at once.
-    if (upright !== raw) raw.recycle()
-    return encodePhoto(upright)
+    return encodePhoto(Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true))
 }
 
 /** A JPEG of [upright] for sending, with the bitmap kept for the preview. */

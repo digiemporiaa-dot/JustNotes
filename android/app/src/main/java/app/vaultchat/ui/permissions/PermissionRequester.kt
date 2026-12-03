@@ -2,6 +2,7 @@ package app.vaultchat.ui.permissions
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -23,7 +24,6 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import app.vaultchat.domain.permissions.AppPermission
 import app.vaultchat.domain.permissions.PermissionStatus
 import app.vaultchat.domain.permissions.PermissionStatusResolver
-import app.vaultchat.ui.components.findActivity
 
 /**
  * Remembers whether the app has asked for a permission before. Android does not expose this,
@@ -129,3 +129,8 @@ fun openAppSettings(context: Context) {
     context.startActivity(intent)
 }
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}

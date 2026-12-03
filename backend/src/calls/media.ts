@@ -1,5 +1,4 @@
-import { AccessToken, EgressClient, EncodedFileOutput, EncodedFileType, RoomServiceClient, TrackSource, WebhookReceiver } from "livekit-server-sdk";
-import { EgressStatus } from "@livekit/protocol";
+import { AccessToken, RoomServiceClient, TrackSource, WebhookReceiver } from "livekit-server-sdk";
 
 /** The LiveKit operations the backend needs. Lets tests substitute a fake. */
 export interface MediaGateway {
@@ -13,15 +12,6 @@ export interface MediaGateway {
   verifyWebhook(body: string, authHeader: string | undefined): Promise<MediaWebhookEvent>;
   /** Throws if the media server's API cannot be reached (Admin Console health). */
   ping?(): Promise<void>;
-  /** The rooms LiveKit holds now and how many people are in each. Throws if LiveKit cannot be reached. */
-  liveRooms?(): Promise<Map<string, number>>;
-  /**
-   * Call recording (D-33): starts an audio-only room-composite egress writing an OGG file to [filepath]
-   * (a path on the shared recordings volume). Returns the egress id. Absent on the test fake.
-   */
-  startAudioEgress?(room: string, filepath: string): Promise<string>;
-  /** Stops a running egress; the file is finalised and the egress_ended webhook fires. */
-  stopEgress?(egressId: string): Promise<void>;
 }
 
 export interface MediaWebhookEvent {
@@ -29,11 +19,6 @@ export interface MediaWebhookEvent {
   roomName?: string;
   participantIdentity?: string;
   numParticipants?: number;
-  /** Egress events (D-33): the job id, whether it finished and its file's size and length. */
-  egressId?: string;
-  egressDone?: "complete" | "failed";
-  egressSizeBytes?: number;
-  egressDurationSec?: number;
 }
 
 export const JOIN_TOKEN_TTL_SECONDS = 600;
@@ -41,7 +26,6 @@ export const JOIN_TOKEN_TTL_SECONDS = 600;
 export class LiveKitGateway implements MediaGateway {
   private readonly rooms: RoomServiceClient;
   private readonly webhooks: WebhookReceiver;
-  private readonly egress: EgressClient;
 
   constructor(
     readonly publicUrl: string,
@@ -51,20 +35,6 @@ export class LiveKitGateway implements MediaGateway {
   ) {
     this.rooms = new RoomServiceClient(apiUrl, apiKey, apiSecret);
     this.webhooks = new WebhookReceiver(apiKey, apiSecret);
-    this.egress = new EgressClient(apiUrl, apiKey, apiSecret);
-  }
-
-  async startAudioEgress(room: string, filepath: string): Promise<string> {
-    const info = await this.egress.startRoomCompositeEgress(
-      room,
-      new EncodedFileOutput({ fileType: EncodedFileType.OGG, filepath }),
-      { audioOnly: true },
-    );
-    return info.egressId;
-  }
-
-  async stopEgress(egressId: string): Promise<void> {
-    await this.egress.stopEgress(egressId);
   }
 
   async createRoom(name: string, emptyTimeoutSeconds: number): Promise<void> {
@@ -78,11 +48,6 @@ export class LiveKitGateway implements MediaGateway {
 
   async ping(): Promise<void> {
     await this.rooms.listRooms();
-  }
-
-  async liveRooms(): Promise<Map<string, number>> {
-    const rooms = await this.rooms.listRooms();
-    return new Map(rooms.map((r) => [r.name, r.numParticipants]));
   }
 
   async joinToken(identity: string, displayName: string, room: string, listenOnly = false): Promise<string> {
@@ -108,19 +73,11 @@ export class LiveKitGateway implements MediaGateway {
 
   async verifyWebhook(body: string, authHeader: string | undefined): Promise<MediaWebhookEvent> {
     const e = await this.webhooks.receive(body, authHeader);
-    const egress = e.egressInfo;
-    const file = egress?.fileResults?.[0];
     return {
       event: e.event,
-      roomName: e.room?.name ?? egress?.roomName,
+      roomName: e.room?.name,
       participantIdentity: e.participant?.identity,
       numParticipants: e.room?.numParticipants,
-      egressId: egress?.egressId,
-      egressDone:
-        egress?.status === EgressStatus.EGRESS_COMPLETE ? "complete" : egress?.status === EgressStatus.EGRESS_FAILED ? "failed" : undefined,
-      egressSizeBytes: file ? Number(file.size) : undefined,
-      // Egress reports nanoseconds.
-      egressDurationSec: file ? Math.round(Number(file.duration) / 1e9) : undefined,
     };
   }
 }

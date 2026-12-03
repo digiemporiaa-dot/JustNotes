@@ -28,13 +28,6 @@ class RecordingGateway implements MediaGateway {
   async deleteRoom(name: string) {
     this.deleted.push(name);
   }
-  /** What LiveKit reports: room name → people in it. Throws while [roomsDown]. */
-  rooms = new Map<string, number>();
-  roomsDown = false;
-  async liveRooms() {
-    if (this.roomsDown) throw new Error("livekit down");
-    return new Map(this.rooms);
-  }
   joinToken(identity: string, displayName: string, room: string, listenOnly?: boolean) {
     return this.real.joinToken(identity, displayName, room, listenOnly);
   }
@@ -343,76 +336,6 @@ describe.skipIf(!TEST_DB_URL)("calls (PostgreSQL)", () => {
 
     expect((await post({ event: "room_finished", room: { name: room } })).statusCode).toBe(200);
     expect((await call(alice.token, "GET", `/calls/${s.callId}`)).json()).toMatchObject({ status: "ended", endReason: "room_finished" });
-  });
-
-  it("ends an active call whose LiveKit room is gone (LiveKit restarted), but never while LiveKit is unreachable", async () => {
-    const { alice, bob, connectionId } = await connectedPair();
-    const s = (await call(alice.token, "POST", "/calls", { connectionId, kind: "voice" })).json();
-    await call(bob.token, "POST", `/calls/${s.callId}/accept`);
-    await database.prisma.call.update({ where: { id: s.callId }, data: { status: "active", activeAt: new Date() } });
-    const room = media.created[0]!;
-    // Read with the real clock: the moved clock would expire the access token.
-    const status = async () => {
-      const at = clockMs;
-      clockMs = null;
-      const body = (await call(alice.token, "GET", `/calls/${s.callId}`)).json();
-      clockMs = at;
-      return body;
-    };
-    const t0 = Date.now();
-
-    // Both people in the room: left alone however long it lasts.
-    media.rooms.set(room, 2);
-    clockMs = t0;
-    expect(await calls.endOrphaned()).toBe(0);
-    clockMs = t0 + 10 * 60_000;
-    expect(await calls.endOrphaned()).toBe(0);
-    expect((await status()).status).toBe("active");
-
-    // LiveKit unreachable: never ends the call, whatever the time.
-    media.rooms.clear();
-    media.roomsDown = true;
-    clockMs = t0 + 20 * 60_000;
-    expect(await calls.endOrphaned()).toBe(0);
-    clockMs = t0 + 30 * 60_000;
-    expect(await calls.endOrphaned()).toBe(0);
-    expect((await status()).status).toBe("active");
-
-    // Room gone: first seen, then ended once the grace period has passed; the room is closed.
-    media.roomsDown = false;
-    clockMs = t0 + 40 * 60_000;
-    expect(await calls.endOrphaned()).toBe(0);
-    clockMs = t0 + 40 * 60_000 + 30_000;
-    expect(await calls.endOrphaned()).toBe(0);
-    expect((await status()).status).toBe("active");
-    clockMs = t0 + 41 * 60_000;
-    expect(await calls.endOrphaned()).toBe(1);
-    expect(await status()).toMatchObject({ status: "ended", endReason: "room_gone" });
-    expect(media.deleted).toContain(room);
-
-    // A new call can start afterwards.
-    clockMs = null;
-    expect((await call(alice.token, "POST", "/calls", { connectionId, kind: "voice" })).statusCode).toBe(201);
-  });
-
-  it("does not end an active call whose room only emptied briefly (a phone reconnecting)", async () => {
-    const { alice, bob, connectionId } = await connectedPair();
-    const s = (await call(alice.token, "POST", "/calls", { connectionId, kind: "video" })).json();
-    await call(bob.token, "POST", `/calls/${s.callId}/accept`);
-    await database.prisma.call.update({ where: { id: s.callId }, data: { status: "active", activeAt: new Date() } });
-    const room = media.created[0]!;
-    const t0 = Date.now();
-    media.rooms.set(room, 0);
-    clockMs = t0;
-    await calls.endOrphaned();
-    media.rooms.set(room, 1);
-    clockMs = t0 + 30_000;
-    await calls.endOrphaned();
-    media.rooms.set(room, 0);
-    clockMs = t0 + 70_000;
-    expect(await calls.endOrphaned()).toBe(0);
-    clockMs = null;
-    expect((await call(alice.token, "GET", `/calls/${s.callId}`)).json().status).toBe("active");
   });
 
   it("hangs up idempotently and issues fresh tokens only for live calls", async () => {

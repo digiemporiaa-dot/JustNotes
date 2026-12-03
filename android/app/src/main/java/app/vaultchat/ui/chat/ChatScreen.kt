@@ -20,6 +20,7 @@ import app.vaultchat.domain.chat.MessageKind
 import app.vaultchat.domain.chat.Reaction
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.os.Build
 import android.text.Editable
 import android.text.format.DateUtils
@@ -170,7 +171,6 @@ import app.vaultchat.ui.components.BannerKind
 import app.vaultchat.ui.components.InitialsAvatar
 import app.vaultchat.ui.components.FullScreenLoading
 import app.vaultchat.ui.components.StatusBanner
-import app.vaultchat.ui.components.findActivity
 
 /**
  * Text chat (docs/07-chat-and-disappearing-messages.md, docs/15-android-ui-ux.md). Back and the
@@ -1427,6 +1427,11 @@ private fun noticeText(notice: ChatNotice?): Pair<BannerKind, String>? = when (n
     ChatNotice.NETWORK -> BannerKind.WARNING to stringResource(R.string.server_unreachable)
 }
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 /** How far a message is swiped before letting go replies to it, and how far it follows the finger. */
 private val SWIPE_REPLY = 56.dp

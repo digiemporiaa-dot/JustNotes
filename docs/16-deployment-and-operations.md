@@ -139,17 +139,6 @@ session open while changing rules.
 
 After deployment, run an external port scan and confirm it matches this table exactly.
 
-## 7a. Call recording (D-33, provisional/testing)
-
-Call recording (D-33) is **off unless `RECORDINGS_DIR` is set and the egress stack is deployed**. It adds two
-containers to `docker-compose.prod.yml`: `redis` (internal only, not published) and `egress`
-(`livekit/egress`, runs headless Chrome to mix audio). The LiveKit server config gains a `redis:` block so it
-can coordinate with egress. Recordings are written as OGG to the shared `vaultchat-recordings` volume, which
-the backend reads; they are **audio only**, kept **7 days**, and never backed up. Extra load: Redis is
-tiny; audio-only egress is much lighter than video egress but still runs Chrome, so budget ~0.5–1 GB RAM for
-it on the VPS. **To remove recording**: delete the `redis` and `egress` services, the `redis:` block in
-`LIVEKIT_CONFIG`, and `RECORDINGS_DIR`; the app's record button and the backend route then simply 503.
-
 ## 8. LiveKit deployment
 
 ### 8.1 Networking mode
