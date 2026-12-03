@@ -48,9 +48,6 @@ class FakeCallRepo : CallRepository {
     override suspend fun cancel(callId: String) = CallResult.Ok(Unit).also { calls += "cancel" }
     override suspend fun end(callId: String, reason: String) = CallResult.Ok(Unit).also { calls += "end:$reason" }
     override suspend fun diagnostics(callId: String, summary: Map<String, Any?>) = CallResult.Ok(Unit).also { diagnostics += summary }
-    val recordingCalls = mutableListOf<String>()
-    override suspend fun startRecording(callId: String) = CallResult.Ok(Unit).also { recordingCalls += "start" }
-    override suspend fun stopRecording(callId: String) = CallResult.Ok(Unit).also { recordingCalls += "stop" }
 }
 
 class FakeMedia : MediaSession {
@@ -549,38 +546,5 @@ class CallControllerTest {
         assertEquals(CallPhase.ENDED, c.state.value.phase)
         assertEquals(listOf("start", "cancel"), repo.calls)
         assertFalse("no media join for a call the person hung up", media.connected)
-    }
-
-    @Test
-    fun `recording starts only in an active voice or video call and both phones follow the signal (D-33)`() = runTest {
-        val live = object : RealtimeSignals {
-            override val signals = MutableSharedFlow<RealtimeSignal>(extraBufferCapacity = 8)
-            override val connected = MutableStateFlow(true)
-        }
-        val c = CallController(repo, media, backgroundScope, { testScheduler.currentTime }, live)
-        c.startOutgoing("conn", CallKind.VIDEO, "bob")
-        runCurrent()
-
-        // Ringing: recording does nothing yet.
-        c.toggleRecording(); runCurrent()
-        assertTrue(repo.recordingCalls.isEmpty())
-
-        repo.status = CallStatus.ACCEPTED
-        advanceTimeBy(CallController.STATUS_POLL_MS + 1)
-        media.events.emit(MediaEvent.RemoteJoined); runCurrent()
-        assertEquals(CallPhase.ACTIVE, c.state.value.phase)
-
-        // Start recording.
-        c.toggleRecording(); runCurrent()
-        assertEquals(listOf("start"), repo.recordingCalls)
-        assertTrue(c.state.value.recording)
-
-        // The other phone stops it: the banner follows the server signal.
-        live.signals.emit(RealtimeSignal.RecordingChanged("c1", on = false)); runCurrent()
-        assertFalse(c.state.value.recording)
-
-        // Toggling again from off calls start again.
-        c.toggleRecording(); runCurrent()
-        assertEquals(listOf("start", "start"), repo.recordingCalls)
     }
 }

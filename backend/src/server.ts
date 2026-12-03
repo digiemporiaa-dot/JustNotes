@@ -19,7 +19,6 @@ import { PrismaDatabase } from "./db/database.js";
 import { audit } from "./auth/audit.js";
 import { AppUpdateStore } from "./updates/store.js";
 import { SnapService } from "./snaps/service.js";
-import { RecordingService } from "./recordings/service.js";
 import { NoteService } from "./notes/service.js";
 
 async function main() {
@@ -68,9 +67,8 @@ async function main() {
     : undefined;
   const location = new LocationService(database.prisma);
   const snaps = new SnapService(database.prisma, config.SNAPS_DIR ?? null, undefined, push, hub);
-  const recordings = new RecordingService(database.prisma, config.RECORDINGS_DIR ?? null, media, hub);
   connections.snaps = snaps;
-  const app = buildApp({ config, database, auth, connections, calls, chat, media, push, realtime: { hub }, settings, location, snaps, notes: new NoteService(database.prisma, hub), profile: new ProfileService(database.prisma, chat), recordings, ...(updates ? { updates } : {}) });
+  const app = buildApp({ config, database, auth, connections, calls, chat, media, push, realtime: { hub }, settings, location, snaps, notes: new NoteService(database.prisma, hub), profile: new ProfileService(database.prisma, chat), ...(updates ? { updates } : {}) });
   logPush = (msg, extra) => app.log.warn(extra ?? {}, msg);
   // The database is owned (and closed) by the public app; the admin app shares it.
   const adminApp = buildAdminApp({ config, prisma: database.prisma, database, auth, admin, media, pushEnabled: push.enabled, realtime: hub, settings, location });
@@ -108,9 +106,6 @@ async function main() {
   // Unopened snaps are deleted after 24 h (D-27): checked every 10 minutes.
   const snapSweep = setInterval(oneAtATime("snap sweep", () => snaps.sweep()), 10 * 60_000);
   snapSweep.unref();
-  // Call recordings (D-33): delete those older than 7 days, checked hourly.
-  const recordingSweep = setInterval(oneAtATime("recording sweep", () => recordings.sweep()), 60 * 60_000);
-  recordingSweep.unref();
 
   let shuttingDown = false;
   const shutdown = (signal: string) => {
@@ -120,7 +115,6 @@ async function main() {
     clearInterval(callSweep);
     clearInterval(chatSweep);
     clearInterval(snapSweep);
-    clearInterval(recordingSweep);
     app.log.info({ signal }, "shutting down");
     const force = setTimeout(() => {
       app.log.error("shutdown timed out, forcing exit");

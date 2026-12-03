@@ -59,13 +59,10 @@ services:
       APP_UPLOAD_TOKEN: ${APP_UPLOAD_TOKEN:-}
       # Snaps (D-27): files wait here until opened (then deleted) or for at most 24 h. Not backed up.
       SNAPS_DIR: /snaps
-      # Call recordings (D-33, provisional/testing): audio files, kept 7 days then deleted. Not backed up.
-      RECORDINGS_DIR: /recordings
     volumes:
       - vaultchat-backups:/backups:ro
       - vaultchat-app-updates:/app-updates
       - vaultchat-snaps:/snaps
-      - vaultchat-recordings:/recordings
       # Secret files placed on the VPS by hand (never in git), readable by the container's user
       # (uid 1000): chown 1000 <file> && chmod 400 <file>. Empty directory = push disabled.
       - /opt/vaultchat/secrets:/run/secrets/vaultchat:ro
@@ -126,10 +123,6 @@ services:
           api_key: ${LIVEKIT_API_KEY:?}
           urls:
             - http://backend:3000/internal/livekit/webhook
-        # Redis lets the server coordinate with the egress worker for call recording (D-33). Only
-        # reachable on the internal network; no password needed (not published).
-        redis:
-          address: redis:6379
         logging:
           level: info
     ports:
@@ -156,51 +149,6 @@ services:
       - traefik.http.services.vaultchat-rtc.loadbalancer.server.port=7880
     logging: *logging
 
-  # Call recording (D-33, provisional/testing). Redis coordinates LiveKit with the egress worker; the egress
-  # worker records an audio-only mix of a room and writes the OGG file to the shared recordings volume, which
-  # the backend reads. To remove recording: delete these two services, the `redis:` block in LIVEKIT_CONFIG,
-  # and RECORDINGS_DIR. Not needed for calls, chat, snaps or notes.
-  redis:
-    image: redis:7.4-alpine   # pinned; internal only, not published
-    restart: unless-stopped
-    # Run as the redis user directly: the image's root entrypoint uses gosu to drop privileges, which
-    # no-new-privileges blocks (that crashed it with exit 127, 2026-12-02). No persistence, so read-only root
-    # is fine; /data and /tmp are tmpfs.
-    user: redis
-    command: ["redis-server", "--save", "", "--appendonly", "no"]
-    read_only: true
-    tmpfs: ["/data", "/tmp"]
-    cap_drop: ["ALL"]
-    security_opt: ["no-new-privileges:true"]
-    networks: [default]
-    logging: *logging
-
-  egress:
-    image: livekit/egress:v1.15.0   # pinned (checked on Docker Hub 2026-12-02); read release notes before changing
-    restart: unless-stopped
-    # Egress runs headless Chrome for the audio mix, so it needs a writable /tmp and more room than the others.
-    tmpfs: ["/tmp"]
-    # Chrome needs a large /dev/shm; Docker's 64 MB default makes it crash mid-recording.
-    shm_size: 1gb
-    cap_drop: ["ALL"]
-    security_opt: ["no-new-privileges:true"]
-    environment:
-      # The whole egress config (read from EGRESS_CONFIG_BODY). The API key/secret match the backend and the
-      # LiveKit server; Redis is the internal coordinator. Audio files land on the shared recordings volume.
-      EGRESS_CONFIG_BODY: |
-        redis:
-          address: redis:6379
-        api_key: ${LIVEKIT_API_KEY:?}
-        api_secret: ${LIVEKIT_API_SECRET:?}
-        ws_url: ws://livekit:7880
-        insecure: true
-        log_level: info
-        enable_chrome_sandbox: false
-    volumes:
-      - vaultchat-recordings:/recordings
-    networks: [default]
-    logging: *logging
-
   backup:
     # Run by a scheduled task (e.g. Coolify): `docker compose ... run --rm backup`.
     profiles: ["backup"]
@@ -225,7 +173,6 @@ volumes:
   vaultchat-backups:
   vaultchat-app-updates:
   vaultchat-snaps:
-  vaultchat-recordings:
 
 networks:
   # Coolify's shared network, where its PostgreSQL resource lives (created by Coolify; `docker

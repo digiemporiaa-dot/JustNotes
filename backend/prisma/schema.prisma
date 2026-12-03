@@ -53,8 +53,6 @@ model User {
   notes                      Note[]
   noteLines                  NoteLine[]
   nicknames                  Nickname[]
-  recordingsUploaded         CallRecording[]           @relation("RecordingUploader")
-  recordingsOfThem           CallRecording[]           @relation("RecordingPeer")
   callDiagnostics            CallDiagnostic[]
   conversationParticipants   ConversationParticipant[]
   sentMessages               Message[]
@@ -226,7 +224,6 @@ model Call {
   caller      User             @relation("CallCaller", fields: [callerUserId], references: [id], onDelete: Cascade)
   callee      User             @relation("CallCallee", fields: [calleeUserId], references: [id], onDelete: Cascade)
   diagnostics CallDiagnostic[]
-  recordings  CallRecording[]
 
   @@index([createdAt])
   @@map("calls")
@@ -396,33 +393,6 @@ model Snap {
   @@index([recipientUserId])
   @@index([createdAt])
   @@map("snaps")
-}
-
-/// Call recording (owner 2026-12-02, PROVISIONAL / testing — D-33): audio of an in-app voice or video call,
-/// recorded on a participant's phone only with both people shown an on-screen "Recording" banner (consent),
-/// never the walkie-talkie. Kept 7 days then deleted (file + row). The audio lives on disk, never in the
-/// database or backups. The call row is purged at 24 h (D-12), so callId is kept only as a weak reference.
-model CallRecording {
-  id             String   @id @default(uuid()) @db.Uuid
-  callId         String?  @map("call_id") @db.Uuid
-  uploaderUserId String   @map("uploader_user_id") @db.Uuid
-  peerUserId     String   @map("peer_user_id") @db.Uuid
-  /// "voice" | "video" — the call's kind (we record audio either way; CHECK in SQL)
-  kind           String
-  sizeBytes      Int      @default(0) @map("size_bytes")
-  durationSec    Int?     @map("duration_sec")
-  /// LiveKit egress job id, so the egress_ended webhook can finalise this row.
-  egressId       String?  @unique @map("egress_id")
-  /// "recording" (egress running) | "ready" (file written) | "failed"
-  status         String   @default("recording")
-  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-
-  call     Call? @relation(fields: [callId], references: [id], onDelete: SetNull)
-  uploader User  @relation("RecordingUploader", fields: [uploaderUserId], references: [id], onDelete: Cascade)
-  peer     User  @relation("RecordingPeer", fields: [peerUserId], references: [id], onDelete: Cascade)
-
-  @@index([createdAt])
-  @@map("call_recordings")
 }
 
 model SnapStreak {
