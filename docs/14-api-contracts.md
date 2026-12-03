@@ -213,10 +213,6 @@ All routes require the caller to be the caller or callee of `{id}` (else `404`).
   anything else is ignored). `POST /conversations/:id/typing` (empty body, 204, 40/min) relays the live
   signal `chat.typing {conversationId}` to the other participant; nothing is stored.
 - *(Snaps, D-27, 2026-11-19; view once 2026-11-21)* `POST /connections/:id/snaps?kind=photo|video[&once=true]`
-- *(SIM call recordings, D-34, 2026-12-02)* `POST /sim-recordings?number=<dialled>&ref=<client-key>&startedAt=<epoch-ms>[&durationSec=<n>]`
-  with the raw audio body (`audio/mp4`, `audio/mpeg`, `audio/amr`, `audio/ogg`, …). Streamed to disk under the
-  recordings volume's `sim/` folder; one row per `(uploader, ref)`, so a retried upload is a no-op. Admin only:
-  `GET /admin/sim-recordings` and `/admin/sim-recordings/:id/audio`. Provisional/testing; reverts with D-33.
   with the raw body as `image/jpeg` (≤ 6 MB) or `video/mp4` (≤ 20 MB), checked by magic bytes → 201
   `{ id, streak }`; 30/min. `once=true` marks it view once. `GET /snaps` → `{ items: [{ id, connectionId,
   from: {id, username}, kind, viewOnce, createdAt }] }` (snaps waiting for the caller). `POST /snaps/:id/open`

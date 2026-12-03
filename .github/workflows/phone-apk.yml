@@ -40,10 +40,8 @@ jobs:
       FCM_SENDER_ID: ${{ vars.VAULTCHAT_FCM_SENDER_ID }}
     steps:
       - uses: actions/checkout@v4
-      # Each run gets a higher version number than the last; the first test builds were version 1. The
-      # offset is 1000 since the repository was recreated (2026-11-30): run numbers restarted at 1, and the
-      # phones already had versions up to about 175, which Android would not let a lower number replace.
-      - run: echo "VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+      # Each run gets a higher version number than the last; the first test builds were version 1.
+      - run: echo "VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
       - name: URL is https
         run: |
           case "$API_URL" in https://*/) ;; *) echo "api_url must start with https:// and end with /"; exit 1 ;; esac
@@ -89,11 +87,6 @@ jobs:
           cp app/build/outputs/apk/phone/app-phone.apk out/vaultchat-debug.apk
           sha256sum out/vaultchat-debug.apk | tee out/SHA256.txt
           echo "Version $VERSION_CODE, built for $API_URL" >> out/SHA256.txt
-          # R8 renames classes: this file turns a crash log from the phone back into readable names.
-          cp app/build/outputs/mapping/phone/mapping.txt out/ 2>/dev/null || true
-          # What the APK is made of (MB, as stored in the APK), to see where its size goes.
-          echo "APK size: $(( $(stat -c %s out/vaultchat-debug.apk) / 1000000 )) MB"
-          unzip -lv out/vaultchat-debug.apk | awk 'NR>3 && $8 != "" {split($8, p, "/"); k = (p[1] == "lib") ? "lib/" p[2] : (p[1] ~ /\.dex$/ ? "dex" : p[1]); sz[k] += $3} END {for (k in sz) printf "  %-22s %6.1f MB\n", k, sz[k] / 1e6}' | sort -k2 -nr
       # Saved before the in-app upload, so the APK can be installed by hand even if that upload fails.
       - uses: actions/upload-artifact@v4
         with:

@@ -12,11 +12,8 @@ import type { Database } from "../db/database.js";
 import { AppError } from "../errors.js";
 import { audit } from "../auth/audit.js";
 import type { AuthService } from "../auth/service.js";
-import type { RecordingService } from "../recordings/service.js";
-import type { SimRecordingService } from "../simrec/service.js";
 import { MAX_USERS } from "../auth/service.js";
 import { safeEqual } from "../auth/tokens.js";
-import { proxyNetworkGuard } from "./network.js";
 import { buildLoggerOptions } from "../logger.js";
 import { ADMIN_SESSION_POLICY, AdminLoginError, type AdminContext, type AdminService } from "./service.js";
 import { csrfField, esc, fmt, page } from "./views.js";
@@ -37,10 +34,6 @@ export interface AdminAppDeps {
   settings?: SettingsService;
   /** Location sharing (D-06): shown per user; each view of a point is audited. */
   location?: LocationService;
-  /** Call recordings (D-33, provisional/testing): listed and streamed to the admin. */
-  recordings?: RecordingService;
-  /** SIM call recordings (D-34, provisional/testing): listed and streamed to the admin. */
-  simRecordings?: SimRecordingService;
   logger?: FastifyServerOptions["logger"];
 }
 
@@ -59,9 +52,6 @@ const csrfBody = {
   properties: { csrf: { type: "string", maxLength: 100 } },
 } as const;
 
-/** Headers a reverse proxy adds; the SSH tunnel never sends them. */
-const PROXY_HEADERS = ["x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "forwarded"] as const;
-
 /**
  * The Admin Console (docs/05-admin-console.md). A separate Fastify instance on its own port, bound
  * to loopback and reached through an SSH tunnel. It cannot read messages, tokens or passwords.
@@ -79,18 +69,6 @@ export function buildAdminApp(deps: AdminAppDeps): FastifyInstance {
   app.register(cookie);
   app.register(formbody);
 
-  // Defence in depth (D-05): the console is only for the SSH tunnel. A request that came through a reverse
-  // proxy (Traefik always adds these headers) means the admin port was published by mistake — as happened on
-  // 2026-11-30, when the domain was routed to port 3001 — so it gets a bare 404 that does not reveal the console.
-  // Also refused: other containers on the shared proxy network (TRUST_PROXY ranges), which can reach port 3001
-  // directly without any proxy header (audit 2026-12-02). The tunnel arrives from loopback or the gateway.
-  const fromProxyNetwork = proxyNetworkGuard(config.TRUST_PROXY);
-  app.addHook("onRequest", async (request, reply) => {
-    if (PROXY_HEADERS.some((h) => request.headers[h] !== undefined) || fromProxyNetwork(request.socket.remoteAddress)) {
-      return reply.status(404).header("Cache-Control", "no-store").type("text/plain; charset=utf-8").send("Not found");
-    }
-  });
-
   app.addHook("onSend", async (request, reply) => {
     reply.header("X-Request-Id", request.id);
     reply.header("Cache-Control", "no-store");
@@ -99,11 +77,9 @@ export function buildAdminApp(deps: AdminAppDeps): FastifyInstance {
     reply.header("Referrer-Policy", "no-referrer");
     // Only the location page may show a map, framed from openstreetmap.org (owner decision 2026-11-03).
     const map = request.routeOptions.url === "/admin/users/:id/location" ? " frame-src https://www.openstreetmap.org;" : "";
-    // Only the recordings page plays audio, served from this same origin (D-33).
-    const audio = request.routeOptions.url === "/admin/recordings" || request.routeOptions.url === "/admin/sim-recordings" ? " media-src 'self';" : "";
     reply.header(
       "Content-Security-Policy",
-      `default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none';${map}${audio}`,
+      `default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none';${map}`,
     );
   });
 
@@ -547,54 +523,6 @@ export function buildAdminApp(deps: AdminAppDeps): FastifyInstance {
       <tbody>${rows.join("") || `<tr><td colspan="6" class="muted">No calls in the last 24 hours.</td></tr>`}</tbody></table>`, nav(request)));
   });
 
-  const { recordings } = deps;
-  app.get("/admin/recordings", { preHandler: requireAdmin }, async (request, reply) => {
-    if (!recordings) return html(reply, page("Recordings", `<h1>Recordings</h1><p class="muted">Call recording is not configured (RECORDINGS_DIR unset).</p>`, nav(request)));
-    const rows = (await recordings.recent()).map((r) => {
-      const dur = r.durationSec != null ? `${Math.floor(r.durationSec / 60)}:${String(r.durationSec % 60).padStart(2, "0")}` : "\u2014";
-      const mb = (r.sizeBytes / 1_000_000).toFixed(1);
-      const audio = r.status === "ready"
-        ? `<audio controls preload="none" src="/admin/recordings/${esc(r.id)}/audio"></audio> \u00b7 <a href="/admin/recordings/${esc(r.id)}/audio" download>download</a>`
-        : r.status === "recording" ? `<span class="muted">recording\u2026</span>` : `<span class="muted">failed</span>`;
-      return `<tr><td>${fmt(r.createdAt)}</td><td>${esc(r.uploader.username)} \u2194 ${esc(r.peer.username)}</td><td>${esc(r.kind)}</td><td>${dur}</td><td>${r.status === "ready" ? `${mb} MB` : "\u2014"}</td>
-        <td>${audio}</td></tr>`;
-    });
-    return html(reply, page("Recordings", `<h1>Call recordings</h1>
-      <p class="muted">Audio only (D-33, testing). Recorded server-side (LiveKit Egress) while a participant had recording on and both people saw a recording banner. Deleted after 7 days. Audio is never in the database or backups.</p>
-      <table><thead><tr><th>When</th><th>Between</th><th>Kind</th><th>Length</th><th>Size</th><th>Audio</th></tr></thead>
-      <tbody>${rows.join("") || `<tr><td colspan="6" class="muted">No recordings in the last 7 days.</td></tr>`}</tbody></table>`, nav(request)));
-  });
-
-  app.get<{ Params: { id: string } }>("/admin/recordings/:id/audio", { preHandler: requireAdmin, schema: { params: idParams } }, async (request, reply) => {
-    const file = recordings ? await recordings.open(request.params.id) : null;
-    if (!file) return html(reply, page("Not found", "<p>Recording not found.</p>", nav(request)), 404);
-    reply.header("Content-Type", "audio/ogg").header("Content-Length", String(file.sizeBytes)).header("Content-Disposition", `attachment; filename="recording-${request.params.id}.ogg"`);
-    return reply.send(file.stream);
-  });
-
-  const { simRecordings } = deps;
-  app.get("/admin/sim-recordings", { preHandler: requireAdmin }, async (request, reply) => {
-    if (!simRecordings) return html(reply, page("SIM recordings", `<h1>SIM call recordings</h1><p class="muted">SIM call recording is not configured (RECORDINGS_DIR unset).</p>`, nav(request)));
-    const rows = (await simRecordings.recent()).map((r) => {
-      const dur = r.durationSec != null ? `${Math.floor(r.durationSec / 60)}:${String(r.durationSec % 60).padStart(2, "0")}` : "—";
-      const mb = (r.sizeBytes / 1_000_000).toFixed(1);
-      const audio = `<audio controls preload="none" src="/admin/sim-recordings/${esc(r.id)}/audio"></audio> · <a href="/admin/sim-recordings/${esc(r.id)}/audio" download>download</a>`;
-      return `<tr><td>${fmt(r.startedAt)}</td><td>${esc(r.uploader.username)}</td><td>${esc(r.phoneNumber)}</td><td>${dur}</td><td>${mb} MB</td>
-        <td>${audio}</td></tr>`;
-    });
-    return html(reply, page("SIM recordings", `<h1>SIM call recordings</h1>
-      <p class="muted">Audio of cellular calls placed from the app's dialpad (D-34, testing). Recorded by the phone's own call recorder and uploaded by the app; both sides' audio depends on that recorder. Deleted after 7 days. Audio is never in the database or backups.</p>
-      <table><thead><tr><th>Call started</th><th>By</th><th>Number</th><th>Length</th><th>Size</th><th>Audio</th></tr></thead>
-      <tbody>${rows.join("") || `<tr><td colspan="6" class="muted">No SIM recordings in the last 7 days.</td></tr>`}</tbody></table>`, nav(request)));
-  });
-
-  app.get<{ Params: { id: string } }>("/admin/sim-recordings/:id/audio", { preHandler: requireAdmin, schema: { params: idParams } }, async (request, reply) => {
-    const file = simRecordings ? await simRecordings.open(request.params.id) : null;
-    if (!file) return html(reply, page("Not found", "<p>Recording not found.</p>", nav(request)), 404);
-    reply.header("Content-Type", file.contentType).header("Content-Length", String(file.sizeBytes)).header("Content-Disposition", `attachment; filename="sim-recording-${request.params.id}"`);
-    return reply.send(file.stream);
-  });
-
   return app;
 }
 
@@ -623,7 +551,7 @@ async function backupStatus(file: string | undefined): Promise<string> {
     const at = new Date((await readFile(file, "utf8")).trim());
     if (Number.isNaN(at.getTime())) return "status file unreadable";
     const hours = (Date.now() - at.getTime()) / 3_600_000;
-    return `${fmt(at)} (${hours.toFixed(1)} h ago)${hours > 36 ? " — OLDER THAN 36 HOURS" : ""}`;
+    return `${at.toISOString().slice(0, 16).replace("T", " ")} UTC (${hours.toFixed(1)} h ago)${hours > 36 ? " — OLDER THAN 36 HOURS" : ""}`;
   } catch {
     return "no successful backup reported yet";
   }

@@ -118,15 +118,6 @@ android {
             initWith(getByName("debug"))
             isDebuggable = false
             isJniDebuggable = false
-            // Smaller APK (owner 2026-12-02: 94 MB): R8 removes unused code and resources, and only phone
-            // processors are packed (x86/x86_64 are for emulators). Keep rules: proguard-rules.pro.
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            ndk {
-                abiFilters.clear()
-                abiFilters += listOf("arm64-v8a", "armeabi-v7a")
-            }
             signingConfigs.findByName("test")?.let { signingConfig = it }
             buildConfigField("String", "API_BASE_URL", "\"${apiBaseUrl("debug")}\"")
             matchingFallbacks += listOf("debug")
@@ -160,9 +151,6 @@ android {
     }
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
-        // Native libraries (WebRTC is most of the APK) stored compressed: a much smaller download for in-app
-        // updates; Android unpacks them once at install.
-        jniLibs.useLegacyPackaging = true
     }
 }
 

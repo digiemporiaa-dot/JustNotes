@@ -36,7 +36,7 @@ const STYLE = `
 export function page(title: string, body: string, nav?: { csrf: string; username: string }): string {
   const header = nav
     ? `<header><strong>Vault Chat Admin</strong>
-        <a href="/admin/users">Users</a><a href="/admin/calls">Calls</a><a href="/admin/recordings">Recordings</a><a href="/admin/sim-recordings">SIM recordings</a><a href="/admin/health">Health</a><a href="/admin/settings">Settings</a><a href="/admin/audit">Audit log</a><a href="/admin/account">Account</a>
+        <a href="/admin/users">Users</a><a href="/admin/calls">Calls</a><a href="/admin/health">Health</a><a href="/admin/settings">Settings</a><a href="/admin/audit">Audit log</a><a href="/admin/account">Account</a>
         <span class="muted">${esc(nav.username)}</span>
         <form class="inline" method="post" action="/admin/logout"><input type="hidden" name="csrf" value="${esc(nav.csrf)}"><button>Log out</button></form>
       </header>`
@@ -52,11 +52,7 @@ export function csrfField(csrf: string): string {
   return `<input type="hidden" name="csrf" value="${esc(csrf)}">`;
 }
 
-/** India Standard Time (Asia/Kolkata), UTC+05:30 all year (no daylight saving). Owner 2026-12-02. */
-const IST_OFFSET_MS = (5 * 60 + 30) * 60_000;
-
-/** "YYYY-MM-DD HH:MM IST": the Admin Console shows times in India Standard Time (owner 2026-12-02). */
 export function fmt(date: Date | null | undefined): string {
   if (!date) return "—";
-  return `${new Date(date.getTime() + IST_OFFSET_MS).toISOString().slice(0, 16).replace("T", " ")} IST`;
+  return `${date.toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }

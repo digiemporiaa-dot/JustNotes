@@ -35,12 +35,7 @@ class FakeCallRepo : CallRepository {
     val calls = mutableListOf<String>()
     val diagnostics = mutableListOf<Map<String, Any?>>()
 
-    /** When set, start() waits for it, like a slow network while the call is being created. */
-    var startGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
-    override suspend fun start(connectionId: String, kind: CallKind): CallResult<JoinInfo> {
-        startGate?.await()
-        return startResult.also { calls += "start" }
-    }
+    override suspend fun start(connectionId: String, kind: CallKind) = startResult.also { calls += "start" }
     override suspend fun current() = CallResult.Ok(null)
     override suspend fun get(callId: String) = CallResult.Ok(CallInfo(callId, CallKind.VIDEO, status, true, "bob")).also { calls += "get" }
     override suspend fun accept(callId: String) = CallResult.Ok(JoinInfo(callId, "wss://lk", "tok", 45)).also { calls += "accept" }
@@ -48,9 +43,6 @@ class FakeCallRepo : CallRepository {
     override suspend fun cancel(callId: String) = CallResult.Ok(Unit).also { calls += "cancel" }
     override suspend fun end(callId: String, reason: String) = CallResult.Ok(Unit).also { calls += "end:$reason" }
     override suspend fun diagnostics(callId: String, summary: Map<String, Any?>) = CallResult.Ok(Unit).also { diagnostics += summary }
-    val recordingCalls = mutableListOf<String>()
-    override suspend fun startRecording(callId: String) = CallResult.Ok(Unit).also { recordingCalls += "start" }
-    override suspend fun stopRecording(callId: String) = CallResult.Ok(Unit).also { recordingCalls += "stop" }
 }
 
 class FakeMedia : MediaSession {
@@ -86,8 +78,6 @@ class FakeMedia : MediaSession {
     }
     var nextStats: StatsSample? = null
     override suspend fun stats() = nextStats
-    var cameraRestarts = 0
-    override suspend fun restartCamera(): Boolean { cameraRestarts++; return true }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -492,95 +482,5 @@ class CallControllerTest {
         live.signals.emit(RealtimeSignal.CallChanged("c1"))
         runCurrent()
         assertEquals(CallEndReason.DECLINED, c.state.value.endReason)
-    }
-
-    @Test
-    fun `a camera that stops delivering frames is restarted, at most once per cooldown and only while on`() = runTest {
-        val c = controller()
-        c.startOutgoing("conn", CallKind.VIDEO, "bob")
-        runCurrent()
-        media.nextStats = StatsSample(sourceFrames = 100, framesEncoded = 90)
-        media.events.emit(MediaEvent.RemoteJoined)
-        runCurrent()
-        fun tick() { advanceTimeBy(CallController.STATS_INTERVAL_MS); runCurrent() }
-
-        // Frames keep coming: nothing happens.
-        for (f in listOf(160L, 220L, 280L)) { media.nextStats = StatsSample(sourceFrames = f, framesEncoded = f - 10); tick() }
-        assertEquals(0, media.cameraRestarts)
-
-        // The camera stops: restarted once three samples agree.
-        media.nextStats = StatsSample(sourceFrames = 400, framesEncoded = 390)
-        repeat(3) { tick() }
-        assertEquals(1, media.cameraRestarts)
-
-        // Still stopped: not again before the cooldown, then once more.
-        repeat(3) { tick() }
-        assertEquals(1, media.cameraRestarts)
-        repeat(2) { tick() }
-        assertEquals(2, media.cameraRestarts)
-
-        // Turned off by the user: frames stop on purpose, no restart.
-        c.toggleCamera()
-        runCurrent()
-        repeat(8) { tick() }
-        assertEquals(2, media.cameraRestarts)
-
-        c.hangup()
-        runCurrent()
-        assertEquals("the Calls page shows how often the camera was restarted", 2, repo.diagnostics.single()["cameraRestarts"])
-    }
-
-    @Test
-    fun `hanging up while the call is still being created cancels it on the server and never rings`() = runTest {
-        val c = controller()
-        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
-        repo.startGate = gate
-        c.startOutgoing("conn", CallKind.VIDEO, "bob")
-        runCurrent()
-        assertEquals(CallPhase.STARTING, c.state.value.phase)
-
-        c.hangup()
-        runCurrent()
-        assertEquals(CallPhase.ENDED, c.state.value.phase)
-
-        // The server answers after the hang-up: the call is cancelled, not brought back.
-        gate.complete(Unit)
-        runCurrent()
-        assertEquals(CallPhase.ENDED, c.state.value.phase)
-        assertEquals(listOf("start", "cancel"), repo.calls)
-        assertFalse("no media join for a call the person hung up", media.connected)
-    }
-
-    @Test
-    fun `recording starts only in an active voice or video call and both phones follow the signal (D-33)`() = runTest {
-        val live = object : RealtimeSignals {
-            override val signals = MutableSharedFlow<RealtimeSignal>(extraBufferCapacity = 8)
-            override val connected = MutableStateFlow(true)
-        }
-        val c = CallController(repo, media, backgroundScope, { testScheduler.currentTime }, live)
-        c.startOutgoing("conn", CallKind.VIDEO, "bob")
-        runCurrent()
-
-        // Ringing: recording does nothing yet.
-        c.toggleRecording(); runCurrent()
-        assertTrue(repo.recordingCalls.isEmpty())
-
-        repo.status = CallStatus.ACCEPTED
-        advanceTimeBy(CallController.STATUS_POLL_MS + 1)
-        media.events.emit(MediaEvent.RemoteJoined); runCurrent()
-        assertEquals(CallPhase.ACTIVE, c.state.value.phase)
-
-        // Start recording.
-        c.toggleRecording(); runCurrent()
-        assertEquals(listOf("start"), repo.recordingCalls)
-        assertTrue(c.state.value.recording)
-
-        // The other phone stops it: the banner follows the server signal.
-        live.signals.emit(RealtimeSignal.RecordingChanged("c1", on = false)); runCurrent()
-        assertFalse(c.state.value.recording)
-
-        // Toggling again from off calls start again.
-        c.toggleRecording(); runCurrent()
-        assertEquals(listOf("start", "start"), repo.recordingCalls)
     }
 }

@@ -1,13 +1,12 @@
-# Just Notes
+# Vault Chat (working name)
 
-A private, Android-only app for **up to ten pre-approved people** (D-21). It opens on the user's notes (shared with the
-people they paired with, D-31); tapping the "Just Notes" title opens 1:1 text chat with disappearing messages, voice and
-video calls, a walkie-talkie, snaps and a map of connected people (D-06). Distributed as a privately signed APK, not on
-Google Play. (The code, package `app.vaultchat` and older docs still use the earlier working name "Vault Chat".)
+A private, Android-only app for **up to ten pre-approved people** (D-21; it began as two): high-quality 1:1 video and voice
+calls, plus text-only chat whose messages disappear for both users when either leaves the chat.
+Distributed as a privately signed APK, not on Google Play.
 
-> **Status (2026-12-02):** all features are built and in use on the owner's phones against the production server
-> (India VPS, Coolify). Backend: 166 tests; Android: unit tests and lint in CI. Latest quality audit:
-> [CODE_QUALITY_REPORT.md](CODE_QUALITY_REPORT.md). Live status and what is still unverified:
+> **Project status: 3 of 7 phases done** (foundation, accounts/admin, QR pairing); **calling in progress** —
+> server and app logic built and tested, but no real call has been made yet (no LiveKit server or phones
+> available in the build environment). Chat not built yet. Live status:
 > [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md).
 
 ## Repository layout
@@ -16,10 +15,10 @@ Google Play. (The code, package `app.vaultchat` and older docs still use the ear
 |---|---|
 | `backend/` | Fastify + TypeScript + Prisma API ([README](backend/README.md)) |
 | `android/` | Kotlin + Jetpack Compose app ([README](android/README.md)) |
-| `deploy/` | Local development infrastructure, backup scripts, Coolify runbook (`deploy/coolify/README.md`) |
+| `deploy/` | Local development infrastructure (PostgreSQL) |
 | `docs/` | Design documentation and implementation status |
 
-## Stack
+## Planned stack
 
 | Layer | Technology |
 |---|---|

@@ -12,7 +12,7 @@ It is an operations tool, not a monitoring or surveillance tool.
 | Aspect | Design |
 |---|---|
 | Where it runs | Inside the backend process, on a **second listener** (proposed port `3001`) separate from the public API (`3000`) |
-| Network exposure | Docker port published as `127.0.0.1:3001:3001` only. **Not** routed by Traefik, no public domain. **Implemented** guard (2026-11-30): any request carrying a reverse-proxy header (`X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Real-Ip`, `Forwarded`) gets a bare `404 Not found`, so a mis-routed domain cannot reach the console |
+| Network exposure | Docker port published as `127.0.0.1:3001:3001` only. **Not** routed by Traefik, no public domain |
 | How the admin reaches it | SSH tunnel: `ssh -L 3001:127.0.0.1:3001 <admin>@<vps>` then open `http://localhost:3001` |
 | Authentication | Admin username + password + TOTP ([04 §8](04-accounts-and-authentication.md#8-administrator-authentication)) |
 | Session | HttpOnly cookie, 15 min idle / 8 h absolute, CSRF token on all forms |

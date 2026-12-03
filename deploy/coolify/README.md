@@ -40,7 +40,6 @@ Everything else closed — in particular 5432 (PostgreSQL), 3001 (Admin Console)
 
 1. In Coolify, add a PostgreSQL 16 database resource **without** a public port (**Verify** the option name).
 2. Open a `psql` shell on it as the superuser (Coolify's terminal or `docker exec`) and create the roles.
-   Coolify names the superuser itself (not `postgres`): `psql -U "$POSTGRES_USER" -d postgres` (seen 2026-11-30).
    Type each password at the prompt; never put it in a command line or file:
    ```sql
    CREATE ROLE vc_migrate LOGIN;  \password vc_migrate
@@ -81,14 +80,8 @@ Nothing to do on the server: LiveKit's whole config is in `docker-compose.prod.y
    The phone APK workflow reads the Firebase client identifiers from the repository's Actions variables
    `VAULTCHAT_FCM_PROJECT_ID`, `VAULTCHAT_FCM_APP_ID`, `VAULTCHAT_FCM_API_KEY`, `VAULTCHAT_FCM_SENDER_ID`.
    Compose checks every variable in the file, including those of the on-demand services, so set them all.
-   Coolify lists every variable the compose file names and will not delete them; leave an optional one
-   empty instead. `FCM_CREDENTIALS_FILE` must stay empty until the file exists on the VPS — the backend
-   refuses to start (ENOENT) if it names a missing file (seen 2026-11-30).
    Variable reference: docs/16 §4 and `backend/.env.example`.
-3. Domains / routing (D-18, one domain): service `backend` → `https://<domain>:3000` in Coolify —
-   **the `:3000` is required**: without it Coolify picked port 3001 and published the Admin Console on the
-   domain (seen 2026-11-30, fixed before any admin existed). After deploying, check
-   `curl -s -o /dev/null -w '%{http_code}\n' https://<domain>/admin` → 404;
+3. Domains / routing (D-18, one domain): service `backend` → `https://<domain>:3000` in Coolify;
    service `livekit` → **leave its domain empty**. Its route (`<domain>/rtc` → port 7880, path kept: the
    LiveKit SDK connects to `<url>/rtc`) is written as Traefik labels in the compose file, because
    Coolify's domain field read `/rtc:7880` as a path, stripped it and picked port 7881. The domain is
