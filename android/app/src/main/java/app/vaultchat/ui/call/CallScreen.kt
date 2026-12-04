@@ -164,6 +164,9 @@ fun CallScreen(
     val localVideo by viewModel.media.localVideo.collectAsStateWithLifecycle()
     val localFront by viewModel.media.localFront.collectAsStateWithLifecycle()
     val liveStats by viewModel.controller.liveStats.collectAsStateWithLifecycle()
+    // Audio-only fallback (owner 2026-12-04): on a long weak connection the video pauses and the voice goes on.
+    val audioOnly by viewModel.media.audioOnly.collectAsStateWithLifecycle()
+    val remoteCameraOff by viewModel.media.remoteCameraOff.collectAsStateWithLifecycle()
     val context = LocalContext.current
     CallHaptics(phase = state.phase, micOn = state.micOn, cameraOn = state.cameraOn)
     // Light in a video call (owner, 2026-11-21): on the back camera the phone's torch; on the front camera a
@@ -172,6 +175,17 @@ fun CallScreen(
     // Night mode of the sent video (owner, 2026-11-21): dark parts of the picture are brightened.
     var nightVideo by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(nightVideo) { if (kind == CallKind.VIDEO) viewModel.controller.setNightVideo(nightVideo) }
+    // Background blur of the sent video (owner 2026-12-04), on this phone with ML Kit; off by default.
+    var blur by rememberSaveable { mutableStateOf(false) }
+    var blurFailed by remember { mutableStateOf(false) }
+    LaunchedEffect(blur) {
+        if (kind == CallKind.VIDEO && !viewModel.media.setBackgroundBlur(blur)) {
+            blur = false
+            blurFailed = true
+            delay(3_000)
+            blurFailed = false
+        }
+    }
     var lightNotice by remember { mutableStateOf(false) }
     LaunchedEffect(light, localFront, state.cameraOn, state.phase) {
         if (kind != CallKind.VIDEO) return@LaunchedEffect
@@ -311,7 +325,9 @@ fun CallScreen(
         }
     }
     val elapsed = connectedAt?.let { formatDuration((clock - it) / 1000) }
-    val showVideo = kind == CallKind.VIDEO && remoteVideo != null && state.phase in setOf(CallPhase.ACTIVE, CallPhase.RECONNECTING)
+    // A paused (audio-only) or turned-off camera would leave a frozen frame: the avatar shows instead.
+    val showVideo = kind == CallKind.VIDEO && remoteVideo != null && !audioOnly && !remoteCameraOff &&
+        state.phase in setOf(CallPhase.ACTIVE, CallPhase.RECONNECTING)
 
     // A brief, non-covert notice when either side flips the other's camera (owner request).
     val peerName = state.peerUsername.ifEmpty { "…" }
@@ -522,6 +538,20 @@ fun CallScreen(
                     )
                 }
 
+                // Audio-only fallback: says why the video stopped and offers it back.
+                if (audioOnly && state.phase in setOf(CallPhase.ACTIVE, CallPhase.RECONNECTING)) {
+                    AudioOnlyNotice(
+                        onResume = viewModel.media::resumeVideo,
+                        modifier = Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 128.dp, start = 16.dp, end = 16.dp),
+                    )
+                }
+                if (blurFailed) {
+                    MutedPill(
+                        stringResource(R.string.call_blur_unavailable),
+                        Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 72.dp),
+                    )
+                }
+
                 // A brief, non-covert notice when either side flips the other's camera.
                 flipNotice?.let { text ->
                     MutedPill(
@@ -628,6 +658,13 @@ fun CallScreen(
                                     ZoomRow(stringResource(R.string.call_zoom_their_camera), state.peerCameraZoom, enabled = showVideo) {
                                         dismiss(); viewModel.controller.setPeerCameraZoom(it); sentZooms++
                                     }
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.call_blur)) },
+                                        enabled = state.cameraOn,
+                                        onClick = { dismiss(); blur = !blur },
+                                        trailingIcon = { if (blur) Icon(Icons.Filled.Check, contentDescription = stringResource(R.string.state_on)) },
+                                    )
                                     if (viewModel.controller.noiseReductionAvailable) {
                                         HorizontalDivider()
                                         DropdownMenuItem(
@@ -1193,6 +1230,27 @@ private fun MutedPill(text: String, modifier: Modifier = Modifier) {
         Icon(AppIcons.MicOff, contentDescription = null, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(6.dp))
         Text(text, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+/** "Weak network: video paused" with a button to bring the video back (audio-only fallback, owner 2026-12-04). */
+@Composable
+private fun AudioOnlyNotice(onResume: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color.Black.copy(alpha = 0.7f))
+            .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+    ) {
+        Icon(AppIcons.VideocamOff, contentDescription = null, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(stringResource(R.string.call_audio_only_notice), style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f, fill = false))
+        Spacer(Modifier.width(6.dp))
+        TextButton(onClick = onResume) {
+            Text(stringResource(R.string.call_video_resume), color = VaultGreen.Sage, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 

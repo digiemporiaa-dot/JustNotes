@@ -16,15 +16,23 @@ import kotlin.math.roundToInt
  *   makes dark parts much brighter and leaves bright parts almost as they were. Only brightness (Y) is changed;
  *   the picture gets some noise in very dark rooms, as on any phone's night view.
  *
- * [level] and [night] are read for every frame on the camera thread; 1 = no zoom.
+ * - Background blur (owner 2026-12-04): see [BackgroundBlur].
+ *
+ * [level], [night] and [blur] are read for every frame on the camera thread; 1 = no zoom.
  */
-class ZoomVideoProcessor(private val level: () -> Float, private val night: () -> Boolean = { false }) : ChainVideoProcessor() {
+class ZoomVideoProcessor(
+    private val level: () -> Float,
+    private val night: () -> Boolean = { false },
+    /** Background blur (owner 2026-12-04), or null while it is off. */
+    private val blur: () -> BackgroundBlur? = { null },
+) : ChainVideoProcessor() {
     private var row = ByteArray(0)
 
     override fun onFrameCaptured(frame: VideoFrame) {
         val zoom = level()
         val dark = night()
-        if (zoom <= 1.01f && !dark) {
+        val blurrer = blur()
+        if (zoom <= 1.01f && !dark && blurrer == null) {
             continueChain(frame)
             return
         }
@@ -42,14 +50,16 @@ class ZoomVideoProcessor(private val level: () -> Float, private val night: () -
             buffer = buffer.cropAndScale(x, y, cropWidth, cropHeight, width, height)
             owned = true
         }
-        if (dark) {
+        if (dark || blurrer != null) {
             val i420 = buffer.toI420()
             if (owned) buffer.release()
             if (i420 == null) {
                 continueChain(frame)
                 return
             }
-            brighten(i420)
+            if (dark) brighten(i420)
+            // Never let the blur stop the video: on any failure the frame goes as it is.
+            if (blurrer != null) runCatching { blurrer.apply(i420, frame.rotation) }
             buffer = i420
             owned = true
         }
