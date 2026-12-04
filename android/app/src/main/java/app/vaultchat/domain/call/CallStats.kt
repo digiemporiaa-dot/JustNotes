@@ -29,7 +29,31 @@ data class StatsSample(
     val protocol: String? = null,
     /** The sender's bandwidth estimate for this connection, bits per second (candidate-pair stats). */
     val availableOutgoingBitrate: Double? = null,
+    /** Received video: total seconds frames waited in the jitter buffer, and how many frames left it (cumulative). */
+    val videoBufferDelaySec: Double? = null,
+    val videoBufferFrames: Long = 0,
+    /** Estimated delay of the received video, ms (see [estimateVideoLatencyMs]); set by the caller from two samples. */
+    val videoLatencyMs: Double? = null,
 )
+
+/**
+ * About how late the received video is (owner 2026-12-04: show the video's latency next to its quality): half this
+ * phone's round trip to the server plus how long each frame waited in the receive buffer since [prev]. An estimate: the
+ * other phone's own leg to the server and the camera/encoder/screen time are not in WebRTC's statistics. Null without a
+ * round-trip time.
+ */
+fun estimateVideoLatencyMs(prev: StatsSample?, now: StatsSample): Double? {
+    val rtt = now.rttMs ?: return null
+    val delay = now.videoBufferDelaySec
+    val before = prev?.videoBufferDelaySec
+    val frames = now.videoBufferFrames - (prev?.videoBufferFrames ?: 0)
+    val buffered = when {
+        delay != null && before != null && frames > 0 && delay >= before -> (delay - before) / frames * 1000
+        delay != null && now.videoBufferFrames > 0 -> delay / now.videoBufferFrames * 1000
+        else -> 0.0
+    }
+    return rtt / 2 + buffered
+}
 
 /** Reads the standard WebRTC stats types (inbound-rtp, outbound-rtp, candidate-pair, local-candidate). */
 object WebRtcStats {
@@ -68,6 +92,8 @@ object WebRtcStats {
             candidateType = local?.str("candidateType"),
             protocol = local?.str("protocol"),
             availableOutgoingBitrate = pairs.firstNotNullOfOrNull { it.num("availableOutgoingBitrate") },
+            videoBufferDelaySec = inVideo?.num("jitterBufferDelay"),
+            videoBufferFrames = inVideo?.long("jitterBufferEmittedCount") ?: 0,
         )
     }
 

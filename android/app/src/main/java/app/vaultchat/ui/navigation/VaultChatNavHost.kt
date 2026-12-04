@@ -9,6 +9,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.NavHostController
+import androidx.navigation.NavBackStackEntry
+import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -22,6 +24,19 @@ import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.Alignment
+import app.vaultchat.ui.home.BottomTab
+import app.vaultchat.ui.home.VaultBottomBar
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.vaultchat.domain.call.CallResult
 import app.vaultchat.platform.push.Push
@@ -161,6 +176,45 @@ private fun riseIn(): EnterTransition =
 private fun sinkOut(): ExitTransition =
     fadeOut(tween(Motion.MEDIUM)) + scaleOut(spring(dampingRatio = 1f, stiffness = 420f), targetScale = 0.92f)
 
+/** Map, Chat and Camera: the tabs of the bottom bar, left to right; null for any other screen. */
+private fun tabIndex(entry: NavBackStackEntry): Int? {
+    val route = entry.destination.route ?: return null
+    return when {
+        route.contains("MapRoute") -> 0
+        route.contains("HomeRoute") -> 1
+        route.contains("SnapCameraRoute") -> 2
+        else -> null
+    }
+}
+
+/** Entering a tab from another tab: from the side the tab sits on. Null (the usual motion) otherwise. */
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.tabEnter(): EnterTransition? {
+    val from = tabIndex(initialState) ?: return null
+    val to = tabIndex(targetState) ?: return null
+    return tabIn(fromLeft = to < from)
+}
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.tabExit(): ExitTransition? {
+    val from = tabIndex(initialState) ?: return null
+    val to = tabIndex(targetState) ?: return null
+    return tabOut(toLeft = to > from)
+}
+
+/** Opens a tab straight above Chat, so Back (or the Chat tab) always returns to the chat list. */
+private fun NavHostController.openTab(route: Any) {
+    navigate(route) {
+        popUpTo<HomeRoute>()
+        launchSingleTop = true
+    }
+}
+
+/** Between the tabs: a short glide (a sixth of the width) with a fade; the bar stays still. */
+private fun tabIn(fromLeft: Boolean): EnterTransition =
+    fadeIn(tween(Motion.MEDIUM)) + slideInHorizontally(tween(Motion.MEDIUM, easing = FastOutSlowInEasing)) { if (fromLeft) -it / 6 else it / 6 }
+
+private fun tabOut(toLeft: Boolean): ExitTransition =
+    fadeOut(tween(Motion.FAST)) + slideOutHorizontally(tween(Motion.MEDIUM, easing = FastOutSlowInEasing)) { if (toLeft) -it / 6 else it / 6 }
+
 /** The push of a new screen: a critically damped spring, quick to start and soft to land, as on iOS. */
 private val PushSpring = spring(dampingRatio = 1f, stiffness = 340f, visibilityThreshold = IntOffset.VisibilityThreshold)
 
@@ -230,6 +284,8 @@ fun VaultChatNavHost(container: AppContainer) {
     }
     val locationBlocked = signedIn && !onCallScreen && location.block != LocationBlock.NONE
     val scope = rememberCoroutineScope()
+    /** Chats with something new, reported by the chat list, for the red count on the bar's Chat tab. */
+    var chatBadge by remember { mutableIntStateOf(0) }
 
     IncomingCallWatcher(
         container.callRepository,
@@ -358,7 +414,13 @@ fun VaultChatNavHost(container: AppContainer) {
                 onSessionEnded = { navController.replaceAll(LoginRoute) },
             )
         }
-        composable<HomeRoute> {
+        // Chat to and from the Map tab: a short glide and fade, under the still bottom bar (owner 2026-12-04).
+        composable<HomeRoute>(
+            enterTransition = { tabEnter() },
+            exitTransition = { tabExit() },
+            popEnterTransition = { tabEnter() },
+            popExitTransition = { tabExit() },
+        ) {
             val viewModel: HomeViewModel = viewModel(
                 factory = viewModelFactory { initializer { HomeViewModel(container.authRepository, container.connectionRepository, container.realtime) } },
             )
@@ -368,9 +430,9 @@ fun VaultChatNavHost(container: AppContainer) {
                 onPasswordChangeRequired = { navController.replaceAll(ChangePasswordRoute(forced = true)) },
                 onOpenInbox = { navController.navigate(InboxRoute) },
                 onChat = { c -> navController.navigate(c.chatRoute()) },
-                onOpenCamera = { navController.navigate(SnapCameraRoute()) },
+                onOpenCamera = { navController.openTab(SnapCameraRoute()) },
                 onSnapTo = { c -> navController.navigate(SnapCameraRoute(c.id)) },
-                onOpenMap = { navController.navigate(MapRoute) { launchSingleTop = true } },
+                onChatBadge = { chatBadge = it },
                 onChangePassword = { navController.navigate(ChangePasswordRoute(forced = false)) },
             )
         }
@@ -485,15 +547,15 @@ fun VaultChatNavHost(container: AppContainer) {
                 },
             )
         }
-        // The Map is a tab next to Chat: it fades in and out instead of sliding.
+        // The Map is the tab left of Chat: it glides in from the left and fades, under the still bottom bar.
         composable<MapRoute>(
-            enterTransition = { fadeIn(tween(Motion.MEDIUM)) },
-            popExitTransition = { fadeOut(tween(Motion.MEDIUM)) },
+            enterTransition = { tabEnter() ?: fadeIn(tween(Motion.MEDIUM)) },
+            exitTransition = { tabExit() },
+            popEnterTransition = { tabEnter() },
+            popExitTransition = { tabExit() ?: fadeOut(tween(Motion.MEDIUM)) },
         ) {
             MapScreen(
                 api = container.locationApi,
-                onChat = { navController.popBackStack() },
-                onCamera = { navController.navigate(SnapCameraRoute()) },
                 // A person's marker opens their chat or calls them (owner, 2026-11-21).
                 onOpenChat = { connectionId ->
                     scope.launch {
@@ -506,9 +568,13 @@ fun VaultChatNavHost(container: AppContainer) {
                 },
             )
         }
+        // The camera is the tab right of Chat, in a frame above the still bar (owner 2026-12-04); opened from a chat it
+        // still grows into place.
         composable<SnapCameraRoute>(
-            enterTransition = { riseIn() },
-            popExitTransition = { sinkOut() },
+            enterTransition = { tabEnter() ?: riseIn() },
+            exitTransition = { tabExit() },
+            popEnterTransition = { tabEnter() },
+            popExitTransition = { tabExit() ?: sinkOut() },
         ) { entry ->
             SnapCameraScreen(
                 preselect = entry.toRoute<SnapCameraRoute>().preselect,
@@ -564,6 +630,32 @@ fun VaultChatNavHost(container: AppContainer) {
                 onBack = { navController.popBackStack() },
             )
         }
+    }
+    // The bottom bar of the tab screens (Chat, Map), drawn once over them so it stays still while the screen under it
+    // changes and only its circle moves (owner 2026-12-04: "bar still ho, bs inner circle switch hua ho").
+    val route = backStack?.destination?.route.orEmpty()
+    val tab = when {
+        route.contains("HomeRoute") -> BottomTab.CHAT
+        route.contains("MapRoute") -> BottomTab.MAP
+        route.contains("SnapCameraRoute") -> BottomTab.CAMERA
+        else -> null
+    }
+    var shownTab by remember { mutableStateOf(BottomTab.CHAT) }
+    LaunchedEffect(tab) { if (tab != null) shownTab = tab }
+    AnimatedVisibility(
+        visible = tab != null && !locationBlocked,
+        enter = fadeIn(tween(Motion.MEDIUM)) + slideInVertically(tween(Motion.MEDIUM)) { it / 2 },
+        exit = fadeOut(tween(Motion.FAST)) + slideOutVertically(tween(Motion.FAST)) { it / 2 },
+        modifier = Modifier.align(Alignment.BottomCenter),
+    ) {
+        VaultBottomBar(
+            selected = tab ?: shownTab,
+            onChat = { if (!navController.popBackStack<HomeRoute>(inclusive = false)) navController.navigate(HomeRoute) },
+            onCamera = { navController.openTab(SnapCameraRoute()) },
+            onMap = { navController.openTab(MapRoute) },
+            chatBadge = chatBadge,
+            modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
+        )
     }
     // A minimised call: a small floating picture over whatever screen is shown; tap it to go back.
     val activeCall by container.activeCall.collectAsStateWithLifecycle()

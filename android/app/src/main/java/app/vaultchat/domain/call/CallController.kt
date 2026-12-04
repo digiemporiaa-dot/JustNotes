@@ -402,7 +402,8 @@ class CallController(
         statsJob = scope.launch {
             while (isActive) {
                 media.stats()?.let {
-                    val sample = it.copy(atMs = nowMs())
+                    val raw = it.copy(atMs = nowMs())
+                    val sample = raw.copy(videoLatencyMs = estimateVideoLatencyMs(recent.lastOrNull(), raw))
                     stats.add(sample)
                     _liveStats.value = sample
                     recent.addLast(sample)

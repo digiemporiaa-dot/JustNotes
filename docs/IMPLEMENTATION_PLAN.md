@@ -445,6 +445,14 @@ the deployed system.
   - Bottom bar (owner 2026-12-04, after a reference screenshot): a floating dark-green pill (VaultGreen.Deep) with
     icon + label tabs; the open tab is a raised light-green (Sage) circle with its icon, in place of the reference's
     orange circle.
+  - Same day (owner: "bar still ho, bs inner circle switch hua ho", with a smooth switch): the bar is drawn once over
+    the Chat and Map screens by the NavHost and no longer slides with them; one circle springs to the opened tab, and
+    Chat ↔ Map glide a little and fade under it. The snap "Send to" bar now sits above the phone's navigation buttons.
+  - Same day (owner): the camera is a tab like the Map, a rounded frame above the still bar (no longer full screen);
+    Map · Chat · Camera glide in from the side they sit on, and opening Map or Camera always sits straight above Chat.
+    Hold and zoom while recording a snap video: sliding the finger up from the shutter zooms in, down zooms back.
+    The call header's "720p · 30 fps" now ends with an estimated video delay ("· 85 ms": half the round trip to the
+    server plus the receive buffer wait; the other phone's leg is not in WebRTC's statistics).
 
 ## Video call: camera going off and on (owner 2026-12-04, screen video of a call)
 
