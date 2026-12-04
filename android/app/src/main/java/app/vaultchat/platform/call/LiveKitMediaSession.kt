@@ -155,6 +155,9 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
 
     private var released = false
 
+    /** Clears [remoteVideo] if no new camera track of the other phone arrives in time (see TrackUnsubscribed). */
+    private var remoteVideoGone: Job? = null
+
     /** Zoom of the sent camera video; read by [ZoomVideoProcessor] on every frame. */
     @Volatile private var zoom = 1f
 
@@ -195,11 +198,24 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
                     is RoomEvent.TrackMuted, is RoomEvent.TrackUnmuted, is RoomEvent.TrackPublished,
                     is RoomEvent.TrackUnpublished -> emitRemoteMicrophone()
                     is RoomEvent.ParticipantDisconnected -> {
+                        remoteVideoGone?.cancel()
                         _remoteVideo.value = null
                         _events.emit(MediaEvent.RemoteLeft)
                     }
-                    is RoomEvent.TrackSubscribed -> (e.track as? VideoTrack)?.let { _remoteVideo.value = it }
-                    is RoomEvent.TrackUnsubscribed -> if (e.track == _remoteVideo.value) _remoteVideo.value = null
+                    is RoomEvent.TrackSubscribed -> (e.track as? VideoTrack)?.let {
+                        remoteVideoGone?.cancel()
+                        _remoteVideo.value = it
+                    }
+                    // A flip or a size change on the other phone replaces its camera track: the old one goes, the new
+                    // one follows within a moment. Keep the last picture that long instead of flashing the avatar.
+                    is RoomEvent.TrackUnsubscribed -> if (e.track == _remoteVideo.value) {
+                        val gone = e.track
+                        remoteVideoGone?.cancel()
+                        remoteVideoGone = launch {
+                            delay(REMOTE_VIDEO_GRACE_MS)
+                            if (_remoteVideo.value == gone) _remoteVideo.value = null
+                        }
+                    }
                     is RoomEvent.DataReceived -> if (e.topic == TOPIC_CAMERA_ZOOM) {
                         onZoomMessage(e.data.decodeToString())
                     } else if (e.topic == TOPIC_SWITCH_CAMERA) {
@@ -524,17 +540,21 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
     /**
      * Follows the network (owner 2026-11-23: "agar network slow hai toh 360p and 30 pr dedo … network ke according
      * quality better ho jaye"). LiveKit rates this phone's connection every few seconds. Poor (or lost) for about
-     * 4 s: the camera is republished at 360p, 30 fps. Good or excellent for about 12 s: back to the size and frame
-     * rate the phone chose (up to 60 fps). Only in Auto; a size the user picked is kept. The waits stop one bad or
-     * good moment from flipping the picture back and forth.
+     * 6 s: the camera captures 360p, 30 fps. Good or excellent for about 20 s: back to the size and frame rate the
+     * phone chose (up to 60 fps). Only in Auto; a size the user picked is kept. The waits stop one bad or good moment
+     * from flipping the picture back and forth.
+     *
+     * The same camera track stays published and only its capture size changes (owner 2026-12-04, video of a call:
+     * the camera went off and on again and again). Until then each change unpublished the camera and published a
+     * new one, so the other phone saw the avatar, then a black picture for seconds, on every rating change.
      */
     private fun onLocalConnectionQuality(quality: String) {
         if (userPicked) return
         val poor = quality == "POOR" || quality == "LOST"
         val good = quality == "GOOD" || quality == "EXCELLENT"
         when {
-            poor && !slowNetwork -> retarget(slow = true, afterMs = 4_000)
-            good && slowNetwork -> retarget(slow = false, afterMs = 12_000)
+            poor && !slowNetwork -> retarget(slow = true, afterMs = 6_000)
+            good && slowNetwork -> retarget(slow = false, afterMs = 20_000)
             // A rating that does not confirm the pending change cancels it.
             else -> slowJob?.cancel()
         }
@@ -551,10 +571,14 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
                 slowNetwork = slow
                 // A turned-off camera picks the size up when it is turned on (preset reads slowNetwork).
                 if (!joined || old == null || publication?.muted == true) return@withLock
+                val capture = preset(quality).capture
                 try {
-                    republishCamera(old, if (slow) CaptureQuality.P360 else quality, forced = false)
-                } catch (_: Exception) {
-                    // The camera could not restart; the call goes on as it was.
+                    // Same track, same publication: the other phone keeps the picture (at most a short freeze).
+                    old.capturer.changeCaptureFormat(capture.width, capture.height, capture.maxFps)
+                    // Turning the camera off and on restarts capture from these options; keep them at this size.
+                    old.options = old.options.copy(captureParams = capture)
+                } catch (_: Throwable) {
+                    // The camera could not change size; it keeps sending as it was.
                 }
             }
         }
@@ -675,6 +699,9 @@ private const val NOISE_FILTER = false
  * smaller picture. From 2026-11-03 to then it was BALANCED, which lowered both together.
  */
 private val AUTO_DEGRADATION = RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
+
+/** How long the other phone's last picture stays when its camera track is replaced (flip, size change, light). */
+private const val REMOTE_VIDEO_GRACE_MS = 1_500L
 
 /** Highest camera zoom (digital); matches CallController.MAX_CAMERA_ZOOM. */
 private const val MAX_ZOOM = 3f
