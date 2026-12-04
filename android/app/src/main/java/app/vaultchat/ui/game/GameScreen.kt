@@ -51,13 +51,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -263,7 +267,7 @@ private fun DuelField(controller: DuelController, state: DuelState) {
             val drawing = mine && pull != null && power >= DuelController.MIN_PULL
             val pose = body.pose(field.feet(side), aim, if (drawing) power else 0.0, timeS)
             val frozen = if (mine) now < state.frozenUntilMs else state.hits.any { it.side == side && it.kind == ArrowKind.ICE && now - it.atMs < ArrowKind.FREEZE_MS }
-            drawArcher(view, pose, aim, if (mine) DuelColors.Me else DuelColors.Peer, body.fallen, frozen, drawing)
+            drawArcher(view, pose, aim, if (mine) DuelColors.Me else DuelColors.Peer, body.fallen, frozen, drawing, timeS, body.flinch, if (drawing) state.selected else null)
             if (mine && state.phase == DuelPhase.PLAYING && !body.fallen) {
                 val reload = controller.reloadLeftMs()
                 if (reload > 0) {
@@ -335,7 +339,8 @@ private fun Hud(controller: DuelController, state: DuelState, peerName: String, 
 @Composable
 private fun HealthCard(name: String, hp: Int, arrows: Int, color: Color, modifier: Modifier, alignEnd: Boolean = false) {
     Column(
-        modifier.clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = 0.32f)).padding(horizontal = 12.dp, vertical = 8.dp),
+        modifier.clip(RoundedCornerShape(16.dp)).background(Color(0x992B1D4E)).border(2.dp, color.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -345,10 +350,11 @@ private fun HealthCard(name: String, hp: Int, arrows: Int, color: Color, modifie
         }
         Spacer(Modifier.height(6.dp))
         val fraction = (hp / DuelState.MAX_HP.toFloat()).coerceIn(0f, 1f)
-        Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(Color.White.copy(alpha = 0.18f))) {
+        Box(Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.35f)).border(1.5.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(6.dp))) {
             Box(
                 Modifier.fillMaxHeight().fillMaxWidth(fraction).align(if (alignEnd) Alignment.CenterEnd else Alignment.CenterStart)
-                    .clip(RoundedCornerShape(5.dp)).background(if (fraction < 0.3f) Color(0xFFFF4D4D) else color),
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Brush.verticalGradient(if (fraction < 0.3f) listOf(Color(0xFFFF8A80), Color(0xFFE53935)) else listOf(Color.White.copy(alpha = 0.55f).compositeOver(color), color))),
             )
         }
         Text("$hp", color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp)
@@ -428,7 +434,13 @@ private fun Overlay(controller: DuelController, state: DuelState, peerName: Stri
             val left = ceil((state.countdownEndsAtMs - now) / 1000.0).toInt().coerceAtLeast(1)
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("$left", color = Color.White, fontSize = 72.sp, fontWeight = FontWeight.Black)
+                    Text(
+                        "$left",
+                        color = DuelColors.Gold,
+                        fontSize = 84.sp,
+                        fontWeight = FontWeight.Black,
+                        style = TextStyle(shadow = Shadow(DuelColors.Outline, Offset(0f, 6f), 2f)),
+                    )
                     Text(stringResource(R.string.game_how_to), color = Color.White, fontSize = 15.sp, textAlign = TextAlign.Center)
                 }
             }
@@ -438,7 +450,10 @@ private fun Overlay(controller: DuelController, state: DuelState, peerName: Stri
     }
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
         Column(
-            Modifier.widthIn(max = 420.dp).clip(RoundedCornerShape(24.dp)).background(Color(0xEE1B1840)).padding(24.dp),
+            Modifier.widthIn(max = 420.dp).clip(RoundedCornerShape(28.dp))
+                .background(Brush.verticalGradient(listOf(Color(0xF23A3F9E), Color(0xF2271F5C))))
+                .border(3.dp, DuelColors.Gold.copy(alpha = 0.8f), RoundedCornerShape(28.dp))
+                .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
