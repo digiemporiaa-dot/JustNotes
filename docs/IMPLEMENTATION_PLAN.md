@@ -439,6 +439,18 @@ the deployed system.
     smiling face, in a see-through blue folder (adaptive vector).
   - Status: **written; not compiled here (no Android SDK) — CI builds it; not yet tried on a phone.**
 
+## Video call: camera going off and on (owner 2026-12-04, screen video of a call)
+
+- **Cause:** in Auto, each time LiveKit rated the sender's connection poor (≈4 s) or good again (≈12 s) the
+  camera track was unpublished and a new 360p (or full-size) track published. The other phone saw the avatar,
+  then a black picture for several seconds, and the stats line jumped 720p → 360p; the ratings flip often, so it
+  repeated through the call.
+- **Fix (`platform/call/LiveKitMediaSession.kt`):** the network fallback now keeps the same published track and
+  only changes the camera's capture size (`changeCaptureFormat`), with longer waits (6 s poor, 20 s good). On the
+  receiving phone, when the other camera track is replaced (flip, picked size, light) the last picture stays up to
+  1.5 s for the new track instead of flashing the avatar.
+- Status: **CI build/tests only; needs a two-phone call to confirm.**
+
 ## Next task
 
 1. **Owner: first two-phone test** following `docs/PHONE_TEST_GUIDE.md` (no Firebase needed for it);
