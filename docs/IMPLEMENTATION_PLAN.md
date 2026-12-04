@@ -457,6 +457,10 @@ the deployed system.
   receiving phone, when the other camera track is replaced (flip, picked size, light) the last picture stays up to
   1.5 s for the new track instead of flashing the avatar.
 - Status: **CI build/tests only; needs a two-phone call to confirm.**
+- **Dark/dull video** (owner 2026-12-04: "video ki quality dull aarhi hai dark video"): the call camera metered
+  the whole picture, so bright ceiling lights or a window behind left the face dark. Calls now start on LiveKit's
+  CameraX camera (Camera2 as before if CameraX cannot open), exposure and white balance are measured on the middle
+  of the picture, and exposure is raised about 2/3 of a stop (night mode: fully). Status: **CI only; needs a call.**
 
 ## Next task
 
