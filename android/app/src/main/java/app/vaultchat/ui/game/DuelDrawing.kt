@@ -39,7 +39,7 @@ import kotlin.math.sqrt
  * owner 2026-12-04 asked for a warmer, animated-film look). No characters, logos or places from any film.
  */
 object DuelColors {
-    val SkyTop = Color(0xFF2B3A8F)
+    val SkyTop = Color(0xFF130E3A)
     val SkyMid = Color(0xFF8B7CC8)
     val SkyLow = Color(0xFFFFB98A)
     val Horizon = Color(0xFFFFE2A8)
@@ -63,8 +63,8 @@ object DuelColors {
     val RockDeep = Color(0xFF7D6E60)
     val Moss = Color(0xFF6CBF4E)
     val Outline = Color(0xFF2B1D2E)
-    val Me = Color(0xFF3BA7FF)
-    val Peer = Color(0xFFFF5A7A)
+    val Me = Color(0xFF35C6BE)
+    val Peer = Color(0xFFF2589A)
     val Skin = Color(0xFFFFD4B0)
     val SkinShade = Color(0xFFF0B08A)
     val Hair = Color(0xFF6B3A1E)
@@ -137,20 +137,18 @@ class DuelView private constructor(
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// The valley
+// The valley: a soft, lit look (owner 2026-12-04, after a reference picture: a dusk sky, a big setting sun behind dark
+// hills, stacked stone pillars and thick grass). Original art; only the screen reads it.
 // ---------------------------------------------------------------------------------------------------------------
 
-/** Distant peaks: (where across 0..1, height in metres, half-width across). */
-private val PEAKS = listOf(
-    Triple(0.07, 7.6, 0.13), Triple(0.22, 9.6, 0.15), Triple(0.37, 7.2, 0.12),
-    Triple(0.54, 10.4, 0.16), Triple(0.72, 8.0, 0.13), Triple(0.9, 9.2, 0.15),
-)
-private fun mountainH(fx: Double) = PEAKS.maxOf { (c, h, hw) -> h * (1 - abs(fx - c) / hw) }.coerceAtLeast(4.0)
-private fun midHillH(fx: Double) = 3.3 + 1.2 * sin(fx * 7.0 + 0.6) + 0.5 * sin(fx * 17.0)
-private fun nearHillH(fx: Double) = 1.7 + 0.8 * sin(fx * 11.0 + 2.0) + 0.35 * sin(fx * 23.0)
+/** A repeatable pseudo-random number 0..1 for item [i] of set [s] (scenery only, the same every frame). */
+private fun hash(i: Int, s: Int): Double = frac(sin(i * 12.9898 + s * 78.233) * 43758.5453)
+
+private fun farHillH(fx: Double) = 3.6 + 1.3 * sin(fx * 5.2 + 1.0) + 0.55 * sin(fx * 13.0 + 0.4)
+private fun nearHillH(fx: Double) = 2.0 + 0.8 * sin(fx * 8.0 + 2.4) + 0.3 * sin(fx * 19.0)
 
 /** A line of hills from the height function [h] (metres over the field's width), closed down to the ground. */
-private fun DrawScope.hills(view: DuelView, h: (Double) -> Double, steps: Int = 64): Pair<Path, Path> {
+private fun DrawScope.hills(view: DuelView, h: (Double) -> Double, steps: Int = 72): Pair<Path, Path> {
     val fill = Path()
     val ridge = Path()
     fill.moveTo(0f, view.groundY)
@@ -164,26 +162,6 @@ private fun DrawScope.hills(view: DuelView, h: (Double) -> Double, steps: Int = 
     fill.lineTo(size.width, view.groundY)
     fill.close()
     return fill to ridge
-}
-
-/** A puffy cloud centred at [c], [s] pixels per unit. */
-private fun DrawScope.cloud(c: Offset, s: Float, alpha: Float) {
-    val puffs = listOf(
-        Triple(-1.1f, 0.0f, 0.6f), Triple(-0.45f, -0.35f, 0.8f), Triple(0.35f, -0.45f, 0.85f),
-        Triple(1.05f, -0.1f, 0.6f), Triple(0.0f, 0.1f, 0.72f),
-    )
-    for ((dx, dy, r) in puffs) drawCircle(Color(0xFFEBB7CE).copy(alpha = 0.9f * alpha), r * s, Offset(c.x + dx * s, c.y + dy * s + 0.16f * s))
-    for ((dx, dy, r) in puffs) drawCircle(Color(0xFFFFFBF7).copy(alpha = 0.95f * alpha), r * s, Offset(c.x + dx * s, c.y + dy * s))
-}
-
-/** A round storybook tree standing at [base], [s] pixels tall. */
-private fun DrawScope.tree(base: Offset, s: Float, dark: Color, light: Color) {
-    drawLine(DuelColors.Trunk, base, Offset(base.x, base.y - s * 0.45f), strokeWidth = s * 0.14f, cap = StrokeCap.Round)
-    val c = Offset(base.x, base.y - s * 0.7f)
-    drawCircle(dark, s * 0.36f, Offset(c.x - s * 0.2f, c.y + s * 0.06f))
-    drawCircle(dark, s * 0.36f, Offset(c.x + s * 0.2f, c.y + s * 0.06f))
-    drawCircle(dark, s * 0.4f, Offset(c.x, c.y - s * 0.16f))
-    drawCircle(light, s * 0.2f, Offset(c.x + s * 0.1f, c.y - s * 0.3f))
 }
 
 /** A four-pointed twinkle. */
@@ -215,190 +193,185 @@ private fun DrawScope.star(c: Offset, r: Float, turn: Float, color: Color) {
     drawPath(p, color)
 }
 
+/**
+ * One layer of grass blades along the bottom, standing on [baseY]: every [spacing] metres a tapering blade
+ * [minH]..[maxH] metres tall, leaning with the wind; drawn as one path with [base] at the roots and [tip] at the tips.
+ */
+private fun DrawScope.grass(view: DuelView, baseY: Float, seed: Int, spacing: Double, minH: Double, maxH: Double, base: Color, tip: Color, sway: Float, timeS: Double) {
+    val path = Path()
+    val step = view.m(spacing)
+    var x = -step
+    var i = 0
+    while (x < size.width + step) {
+        val r1 = hash(i, seed)
+        val r2 = hash(i, seed + 1)
+        val h = view.m(minH + (maxH - minH) * r1)
+        val bx = x + step * (r2.toFloat() - 0.5f)
+        val lean = (hash(i, seed + 2).toFloat() - 0.5f) * 0.7f + sway + 0.06f * sin((timeS * 1.7 + i * 0.37).toFloat())
+        val half = view.m(0.03 + 0.03 * r2)
+        val tx = bx + lean * h
+        val ty = baseY - h
+        path.moveTo(bx - half, baseY)
+        path.quadraticTo(bx - half * 0.2f + lean * h * 0.35f, baseY - h * 0.55f, tx, ty)
+        path.quadraticTo(bx + half * 0.4f + lean * h * 0.35f, baseY - h * 0.5f, bx + half, baseY)
+        path.close()
+        x += step
+        i++
+    }
+    drawPath(path, Brush.verticalGradient(listOf(tip, base), startY = baseY - view.m(maxH), endY = baseY))
+}
+
+/** A stone pillar of stacked, weathered blocks with moss, from [top] down into the grass. */
+private fun DrawScope.pillar(view: DuelView, index: Int, l: Float, r: Float, top: Float, bottom: Float, heightM: Double) {
+    val blocks = maxOf(1, Math.round(heightM / 1.25).toInt())
+    val bh = (bottom - top) / blocks
+    val corner = CornerRadius(view.m(0.2))
+    for (k in 0 until blocks) {
+        val y0 = top + k * bh
+        // Each block sits a little off the one above it.
+        val jl = view.m(0.12) * (hash(index * 7 + k, 3).toFloat() - 0.5f)
+        val jr = view.m(0.12) * (hash(index * 7 + k, 4).toFloat() - 0.5f)
+        val bl = l + jl
+        val br = r + jr
+        val face = Brush.horizontalGradient(
+            0f to Color(0xFF5E5A4E), 0.18f to Color(0xFF9C9683), 0.45f to Color(0xFFADA790), 0.8f to Color(0xFF7D7766), 1f to Color(0xFF4A473E),
+            startX = bl, endX = br,
+        )
+        drawRoundRect(face, topLeft = Offset(bl, y0), size = Size(br - bl, bh - view.m(0.04)), cornerRadius = corner)
+        // Light on the top edge, shade along the bottom.
+        drawRoundRect(Color.White.copy(alpha = 0.16f), topLeft = Offset(bl + view.m(0.08), y0 + view.m(0.03)), size = Size(br - bl - view.m(0.16), view.m(0.09)), cornerRadius = CornerRadius(view.m(0.05)))
+        drawRoundRect(
+            Brush.verticalGradient(listOf(Color.Transparent, Color(0x55201C16)), startY = y0 + bh * 0.6f, endY = y0 + bh),
+            topLeft = Offset(bl, y0), size = Size(br - bl, bh - view.m(0.04)), cornerRadius = corner,
+        )
+        // Weathering: dark pits and pale flecks.
+        for (s in 0 until 6) {
+            val px = bl + (br - bl) * (0.12f + 0.76f * hash(index * 31 + k * 5 + s, 5).toFloat())
+            val py = y0 + bh * (0.15f + 0.7f * hash(index * 31 + k * 5 + s, 6).toFloat())
+            val pw = view.m(0.1 + 0.22 * hash(index * 31 + k * 5 + s, 7))
+            val dark = s % 2 == 0
+            drawOval(
+                (if (dark) Color(0xFF3B382F) else Color(0xFFC9C3AC)).copy(alpha = if (dark) 0.35f else 0.22f),
+                topLeft = Offset(px, py), size = Size(pw, pw * 0.45f),
+            )
+        }
+        // Moss in the cracks and on the ledges.
+        for (s in 0 until 3) {
+            if (hash(index * 13 + k * 3 + s, 8) < 0.45) continue
+            val px = bl + (br - bl) * hash(index * 13 + k * 3 + s, 9).toFloat()
+            val pw = view.m(0.25 + 0.35 * hash(index * 13 + k * 3 + s, 10))
+            drawOval(Color(0xFF55702E).copy(alpha = 0.75f), topLeft = Offset(px - pw / 2, y0 - view.m(0.03)), size = Size(pw, view.m(0.16)))
+            drawOval(Color(0xFF7E9A45).copy(alpha = 0.6f), topLeft = Offset(px - pw / 3, y0 - view.m(0.03)), size = Size(pw * 0.6f, view.m(0.08)))
+        }
+        if (k > 0) drawLine(Color(0x99242019), Offset(bl + view.m(0.1), y0 - view.m(0.02)), Offset(br - view.m(0.1), y0 - view.m(0.02)), strokeWidth = view.m(0.05), cap = StrokeCap.Round)
+    }
+    // The top the archer stands on: worn flat with a mossy rim.
+    drawRoundRect(Color(0xFFB7B19A), topLeft = Offset(l + view.m(0.05), top - view.m(0.04)), size = Size(r - l - view.m(0.1), view.m(0.14)), cornerRadius = CornerRadius(view.m(0.07)))
+    var mx = l + view.m(0.1)
+    var j = 0
+    while (mx < r - view.m(0.1)) {
+        if (hash(index * 17 + j, 11) > 0.35) {
+            val mw = view.m(0.18 + 0.14 * hash(index * 17 + j, 12))
+            drawOval(Color(0xFF5F7C33).copy(alpha = 0.85f), topLeft = Offset(mx - mw / 2, top - view.m(0.02)), size = Size(mw, view.m(0.09)))
+        }
+        mx += view.m(0.22)
+        j++
+    }
+}
+
 fun DrawScope.drawScenery(view: DuelView, field: Field, timeS: Double) {
     val w = size.width
     val g = view.groundY
     val t = timeS.toFloat()
 
-    // Sky: deep blue fading to a golden horizon.
-    drawRect(Brush.verticalGradient(0f to DuelColors.SkyTop, 0.42f to DuelColors.SkyMid, 0.72f to DuelColors.SkyLow, 0.84f to DuelColors.Horizon))
-    // The first stars, high up.
-    for (i in 0 until 22) {
-        val sx = (frac(i * 0.618 + 0.13) * w).toFloat()
-        val sy = (frac(i * 0.371 + 0.05) * g * 0.32).toFloat()
-        val tw = (0.35 + 0.35 * sin(t * 2.2 + i * 1.7)).toFloat()
-        drawCircle(Color.White.copy(alpha = tw), view.m(0.04 + 0.03 * (i % 3)), Offset(sx, sy))
-    }
-
-    // The sun, with a wide glow and slow rays.
-    val sun = Offset(w * 0.7f, g - view.m(10.6))
-    drawCircle(Brush.radialGradient(listOf(DuelColors.Sun.copy(alpha = 0.6f), Color.Transparent), center = sun, radius = view.m(7.5)), view.m(7.5), sun)
-    for (k in 0 until 10) {
-        val a = t * 0.05f + k * (2 * PI.toFloat() / 10f)
-        val r = view.m(9.0)
-        val ray = Path().apply {
-            moveTo(sun.x, sun.y)
-            lineTo(sun.x + r * cos(a - 0.07f), sun.y + r * sin(a - 0.07f))
-            lineTo(sun.x + r * cos(a + 0.07f), sun.y + r * sin(a + 0.07f))
-            close()
-        }
-        drawPath(ray, Brush.radialGradient(listOf(DuelColors.SunCore.copy(alpha = 0.16f), Color.Transparent), center = sun, radius = r))
-    }
-    drawCircle(DuelColors.Sun, view.m(1.7), sun)
-    drawCircle(DuelColors.SunCore, view.m(1.3), sun)
-
-    // Clouds drifting across.
-    val clouds = listOf(
-        doubleArrayOf(0.08, 11.0, 1.3, 0.30), doubleArrayOf(0.42, 13.2, 1.0, 0.22), doubleArrayOf(0.66, 9.6, 1.5, 0.36),
-        doubleArrayOf(0.9, 12.4, 1.1, 0.26), doubleArrayOf(0.25, 7.9, 0.8, 0.42),
+    // Dusk: deep indigo high up, glowing orange at the horizon.
+    drawRect(
+        Brush.verticalGradient(
+            0f to DuelColors.SkyTop, 0.32f to Color(0xFF2A1F5E), 0.56f to Color(0xFF5A2F6E), 0.7f to Color(0xFFB04F6F),
+            0.8f to Color(0xFFF08A4E), 0.84f to Color(0xFFFFB35C),
+        ),
     )
-    for ((index, c) in clouds.withIndex()) {
-        val s = view.m(c[2])
-        val span = w + 6 * s
-        val cx = ((c[0] * w + timeS * view.m(c[3])) % span).toFloat() - 3 * s
-        cloud(Offset(cx, g - view.m(c[1])), s, if (index == 4) 0.8f else 1f)
+    // Stars, fading towards the glow.
+    for (i in 0 until 70) {
+        val sx = (hash(i, 1) * w).toFloat()
+        val fy = hash(i, 2)
+        val sy = (fy * fy * g * 0.62).toFloat()
+        val tw = (0.45 + 0.4 * sin(t * (1.5f + (i % 5) * 0.4f) + i * 1.7f)).toFloat() * (1f - sy / (g * 0.7f)).coerceIn(0f, 1f)
+        val r = view.m(0.025 + 0.035 * hash(i, 3))
+        drawCircle(Color.White.copy(alpha = tw), r, Offset(sx, sy))
+        if (i % 9 == 0) sparkle(Offset(sx, sy), r * 4f, Color.White.copy(alpha = tw * 0.7f))
     }
 
-    // Misty mountains with sunlit ridges.
-    val (mountains, mountainRidge) = hills(view, ::mountainH, steps = 240)
-    drawPath(mountains, Brush.verticalGradient(listOf(DuelColors.Mountain, DuelColors.MountainHaze), startY = g - view.m(10.4), endY = g))
-    drawPath(mountainRidge, Color(0xFFFFD9B8).copy(alpha = 0.4f), style = Stroke(view.m(0.08), cap = StrokeCap.Round, join = StrokeJoin.Round))
-    // Snow on each peak, following its slopes.
-    for ((c, h, hw) in PEAKS) {
-        if (mountainH(c) > h + 0.01) continue
-        val cap = 0.2
-        val snow = Path().apply {
-            moveTo((c * w).toFloat(), g - view.m(h))
-            lineTo(((c + hw * cap) * w).toFloat(), g - view.m(h * (1 - cap)))
-            lineTo(((c + hw * cap * 0.4) * w).toFloat(), g - view.m(h * (1 - cap * 0.75)))
-            lineTo((c * w).toFloat(), g - view.m(h * (1 - cap * 0.95)))
-            lineTo(((c - hw * cap * 0.45) * w).toFloat(), g - view.m(h * (1 - cap * 0.7)))
-            lineTo(((c - hw * cap) * w).toFloat(), g - view.m(h * (1 - cap)))
-            close()
-        }
-        drawPath(snow, Color(0xFFF7F2FF))
-        // The sunny side of the peak.
-        val lit = Path().apply {
-            moveTo((c * w).toFloat(), g - view.m(h))
-            lineTo(((c + hw * 0.7) * w).toFloat(), g - view.m(h * 0.3))
-            lineTo((c * w).toFloat(), g - view.m(h * 0.3))
-            close()
-        }
-        drawPath(lit, Color(0xFFFFE0C8).copy(alpha = 0.18f))
-    }
+    // A big setting sun with a wide glow, half behind the hills.
+    val sun = Offset(w * 0.6f, g - view.m(3.6))
+    val sunR = view.m(3.3)
+    drawCircle(Brush.radialGradient(listOf(Color(0xFFFF9F45).copy(alpha = 0.55f), Color(0xFFFF6F5E).copy(alpha = 0.18f), Color.Transparent), center = sun, radius = sunR * 4.5f), sunR * 4.5f, sun)
+    drawCircle(
+        Brush.radialGradient(listOf(Color(0xFFFFF7CF), Color(0xFFFFE07A), Color(0xFFFFB238)), center = Offset(sun.x - sunR * 0.15f, sun.y - sunR * 0.25f), radius = sunR * 1.1f),
+        sunR, sun,
+    )
 
-    // Rolling hills, the far ones with small trees.
-    val (mid, midRidge) = hills(view, ::midHillH)
-    drawPath(mid, Brush.verticalGradient(listOf(DuelColors.HillMidTop, DuelColors.HillMidLow), startY = g - view.m(5.0), endY = g))
-    drawPath(midRidge, Color(0xFFD8F2A0).copy(alpha = 0.35f), style = Stroke(view.m(0.07), cap = StrokeCap.Round, join = StrokeJoin.Round))
-    for (fx in doubleArrayOf(0.05, 0.12, 0.29, 0.47, 0.58, 0.77, 0.83, 0.96)) {
-        tree(Offset((fx * w).toFloat(), g - view.m(midHillH(fx)) + view.m(0.1)), view.m(1.1), Color(0xFF4E9452), Color(0xFF86C66B))
-    }
+    // Two lines of dark hills, their ridges lit by the sun.
+    val rim = Brush.radialGradient(listOf(Color(0xFFFFB46A), Color(0xFFFF8A5A).copy(alpha = 0.35f), Color.Transparent), center = sun, radius = w * 0.45f)
+    val (far, farRidge) = hills(view, ::farHillH)
+    drawPath(far, Brush.verticalGradient(listOf(Color(0xFF4A2C5E), Color(0xFF2E1C42)), startY = g - view.m(5.5), endY = g))
+    drawPath(farRidge, rim, style = Stroke(view.m(0.09), cap = StrokeCap.Round, join = StrokeJoin.Round))
     val (near, nearRidge) = hills(view, ::nearHillH)
-    drawPath(near, Brush.verticalGradient(listOf(DuelColors.HillNearTop, DuelColors.HillNearLow), startY = g - view.m(3.0), endY = g))
-    drawPath(nearRidge, DuelColors.GrassLight.copy(alpha = 0.4f), style = Stroke(view.m(0.07), cap = StrokeCap.Round, join = StrokeJoin.Round))
-    for (fx in doubleArrayOf(0.02, 0.18, 0.36, 0.64, 0.88)) {
-        tree(Offset((fx * w).toFloat(), g - view.m(nearHillH(fx)) + view.m(0.15)), view.m(1.9), DuelColors.Leaf, DuelColors.LeafLight)
-    }
+    drawPath(near, Brush.verticalGradient(listOf(Color(0xFF2C1B40), Color(0xFF1B1129)), startY = g - view.m(3.2), endY = g))
+    drawPath(nearRidge, rim, style = Stroke(view.m(0.07), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    // Evening haze over the valley floor.
+    drawRect(
+        Brush.verticalGradient(listOf(Color.Transparent, Color(0x667A4A7A)), startY = g - view.m(2.2), endY = g),
+        topLeft = Offset(0f, g - view.m(2.2)), size = Size(w, view.m(2.2)),
+    )
 
-    // The ground: earth under a scalloped band of grass.
-    drawRect(Brush.verticalGradient(listOf(DuelColors.Soil, DuelColors.SoilDeep), startY = g, endY = size.height), topLeft = Offset(0f, g), size = Size(w, size.height - g))
-    var sx = view.m(0.4)
-    var k = 0
-    while (sx < w) {
-        drawOval(DuelColors.SoilDeep.copy(alpha = 0.6f), topLeft = Offset(sx, g + view.m(0.7 + 0.5 * (k % 3))), size = Size(view.m(0.3), view.m(0.14)))
-        sx += view.m(1.9)
-        k++
-    }
-    drawRect(DuelColors.Grass, topLeft = Offset(0f, g - view.m(0.04)), size = Size(w, view.m(0.32)))
-    var gx = 0f
-    while (gx < w + view.m(0.3)) {
-        drawCircle(DuelColors.Grass, view.m(0.17), Offset(gx, g + view.m(0.28)))
-        gx += view.m(0.3)
-    }
-    drawLine(DuelColors.GrassLight, Offset(0f, g - view.m(0.02)), Offset(w, g - view.m(0.02)), strokeWidth = view.m(0.06))
+    // The ground and the far grass.
+    drawRect(Brush.verticalGradient(listOf(Color(0xFF22401A), Color(0xFF0C1A08)), startY = g - view.m(0.2), endY = size.height), topLeft = Offset(0f, g - view.m(0.2)), size = Size(w, size.height - g + view.m(0.2)))
+    val sway = (field.wind * 0.04).toFloat() * (if (view.mirror) -1f else 1f)
+    grass(view, g + view.m(0.05), 20, 0.11, 0.45, 0.95, Color(0xFF173012), Color(0xFF3E6A2A), sway, timeS)
 
-    // The rocks: rounded boulders with a mossy top.
+    // The stone pillars.
     for ((index, rock) in field.rocks.withIndex()) {
         val l = min(view.x(rock.left), view.x(rock.right))
         val r = max(view.x(rock.left), view.x(rock.right))
         val top = view.y(rock.top)
         if (top >= g) continue
-        val bottom = g + view.m(0.12)
-        val corner = CornerRadius(view.m(0.3))
-        drawRoundRect(
-            Brush.verticalGradient(listOf(DuelColors.Rock, DuelColors.RockDeep), startY = top, endY = bottom),
-            topLeft = Offset(l, top), size = Size(r - l, bottom - top), cornerRadius = corner,
-        )
-        // Shade on the side away from the sun, and a few pebbles.
-        drawRoundRect(Color.Black.copy(alpha = 0.16f), topLeft = Offset(l, top), size = Size((r - l) * 0.3f, bottom - top), cornerRadius = corner)
-        val h = bottom - top
-        for (c in 0 until 3) {
-            val px = l + (r - l) * (0.25f + 0.25f * ((index + c * 2) % 3))
-            val py = top + h * (0.35f + 0.22f * c)
-            if (py > g - view.m(0.25)) continue
-            drawOval(DuelColors.RockDeep.copy(alpha = 0.7f), topLeft = Offset(px, py), size = Size(view.m(0.32), view.m(0.16)))
-            drawOval(Color.White.copy(alpha = 0.25f), topLeft = Offset(px + view.m(0.05), py), size = Size(view.m(0.14), view.m(0.06)))
-        }
-        drawRoundRect(DuelColors.Outline, topLeft = Offset(l, top), size = Size(r - l, bottom - top), cornerRadius = corner, style = Stroke(view.m(0.06)))
-        // Moss dripping over the edge.
-        val mossH = min(view.m(0.24), h * 0.5f)
-        drawRoundRect(DuelColors.Moss, topLeft = Offset(l - view.m(0.04), top - view.m(0.04)), size = Size(r - l + view.m(0.08), mossH), cornerRadius = CornerRadius(view.m(0.14)))
-        var mx = l + view.m(0.12)
-        var j = 0
-        while (mx < r - view.m(0.08)) {
-            drawCircle(DuelColors.Moss, view.m(if (j % 2 == 0) 0.12 else 0.08), Offset(mx, top + mossH - view.m(0.04)))
-            mx += view.m(0.3)
-            j++
-        }
-        drawLine(DuelColors.GrassLight, Offset(l + view.m(0.12), top), Offset(r - view.m(0.12), top), strokeWidth = view.m(0.05), cap = StrokeCap.Round)
+        pillar(view, index, l, r, top, g + view.m(0.3), rock.top)
     }
 
-    // Grass tufts and flowers swaying in the wind.
-    val sway = (field.wind * 0.03 + 0.05 * sin(timeS * 2.0)).toFloat() * (if (view.mirror) -1f else 1f)
-    gx = view.m(0.2)
-    var i = 0
-    while (gx < w) {
-        val h = view.m(0.28 + 0.16 * ((i * 37) % 5) / 4.0)
-        for ((d, color) in listOf(-0.6f to DuelColors.GrassDark, 0f to DuelColors.Grass, 0.6f to DuelColors.GrassLight)) {
-            val base = Offset(gx + d * view.m(0.06), g)
-            drawLine(color, base, Offset(base.x + d * h * 0.35f + sway * h * 3f, g - h * (1f - abs(d) * 0.3f)), strokeWidth = view.m(0.05), cap = StrokeCap.Round)
+    // Thick grass in front, lit by the low sun, and leafy clumps.
+    grass(view, g + view.m(0.35), 30, 0.1, 0.4, 0.85, Color(0xFF1F3F16), Color(0xFF5F9436), sway, timeS)
+    for (b in 0 until 9) {
+        val bx = (hash(b, 40) * w).toFloat()
+        val by = g + view.m(0.55)
+        val br = view.m(0.35 + 0.3 * hash(b, 41))
+        for (k in 0 until 5) {
+            val ox = br * (k - 2) * 0.45f
+            val oy = -br * (0.3f + 0.4f * hash(b * 5 + k, 42).toFloat())
+            drawCircle(Color(0xFF244A19), br * 0.55f, Offset(bx + ox, by + oy))
+            drawCircle(Color(0xFF4F8A2E).copy(alpha = 0.8f), br * 0.3f, Offset(bx + ox - br * 0.1f, by + oy - br * 0.15f))
         }
-        if (i % 4 == 1) {
-            val petal = listOf(Color(0xFFFF8FB8), Color(0xFFFFF27A), Color(0xFFFFFFFF), Color(0xFFB79CFF))[(i / 4) % 4]
-            val fc = Offset(gx + view.m(0.25) + sway * h * 2f, g - view.m(0.3))
-            drawLine(DuelColors.GrassDark, Offset(gx + view.m(0.25), g), fc, strokeWidth = view.m(0.035))
-            for (p in 0 until 5) {
-                val a = p * 2 * PI.toFloat() / 5f + t * 0.3f
-                drawCircle(petal, view.m(0.06), Offset(fc.x + view.m(0.07) * cos(a), fc.y + view.m(0.07) * sin(a)))
-            }
-            drawCircle(Color(0xFFFFB627), view.m(0.045), fc)
-        }
-        gx += view.m(0.62)
-        i++
     }
+    grass(view, g + view.m(0.75), 50, 0.085, 0.35, 0.75, Color(0xFF2A5219), Color(0xFF9ACB4F), sway, timeS)
+    grass(view, g + view.m(1.4), 60, 0.1, 0.55, 1.0, Color(0xFF1C3A12), Color(0xFF6FA83A), sway, timeS)
+    grass(view, g + view.m(2.2), 70, 0.12, 0.7, 1.3, Color(0xFF14290C), Color(0xFF8CC248), sway, timeS)
+    grass(view, size.height + view.m(0.2), 80, 0.14, 0.8, 1.5, Color(0xFF0F2009), Color(0xFF4E8A2A), sway, timeS)
 
-    // Fireflies drifting in the warm air.
-    for (f in 0 until 14) {
-        val fx = frac(f * 0.618 + 0.1) * w + view.m(0.4 * sin(timeS * 0.5 + f * 2.0))
-        val fy = g - view.m(0.8 + 6.0 * frac(f * 0.37 + 0.2) + 0.4 * sin(timeS * 0.7 + f))
-        val a = (0.5 + 0.5 * sin(timeS * 3.0 + f * 1.7)).toFloat()
-        sparkle(Offset(fx.toFloat(), fy), view.m(0.12 + 0.06 * (f % 2)), Color(0xFFFFF3B0).copy(alpha = a))
+    // Twinkles drifting low over the grass.
+    for (f in 0 until 10) {
+        val fx = hash(f, 60) * w + view.m(0.4 * sin(timeS * 0.5 + f * 2.0))
+        val fy = g - view.m(0.3 + 2.5 * hash(f, 61) + 0.3 * sin(timeS * 0.7 + f))
+        val a = (0.4 + 0.5 * sin(timeS * 2.6 + f * 1.7)).toFloat().coerceIn(0f, 1f)
+        sparkle(Offset(fx.toFloat(), fy), view.m(0.14 + 0.08 * (f % 2)), Color(0xFFFFF3C4).copy(alpha = a))
     }
 
     // A soft vignette.
-    drawRect(Brush.radialGradient(0.55f to Color.Transparent, 1f to Color(0x55140A30), center = Offset(w / 2f, size.height / 2f), radius = max(w, size.height) * 0.75f))
+    drawRect(Brush.radialGradient(0.55f to Color.Transparent, 1f to Color(0x66100828), center = Offset(w / 2f, size.height / 2f), radius = max(w, size.height) * 0.75f))
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// The archers
+// The archers: smooth, rounded figures in the player's colour, shaded as if lit from above-left
 // ---------------------------------------------------------------------------------------------------------------
-
-/** A limb through [points]: an outline, then the colour on top, so the joints join smoothly. */
-private fun DrawScope.limb(points: List<Offset>, width: Float, color: Color, outline: Float) {
-    for (k in 0 until points.size - 1) drawLine(DuelColors.Outline, points[k], points[k + 1], strokeWidth = width + 2 * outline, cap = StrokeCap.Round)
-    for (k in 0 until points.size - 1) drawLine(color, points[k], points[k + 1], strokeWidth = width, cap = StrokeCap.Round)
-}
 
 private fun Offset.scaled(k: Float) = Offset(x * k, y * k)
 private fun unit(o: Offset): Offset {
@@ -406,10 +379,36 @@ private fun unit(o: Offset): Offset {
     return if (l < 1e-4f) Offset(0f, -1f) else Offset(o.x / l, o.y / l)
 }
 
+/** Light falls from above-left on the screen. */
+private val LIGHT = Offset(-0.45f, -0.89f)
+
+private fun DrawScope.line(points: List<Offset>, width: Float, color: Color) {
+    for (k in 0 until points.size - 1) drawLine(color, points[k], points[k + 1], strokeWidth = width, cap = StrokeCap.Round)
+}
+
+/** A rounded limb through [points]: a shaded rim, the colour, and a soft highlight toward the light. */
+private fun DrawScope.tube(points: List<Offset>, width: Float, color: Color) {
+    line(points, width, color.shade(0.55f))
+    val s = LIGHT.scaled(width * 0.12f)
+    line(points.map { it + s }, width * 0.74f, color)
+    line(points.map { it + s.scaled(2.2f) }, width * 0.3f, color.shade(1.35f).copy(alpha = 0.75f))
+}
+
+/** A shaded ball, lit from above-left. */
+private fun DrawScope.ball(c: Offset, r: Float, color: Color) {
+    drawCircle(
+        Brush.radialGradient(
+            0f to color.shade(1.45f), 0.45f to color, 1f to color.shade(0.5f),
+            center = Offset(c.x + LIGHT.x * r * 0.4f, c.y + LIGHT.y * r * 0.4f), radius = r * 1.5f,
+        ),
+        r, c,
+    )
+}
+
 /**
- * One archer, a cartoon character in a feathered cap and a tunic of the player's [color]: [pose] from
- * [ArcherBody.pose]; [aim] is the bow's direction; [frozen] wraps it in ice; [flinch] (0..1) is how hard it was just
- * struck; [nocked] is the arrow on the string while aiming.
+ * One archer, a smooth rounded figure in the player's [color]: [pose] from [ArcherBody.pose]; [aim] is the bow's
+ * direction; [frozen] wraps it in ice; [flinch] (0..1) is how hard it was just struck; [nocked] is the arrow on the
+ * string while aiming.
  */
 fun DrawScope.drawArcher(
     view: DuelView,
@@ -423,7 +422,6 @@ fun DrawScope.drawArcher(
     flinch: Double = 0.0,
     nocked: ArrowKind? = null,
 ) {
-    val o = view.m(0.035)
     fun p(i: Int) = view.at(pose[i])
     val hip = p(ArcherBody.HIP)
     val neck = p(ArcherBody.NECK)
@@ -434,211 +432,173 @@ fun DrawScope.drawArcher(
     val lookX = if (p(ArcherBody.BOW_HAND).x >= head.x) 1f else -1f
     val fwd = if (side.x * lookX >= 0) side else side.scaled(-1f)
     fun at(base: Offset, f: Double, u: Double) = base + fwd.scaled(view.m(f)) + up.scaled(view.m(u))
+    val far = color.shade(0.78f)
 
-    // A shadow on the ground beneath the feet.
+    // A soft shadow beneath the feet.
     if (!fallen) {
         val fx = (p(ArcherBody.FRONT_FOOT).x + p(ArcherBody.BACK_FOOT).x) / 2f
         val fy = max(p(ArcherBody.FRONT_FOOT).y, p(ArcherBody.BACK_FOOT).y)
-        drawOval(Color.Black.copy(alpha = 0.22f), topLeft = Offset(fx - view.m(0.55), fy - view.m(0.08)), size = Size(view.m(1.1), view.m(0.18)))
+        drawOval(
+            Brush.radialGradient(listOf(Color.Black.copy(alpha = 0.45f), Color.Transparent), center = Offset(fx, fy), radius = view.m(0.6)),
+            topLeft = Offset(fx - view.m(0.6), fy - view.m(0.1)), size = Size(view.m(1.2), view.m(0.2)),
+        )
     }
 
-    // Legs (the far one darker), with boots.
-    for ((knee, foot, tone) in listOf(Triple(ArcherBody.BACK_KNEE, ArcherBody.BACK_FOOT, 0.8f), Triple(ArcherBody.FRONT_KNEE, ArcherBody.FRONT_FOOT, 1f))) {
-        limb(listOf(hip, p(knee), p(foot)), view.m(0.15), DuelColors.Pants.shade(tone), o)
+    // Legs (the far one darker) and rounded boots.
+    for ((knee, foot, tone) in listOf(Triple(ArcherBody.BACK_KNEE, ArcherBody.BACK_FOOT, far), Triple(ArcherBody.FRONT_KNEE, ArcherBody.FRONT_FOOT, color))) {
+        tube(listOf(hip, p(knee), p(foot)), view.m(0.25), tone)
         val f = p(foot)
-        val shin = unit(p(knee) - f)
-        limb(listOf(f + shin.scaled(view.m(0.2)), f), view.m(0.17), DuelColors.Boot.shade(tone), o)
-        limb(listOf(f, f + Offset(lookX * view.m(0.1), 0f)), view.m(0.12), DuelColors.Boot.shade(tone), o)
+        tube(listOf(Offset(f.x - lookX * view.m(0.04), f.y - view.m(0.03)), Offset(f.x + lookX * view.m(0.11), f.y - view.m(0.02))), view.m(0.22), tone.shade(0.8f))
     }
 
-    // The quiver on the back, three feathers showing.
-    val quiverTop = at(neck, -0.3, 0.05)
-    val quiverEnd = at(neck, -0.12, -0.65)
+    // The quiver on the back, its arrows showing.
+    val quiverTop = at(neck, -0.3, 0.08)
+    val quiverEnd = at(neck, -0.12, -0.62)
     for ((n, c) in listOf(-0.07 to DuelColors.Fletch, 0.0 to DuelColors.Feather, 0.07 to DuelColors.Fletch)) {
-        limb(listOf(quiverTop, at(quiverTop, n - 0.08, 0.22)), view.m(0.06), c, o * 0.7f)
+        line(listOf(quiverTop, at(quiverTop, n - 0.06, 0.26)), view.m(0.06), c)
     }
-    limb(listOf(quiverTop, quiverEnd), view.m(0.2), DuelColors.Leather, o)
+    tube(listOf(quiverTop, quiverEnd), view.m(0.2), DuelColors.Leather)
 
-    // The far arm, behind the body: sleeve, then forearm.
-    val shoulder = at(neck, 0.0, -0.08)
-    limb(listOf(shoulder, p(ArcherBody.BACK_ELBOW)), view.m(0.12), color.shade(0.75f), o)
-    limb(listOf(p(ArcherBody.BACK_ELBOW), p(ArcherBody.BACK_HAND)), view.m(0.1), DuelColors.SkinShade, o)
+    // The far arm, behind the body.
+    val shoulder = at(neck, 0.0, -0.1)
+    tube(listOf(shoulder, p(ArcherBody.BACK_ELBOW), p(ArcherBody.BACK_HAND)), view.m(0.18), far)
 
-    // The tunic, a belt with a gold buckle.
-    val tunic = Path().apply {
-        val shL = at(neck, -0.2, -0.02)
-        val shR = at(neck, 0.2, -0.02)
-        val hemR = at(hip, 0.34, -0.16)
-        val hemL = at(hip, -0.34, -0.16)
+    // The body: a rounded suit, shaded across.
+    val body = Path().apply {
+        val shL = at(neck, -0.27, -0.06)
+        val shR = at(neck, 0.27, -0.06)
+        val hipR = at(hip, 0.3, -0.06)
+        val hipL = at(hip, -0.3, -0.06)
         moveTo(shL.x, shL.y)
-        val topC = at(neck, 0.0, 0.08)
+        val topC = at(neck, 0.0, 0.1)
         quadraticTo(topC.x, topC.y, shR.x, shR.y)
-        val rc = at(hip, 0.3, 0.45)
-        quadraticTo(rc.x, rc.y, hemR.x, hemR.y)
-        val hemC = at(hip, 0.0, -0.26)
-        quadraticTo(hemC.x, hemC.y, hemL.x, hemL.y)
-        val lc = at(hip, -0.3, 0.45)
+        val rc = at(hip, 0.36, 0.42)
+        quadraticTo(rc.x, rc.y, hipR.x, hipR.y)
+        val bottom = at(hip, 0.0, -0.2)
+        quadraticTo(bottom.x, bottom.y, hipL.x, hipL.y)
+        val lc = at(hip, -0.36, 0.42)
         quadraticTo(lc.x, lc.y, shL.x, shL.y)
         close()
     }
-    drawPath(tunic, Brush.linearGradient(listOf(color.shade(1.15f), color.shade(0.8f)), start = neck, end = hip))
-    drawPath(tunic, DuelColors.Outline, style = Stroke(o * 1.6f, join = StrokeJoin.Round))
-    // A V of skin at the collar.
-    val collar = Path().apply {
-        val a = at(neck, -0.08, 0.0)
-        val b = at(neck, 0.1, 0.0)
-        val c = at(neck, 0.02, -0.14)
-        moveTo(a.x, a.y); lineTo(b.x, b.y); lineTo(c.x, c.y); close()
-    }
-    drawPath(collar, DuelColors.Skin)
-    limb(listOf(at(hip, -0.31, 0.14), at(hip, 0.31, 0.14)), view.m(0.08), DuelColors.Leather, o * 0.6f)
-    val buckle = at(hip, 0.06, 0.14)
-    drawRoundRect(DuelColors.Gold, topLeft = Offset(buckle.x - view.m(0.06), buckle.y - view.m(0.06)), size = Size(view.m(0.12), view.m(0.12)), cornerRadius = CornerRadius(view.m(0.03)))
+    val bodyW = view.m(0.6)
+    drawPath(
+        body,
+        Brush.linearGradient(
+            0f to color.shade(1.3f), 0.45f to color, 1f to color.shade(0.55f),
+            start = Offset(neck.x - bodyW, neck.y - bodyW * 0.4f), end = Offset(hip.x + bodyW, hip.y + bodyW * 0.3f),
+        ),
+    )
+    drawPath(body, color.shade(0.5f).copy(alpha = 0.6f), style = Stroke(view.m(0.025)))
+    // A belt.
+    line(listOf(at(hip, -0.3, 0.12), at(hip, 0.3, 0.12)), view.m(0.07), color.shade(0.5f))
+    // The strap of the quiver across the chest.
+    line(listOf(at(neck, -0.18, -0.02), at(hip, 0.2, 0.2)), view.m(0.045), DuelColors.Leather.shade(0.85f))
 
-    // The head: hair behind, face, a feathered cap.
-    val r = view.m(0.33)
-    drawCircle(DuelColors.Outline, view.m(0.21) + o, at(head, -0.14, -0.1))
-    drawCircle(DuelColors.Hair, view.m(0.21), at(head, -0.14, -0.1))
-    drawCircle(DuelColors.Outline, r + o, head)
-    drawCircle(DuelColors.Skin, r, head)
-    // An ear.
-    drawCircle(DuelColors.Outline, view.m(0.06) + o * 0.6f, at(head, -0.17, -0.06))
-    drawCircle(DuelColors.SkinShade, view.m(0.06), at(head, -0.17, -0.06))
+    // The head: a big shaded ball.
+    val r = view.m(0.4)
+    ball(head, r, color)
+    // A warm rim of sunset light on one side.
+    drawArc(
+        Color(0xFFFFB46A).copy(alpha = 0.45f), startAngle = -50f, sweepAngle = 100f, useCenter = false,
+        topLeft = Offset(head.x - r + view.m(0.02), head.y - r), size = Size(2 * r - view.m(0.04), 2 * r),
+        style = Stroke(view.m(0.035), cap = StrokeCap.Round),
+    )
 
     val hurt = !fallen && flinch > 0.22
+    val ink = Color(0xFF1B1424)
     if (fallen) {
         // Knocked out: crossed eyes and a wobbly mouth.
-        for (eye in listOf(at(head, 0.06, -0.02), at(head, 0.22, -0.01))) {
-            val s = view.m(0.05)
-            drawLine(DuelColors.Outline, Offset(eye.x - s, eye.y - s), Offset(eye.x + s, eye.y + s), strokeWidth = o * 1.3f, cap = StrokeCap.Round)
-            drawLine(DuelColors.Outline, Offset(eye.x - s, eye.y + s), Offset(eye.x + s, eye.y - s), strokeWidth = o * 1.3f, cap = StrokeCap.Round)
+        for (eye in listOf(at(head, 0.05, 0.02), at(head, 0.22, 0.03))) {
+            val s = view.m(0.055)
+            drawLine(ink, Offset(eye.x - s, eye.y - s), Offset(eye.x + s, eye.y + s), strokeWidth = view.m(0.035), cap = StrokeCap.Round)
+            drawLine(ink, Offset(eye.x - s, eye.y + s), Offset(eye.x + s, eye.y - s), strokeWidth = view.m(0.035), cap = StrokeCap.Round)
         }
         val m = Path().apply {
-            val a = at(head, 0.08, -0.2)
+            val a = at(head, 0.06, -0.18)
             moveTo(a.x, a.y)
             for (q in 1..4) {
-                val b = at(head, 0.08 + q * 0.04, -0.2 + if (q % 2 == 0) 0.0 else 0.025)
+                val b = at(head, 0.06 + q * 0.045, -0.18 + if (q % 2 == 0) 0.0 else 0.03)
                 lineTo(b.x, b.y)
             }
         }
-        drawPath(m, DuelColors.Outline, style = Stroke(o, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawPath(m, ink, style = Stroke(view.m(0.03), cap = StrokeCap.Round, join = StrokeJoin.Round))
     } else {
-        // Big bright eyes that blink now and then, or squeeze shut when struck.
+        // Big glossy eyes that blink now and then, or squeeze shut when struck.
         val blink = frac(timeS / 3.7 + if (lookX > 0) 0.0 else 0.5) < 0.035
-        val eyes = listOf(at(head, 0.06, -0.02) to 0.85f, at(head, 0.22, -0.01) to 1f)
-        for ((eye, sz) in eyes) {
-            val ew = view.m(0.065) * sz
-            val eh = view.m(0.088) * sz
+        for ((eye, sz) in listOf(at(head, 0.03, 0.03) to 0.88f, at(head, 0.22, 0.04) to 1f)) {
+            val ew = view.m(0.085) * sz
+            val eh = view.m(0.11) * sz
             if (hurt) {
                 val d = lookX * ew * 0.9f
-                drawLine(DuelColors.Outline, Offset(eye.x - d, eye.y - eh * 0.6f), Offset(eye.x + d, eye.y), strokeWidth = o * 1.2f, cap = StrokeCap.Round)
-                drawLine(DuelColors.Outline, Offset(eye.x + d, eye.y), Offset(eye.x - d, eye.y + eh * 0.6f), strokeWidth = o * 1.2f, cap = StrokeCap.Round)
+                drawLine(ink, Offset(eye.x - d, eye.y - eh * 0.6f), Offset(eye.x + d, eye.y), strokeWidth = view.m(0.035), cap = StrokeCap.Round)
+                drawLine(ink, Offset(eye.x + d, eye.y), Offset(eye.x - d, eye.y + eh * 0.6f), strokeWidth = view.m(0.035), cap = StrokeCap.Round)
             } else if (blink) {
-                drawLine(DuelColors.Outline, Offset(eye.x - ew, eye.y), Offset(eye.x + ew, eye.y), strokeWidth = o * 1.2f, cap = StrokeCap.Round)
+                drawLine(ink, Offset(eye.x - ew, eye.y), Offset(eye.x + ew, eye.y), strokeWidth = view.m(0.035), cap = StrokeCap.Round)
             } else {
-                drawOval(DuelColors.Outline, topLeft = Offset(eye.x - ew - o * 0.6f, eye.y - eh - o * 0.6f), size = Size(2 * ew + o * 1.2f, 2 * eh + o * 1.2f))
-                drawOval(Color.White, topLeft = Offset(eye.x - ew, eye.y - eh), size = Size(2 * ew, 2 * eh))
-                val iris = Offset(eye.x + lookX * ew * 0.3f, eye.y + eh * 0.1f)
-                drawCircle(color.shade(0.6f), ew * 0.78f, iris)
-                drawCircle(Color(0xFF15101C), ew * 0.42f, iris)
-                drawCircle(Color.White, ew * 0.26f, Offset(iris.x - ew * 0.25f, iris.y - eh * 0.3f))
+                drawOval(Brush.verticalGradient(listOf(Color.White, Color(0xFFD9DEE8)), startY = eye.y - eh, endY = eye.y + eh), topLeft = Offset(eye.x - ew, eye.y - eh), size = Size(2 * ew, 2 * eh))
+                val iris = Offset(eye.x + lookX * ew * 0.3f, eye.y + eh * 0.12f)
+                drawCircle(Color(0xFF3A2416), ew * 0.72f, iris)
+                drawCircle(ink, ew * 0.45f, iris)
+                drawCircle(Color.White, ew * 0.24f, Offset(iris.x - ew * 0.25f, iris.y - eh * 0.32f))
+                drawCircle(Color.White.copy(alpha = 0.7f), ew * 0.11f, Offset(iris.x + ew * 0.22f, iris.y + eh * 0.2f))
             }
             // Eyebrows: calm, frowning while aiming, raised when struck.
             val (inner, outer) = when {
-                hurt -> 0.14 to 0.1
-                drawing -> 0.08 to 0.13
-                else -> 0.12 to 0.12
+                hurt -> 0.15 to 0.1
+                drawing -> 0.09 to 0.15
+                else -> 0.14 to 0.13
             }
-            val a = at(eye, -0.05, outer)
-            val b = at(eye, 0.05, inner)
-            drawLine(DuelColors.Hair, a, b, strokeWidth = view.m(0.035) * sz, cap = StrokeCap.Round)
+            drawLine(color.shade(0.4f), at(eye, -0.06, outer), at(eye, 0.06, inner), strokeWidth = view.m(0.04) * sz, cap = StrokeCap.Round)
         }
-        // Rosy cheek and a little nose.
-        drawCircle(Color(0xFFFF8A9A).copy(alpha = 0.45f), view.m(0.06), at(head, 0.17, -0.14))
-        drawCircle(DuelColors.SkinShade, view.m(0.045), at(head, 0.31, -0.08))
-        // The mouth.
-        val mc = at(head, 0.18, -0.21)
+        drawCircle(Color(0xFFFF8A9A).copy(alpha = 0.35f), view.m(0.07), at(head, 0.18, -0.13))
+        val mc = at(head, 0.16, -0.19)
         when {
-            hurt -> {
-                drawOval(Color(0xFF7A2230), topLeft = Offset(mc.x - view.m(0.04), mc.y - view.m(0.05)), size = Size(view.m(0.08), view.m(0.1)))
+            hurt -> drawOval(Color(0xFF4A1525), topLeft = Offset(mc.x - view.m(0.045), mc.y - view.m(0.055)), size = Size(view.m(0.09), view.m(0.11)))
+            drawing -> drawLine(ink, at(mc, -0.06, 0.0), at(mc, 0.06, 0.012), strokeWidth = view.m(0.03), cap = StrokeCap.Round)
+            else -> {
+                // A happy open smile.
+                drawArc(
+                    Color(0xFF4A1525), startAngle = 0f, sweepAngle = 180f, useCenter = true,
+                    topLeft = Offset(mc.x - view.m(0.08), mc.y - view.m(0.06)), size = Size(view.m(0.16), view.m(0.12)),
+                )
+                drawArc(
+                    Color(0xFFFF7A8A), startAngle = 40f, sweepAngle = 100f, useCenter = true,
+                    topLeft = Offset(mc.x - view.m(0.05), mc.y - view.m(0.01)), size = Size(view.m(0.1), view.m(0.06)),
+                )
             }
-            drawing -> drawLine(DuelColors.Outline, at(mc, -0.05, 0.0), at(mc, 0.05, 0.01), strokeWidth = o, cap = StrokeCap.Round)
-            else -> drawArc(
-                DuelColors.Outline, startAngle = 20f, sweepAngle = 140f, useCenter = false,
-                topLeft = Offset(mc.x - view.m(0.06), mc.y - view.m(0.06)), size = Size(view.m(0.12), view.m(0.08)),
-                style = Stroke(o, cap = StrokeCap.Round),
-            )
         }
     }
-
-    // The cap: pointed, drooping back, with a long feather.
-    val cap = Path().apply {
-        val front = at(head, 0.34, 0.17)
-        val top = at(head, -0.02, 0.42)
-        val tail = at(head, -0.6, 0.3)
-        val back = at(head, -0.32, 0.06)
-        val c1 = at(head, 0.24, 0.46)
-        val c2 = at(head, -0.3, 0.52)
-        val c3 = at(head, 0.02, 0.26)
-        moveTo(front.x, front.y)
-        quadraticTo(c1.x, c1.y, top.x, top.y)
-        quadraticTo(c2.x, c2.y, tail.x, tail.y)
-        lineTo(back.x, back.y)
-        quadraticTo(c3.x, c3.y, front.x, front.y)
-        close()
-    }
-    drawPath(cap, color.shade(0.85f))
-    drawPath(cap, DuelColors.Outline, style = Stroke(o * 1.4f, join = StrokeJoin.Round))
-    val feather = Path().apply {
-        // A leaf-shaped plume sweeping back from the cap.
-        val a = at(head, -0.02, 0.36)
-        val b = at(head, -0.78, 0.62)
-        val c1 = at(head, -0.3, 0.68)
-        val c2 = at(head, -0.42, 0.4)
-        moveTo(a.x, a.y)
-        quadraticTo(c1.x, c1.y, b.x, b.y)
-        quadraticTo(c2.x, c2.y, a.x, a.y)
-        close()
-    }
-    drawPath(feather, DuelColors.Feather)
-    drawPath(feather, DuelColors.Outline, style = Stroke(o * 1.2f, join = StrokeJoin.Round))
-    val quill = Path().apply {
-        val a = at(head, -0.02, 0.36)
-        val c = at(head, -0.36, 0.55)
-        val b = at(head, -0.74, 0.6)
-        moveTo(a.x, a.y)
-        quadraticTo(c.x, c.y, b.x, b.y)
-    }
-    drawPath(quill, DuelColors.Fletch, style = Stroke(o, cap = StrokeCap.Round))
 
     // The bow arm, the bow, the arrow on the string, and the hands.
-    limb(listOf(shoulder, p(ArcherBody.BOW_ELBOW)), view.m(0.12), color, o)
-    limb(listOf(p(ArcherBody.BOW_ELBOW), p(ArcherBody.BOW_HAND)), view.m(0.1), DuelColors.Skin, o)
+    tube(listOf(shoulder, p(ArcherBody.BOW_ELBOW), p(ArcherBody.BOW_HAND)), view.m(0.18), color)
     val hand = pose[ArcherBody.BOW_HAND]
     val len = sqrt(aim.x * aim.x + aim.y * aim.y).coerceAtLeast(1e-6)
     val u = if (fallen) Vec(0.0, 1.0) else Vec(aim.x / len, aim.y / len)
     val n = Vec(-u.y, u.x)
-    val tip1 = Vec(hand.x + n.x * 0.55 - u.x * 0.16, hand.y + n.y * 0.55 - u.y * 0.16)
-    val tip2 = Vec(hand.x - n.x * 0.55 - u.x * 0.16, hand.y - n.y * 0.55 - u.y * 0.16)
-    val bend = Vec(hand.x + u.x * 0.26, hand.y + u.y * 0.26)
+    val tip1 = Vec(hand.x + n.x * 0.6 - u.x * 0.18, hand.y + n.y * 0.6 - u.y * 0.18)
+    val tip2 = Vec(hand.x - n.x * 0.6 - u.x * 0.18, hand.y - n.y * 0.6 - u.y * 0.18)
+    val bend = Vec(hand.x + u.x * 0.3, hand.y + u.y * 0.3)
+    // Recurved tips curl away from the archer.
+    val curl1 = Vec(tip1.x + u.x * 0.1 + n.x * 0.04, tip1.y + u.y * 0.1 + n.y * 0.04)
+    val curl2 = Vec(tip2.x + u.x * 0.1 - n.x * 0.04, tip2.y + u.y * 0.1 - n.y * 0.04)
     val bow = Path().apply {
-        moveTo(view.x(tip1.x), view.y(tip1.y))
+        moveTo(view.x(curl1.x), view.y(curl1.y))
+        lineTo(view.x(tip1.x), view.y(tip1.y))
         quadraticTo(view.x(bend.x), view.y(bend.y), view.x(tip2.x), view.y(tip2.y))
+        lineTo(view.x(curl2.x), view.y(curl2.y))
     }
     val stringTo = if (drawing && !fallen) pose[ArcherBody.BACK_HAND] else Vec((tip1.x + tip2.x) / 2, (tip1.y + tip2.y) / 2)
-    drawLine(Color(0xFFFFF4E0), view.at(tip1), view.at(stringTo), strokeWidth = view.m(0.025))
-    drawLine(Color(0xFFFFF4E0), view.at(stringTo), view.at(tip2), strokeWidth = view.m(0.025))
-    drawPath(bow, DuelColors.Outline, style = Stroke(view.m(0.1) + 2 * o, cap = StrokeCap.Round))
-    drawPath(bow, DuelColors.Bow, style = Stroke(view.m(0.1), cap = StrokeCap.Round))
-    drawPath(bow, DuelColors.BowLight, style = Stroke(view.m(0.03), cap = StrokeCap.Round))
+    drawLine(Color(0xFFEDE3CC), view.at(tip1), view.at(stringTo), strokeWidth = view.m(0.022))
+    drawLine(Color(0xFFEDE3CC), view.at(stringTo), view.at(tip2), strokeWidth = view.m(0.022))
+    drawPath(bow, Color(0xFF3E2414), style = Stroke(view.m(0.11), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    drawPath(bow, Color(0xFF8B5530), style = Stroke(view.m(0.075), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    drawPath(bow, Color(0xFFC88A55), style = Stroke(view.m(0.025), cap = StrokeCap.Round, join = StrokeJoin.Round))
     if (drawing && !fallen && nocked != null && nocked != ArrowKind.AXE && nocked != ArrowKind.BOMB) {
         val back = pose[ArcherBody.BACK_HAND]
         drawArrow(view, Vec(back.x + u.x * 0.9, back.y + u.y * 0.9), u, nocked)
     }
-    for (h in listOf(p(ArcherBody.BOW_HAND), p(ArcherBody.BACK_HAND))) {
-        drawCircle(DuelColors.Outline, view.m(0.08) + o, h)
-        drawCircle(DuelColors.Skin, view.m(0.08), h)
-    }
+    ball(p(ArcherBody.BACK_HAND), view.m(0.085), far)
+    ball(p(ArcherBody.BOW_HAND), view.m(0.09), color)
 
     // Ice: a clear block around the whole body, with a shine.
     if (frozen) {
@@ -650,7 +610,7 @@ fun DrawScope.drawArcher(
             val q = view.at(v)
             minX = min(minX, q.x); maxX = max(maxX, q.x); minY = min(minY, q.y); maxY = max(maxY, q.y)
         }
-        val pad = view.m(0.45)
+        val pad = view.m(0.5)
         val tl = Offset(minX - pad, minY - pad)
         val sz = Size(maxX - minX + 2 * pad, maxY - minY + 2 * pad)
         drawRoundRect(Color(0x6694E8FF), topLeft = tl, size = sz, cornerRadius = CornerRadius(view.m(0.25)))
