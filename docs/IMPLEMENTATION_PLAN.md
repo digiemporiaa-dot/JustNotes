@@ -418,6 +418,27 @@ the deployed system.
 | **Bluetooth earbuds in voice and video calls** (owner 2026-11-26): the manifest lacked `BLUETOOTH_CONNECT` (and the pre-Android-12 `BLUETOOTH`), so LiveKit's audio switch could not see earbuds on Android 12+. Added both; the call screen asks for Bluetooth once after the microphone and, if granted mid-call, restarts the audio switch so the earbuds appear. `LiveKitMediaSession.audioOutputs` follows the switch's device list; with earbuds or a wired headset the speaker button shows the current output (earbuds' name / Phone / Speaker) and opens "Hear the call on" to pick one. Earbuds that connect mid-call take the call automatically. | Android built in CI; **requires verification on real phones with earbuds** | — |
 | **Quick hide, live notes, chat during a call** (owner 2026-11-26). Quick hide: `FaceDownWatcher` (gravity sensor, only while the app is in front) on the chat screens (chat list, chat, Map, pairing, snap viewer; never on a call or the camera) returns to the notes when the phone lies screen-down for 0.5 s; two Backs already lead from a chat to the notes. Tapping the phone's back is not available to apps, so it is not used. Live notes: realtime event `notes.changed` from `NoteService` (create, edit, delete, add/remove line) to the writer and their connections; the notes list refreshes and an open note takes new lines (and, on someone else's note, their edits) without replacing the user's own unsaved typing. Chat during a call: a "Chat" button on the call screen (voice: top right; video: next to minimise) minimises the call to the floating picture and opens that person's chat. | Backend typecheck, lint and tests pass locally (160; the sharing test checks the live signal reaches both people); Android built in CI; **not yet seen on the phones; backend redeploy needed for live notes** | — |
 
+## Rollback and Snapchat-style look (owner 2026-12-03/04)
+
+- **Rollback** (owner 2026-12-03: "2 dec and 3 dec ka saara kaam ht do"): `main` returned to `e3d5eac`
+  (2026-11-27) in PR #28; the four Dec-2 migrations stay in history and `20261203110000_rollback_dec2_dec3`
+  drops `call_recordings`, `sim_call_recordings` and `messages_reply_to_id_idx`. Three dependency advisories the
+  old lockfile brought back were patched (lockfile only). The APK workflow's versionCode offset went back to
+  1000 (PR #29) so builds install over v1008. **v1011** built and offered to the phones (run 47268306528,
+  HTTP 200). Backend redeploy in Coolify: owner.
+- **Snapchat-style look** (owner 2026-12-04, from Snapchat screenshots: "essi UI chahiye", both screens; replaces
+  the Google Messages-like look of 2026-11-22). Look only; features unchanged (connected people only, no stories,
+  no posting to the map, no user search, D-21/D-27):
+  - Snap "Send to…" is a full screen (`ui/snap/SendToSheet.kt`): search over the user's own people, Best
+    Friends (snap streak, two per row, Select All), Recents, round blue ticks and a blue send bar.
+  - Chat list (`ui/home/HomeScreen.kt`): own avatar + round search left, "Chat" centred, yellow connect
+    button right (was the floating Connect button); All/Unread chips; rows with a large avatar, a red ("New
+    Snap") / blue ("New Chat") / empty square, and " · 5h" style times; thin dividers.
+  - Bottom bar (`ui/home/BottomMenu.kt`): icons only, Map · Chat · Camera, red count on Chat.
+  - App icon (owner 2026-12-04, after a reference image): blue tile, ruled note sheets with a paperclip and a
+    smiling face, in a see-through blue folder (adaptive vector).
+  - Status: **written; not compiled here (no Android SDK) — CI builds it; not yet tried on a phone.**
+
 ## Next task
 
 1. **Owner: first two-phone test** following `docs/PHONE_TEST_GUIDE.md` (no Firebase needed for it);

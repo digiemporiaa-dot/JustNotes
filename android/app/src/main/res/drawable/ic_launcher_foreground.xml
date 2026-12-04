@@ -1,48 +1,75 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Launcher foreground: a white pencil writing on the page and the page's bottom-right corner curling up (owner
-     2026-11-23, Deskzo colours; was a notes page on sage). 108dp adaptive canvas; the background is
-     ic_launcher_background. -->
+<!-- Launcher foreground (owner 2026-12-04, after a reference icon): a stack of ruled note sheets with a paperclip and a
+     smiling face, sliding into a translucent blue folder. 108dp adaptive canvas, drawn on ic_launcher_background; the
+     group is scaled so the note and the clip stay inside the 66dp safe zone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path android:fillColor="#47001A80" android:pathData="M6.05,16.45 L15.95,6.55 L51.95,42.55 L60,60.5 L42.05,52.45 Z" />
-    <path android:pathData="M3.05,12.95 L12.95,3.05 L48.95,39.05 L39.05,48.95 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient android:type="linear" android:startX="3" android:startY="3" android:endX="49" android:endY="49">
-                <item android:offset="0" android:color="#FFFFFFFF" />
-                <item android:offset="1" android:color="#FFDCE6FF" />
-            </gradient>
-        </aapt:attr>
-    </path>
-    <path android:strokeColor="#E6FFFFFF" android:strokeWidth="2.6" android:strokeLineCap="round" android:pathData="M9.5,9.5 L43,43" />
-    <path android:pathData="M39.05,48.95 L48.95,39.05 L57,57 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient android:type="linear" android:startX="44" android:startY="44" android:endX="57" android:endY="57">
-                <item android:offset="0" android:color="#FFF2F6FF" />
-                <item android:offset="1" android:color="#FFC4D4FF" />
-            </gradient>
-        </aapt:attr>
-    </path>
-    <path android:strokeColor="#FF9DB5F5" android:strokeWidth="0.9" android:pathData="M39.05,48.95 L48.95,39.05" />
-    <path android:fillColor="#FF0B1F66" android:pathData="M51.97,54.75 L54.75,51.97 L57,57 Z" />
-    <path android:pathData="M92,50 L92,92 L50,92 C62,88 70,80 74,70 C78,60 84,53 92,50 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient android:type="linear" android:startX="70" android:startY="52" android:endX="92" android:endY="92">
-                <item android:offset="0" android:color="#FFFFFFFF" />
-                <item android:offset="1" android:color="#FFC9D8FF" />
-            </gradient>
-        </aapt:attr>
-    </path>
-    <path android:pathData="M50,92 C62,88 70,80 74,70 C78,60 84,53 92,50 C84,58 81,68 79,77 C77,87 66,92 50,92 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient android:type="linear" android:startX="52" android:startY="92" android:endX="92" android:endY="50">
-                <item android:offset="0" android:color="#FF5E90FF" />
-                <item android:offset="0.55" android:color="#FFA8C3FF" />
-                <item android:offset="1" android:color="#FF6C9BFF" />
-            </gradient>
-        </aapt:attr>
-    </path>
+    <group android:pivotX="54" android:pivotY="54" android:scaleX="0.86" android:scaleY="0.86">
+
+        <!-- Soft shadow of the sheets on the tile. -->
+        <path android:fillColor="#33001A66" android:pathData="M38,27 H74 Q76,27 76,29 V70 H36 V29 Q36,27 38,27 Z" />
+
+        <!-- The two sheets behind, a little turned. -->
+        <group android:pivotX="54" android:pivotY="46" android:rotation="-7">
+            <path android:fillColor="#FFDCE2EA" android:pathData="M37,24 H71 Q73,24 73,26 V68 H35 V26 Q35,24 37,24 Z" />
+        </group>
+        <group android:pivotX="54" android:pivotY="46" android:rotation="5">
+            <path android:fillColor="#FFEBEEF2" android:pathData="M37,24 H71 Q73,24 73,26 V68 H35 V26 Q35,24 37,24 Z" />
+        </group>
+
+        <!-- The front sheet with its ruled lines. -->
+        <path android:pathData="M37,24 H71 Q73,24 73,26 V68 H35 V26 Q35,24 37,24 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="54" android:startY="24" android:endX="54" android:endY="68">
+                    <item android:offset="0" android:color="#FFFBFBFA" />
+                    <item android:offset="1" android:color="#FFEFF1F3" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path
+            android:strokeColor="#FFD3DBE5"
+            android:strokeWidth="0.45"
+            android:pathData="M37,30H71M37,33.2H71M37,36.4H71M37,39.6H71M37,42.8H71M37,46H71M37,49.2H71M37,52.4H71M37,55.6H71M37,58.8H71M37,62H71M37,65.2H71" />
+
+        <!-- The paperclip at the top left. -->
+        <path
+            android:strokeColor="#FFB4BBC4"
+            android:strokeWidth="1.1"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M41.6,32 V21.6 A1.7,1.7 0 0,1 45,21.6 V30.5 A1,1 0 0,1 43,30.5 V23" />
+
+        <!-- The smiling face: two upright eyes and a wide smile. -->
+        <path
+            android:strokeColor="#FF17181C"
+            android:strokeWidth="3.4"
+            android:strokeLineCap="round"
+            android:pathData="M47.5,36.6 V41.4 M60.5,36.2 V41.4" />
+        <path
+            android:strokeColor="#FF17181C"
+            android:strokeWidth="3.4"
+            android:strokeLineCap="round"
+            android:pathData="M47,47.8 C48.8,53.6 59.2,53.6 61,47.8" />
+
+        <!-- The folder's front, see-through blue, with its tab on the left. -->
+        <path android:pathData="M25,53.5 H42 C43.5,53.5 44.3,54 45.2,55.2 L46.6,57 H83 Q86,57 86,60 V83 Q86,88 81,88 H27 Q22,88 22,83 V56.5 Q22,53.5 25,53.5 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="54" android:startY="53.5" android:endX="54" android:endY="88">
+                    <item android:offset="0" android:color="#E2569BFF" />
+                    <item android:offset="1" android:color="#F71C5FE2" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <!-- A glassy band and the bright top edge of the folder. -->
+        <path android:fillColor="#14FFFFFF" android:pathData="M23.5,59 H84.5 V69 H23.5 Z" />
+        <path
+            android:strokeColor="#99FFFFFF"
+            android:strokeWidth="0.8"
+            android:strokeLineCap="round"
+            android:pathData="M25,54.3 H42 C43.3,54.3 44,54.8 44.8,55.9 L46.3,57.8 H83" />
+    </group>
 </vector>
