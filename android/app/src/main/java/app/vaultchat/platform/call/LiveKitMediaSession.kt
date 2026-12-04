@@ -57,6 +57,10 @@ import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.core.Camera
+import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.SurfaceOrientedMeteringPointFactory
+import kotlin.math.roundToInt
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -169,16 +173,43 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
 
     override fun setNightVideo(on: Boolean) {
         nightVideo = on
-        // On LiveKit's CameraX camera (after the light was used) the camera's own exposure is raised as well.
+        // On LiveKit's CameraX camera the camera's own exposure is raised as well.
         val camera = (room.localParticipant.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack)?.capturer?.getCameraX()?.value
-        if (camera != null) {
+        if (camera != null) runCatching { applyExposure(camera) }
+    }
+
+    /**
+     * Brighter faces (owner 2026-12-04: "video ki quality dull aarhi hai, dark video"). The call camera metered the
+     * whole picture, so a bright ceiling or window behind the person left the face dark. On LiveKit's CameraX camera
+     * the exposure and white balance are now measured on the middle of the picture, where the face usually is, and
+     * the exposure is raised a little ([EXPOSURE_BOOST_EV]); night mode raises it fully. Applied to every new camera
+     * track (start, flip, size change); a phone that refuses keeps the camera's own choice.
+     */
+    private fun tuneCamera(track: LocalVideoTrack) {
+        scope.launch {
+            val camera = withTimeoutOrNull(4_000) { track.capturer.getCameraX()?.first { it != null } } ?: return@launch
+            runCatching { applyExposure(camera) }
             runCatching {
-                val exposure = camera.cameraInfo.exposureState
-                if (exposure.isExposureCompensationSupported) {
-                    camera.cameraControl.setExposureCompensationIndex(if (on) exposure.exposureCompensationRange.upper else 0)
-                }
+                val middle = SurfaceOrientedMeteringPointFactory(1f, 1f).createPoint(0.5f, 0.5f, 0.5f)
+                val action = FocusMeteringAction.Builder(middle, FocusMeteringAction.FLAG_AE or FocusMeteringAction.FLAG_AWB)
+                    .disableAutoCancel()
+                    .build()
+                camera.cameraControl.startFocusAndMetering(action)
             }
         }
+    }
+
+    private fun applyExposure(camera: Camera) {
+        val exposure = camera.cameraInfo.exposureState
+        if (!exposure.isExposureCompensationSupported) return
+        val range = exposure.exposureCompensationRange
+        val step = exposure.exposureCompensationStep.toFloat()
+        val index = when {
+            nightVideo -> range.upper
+            step > 0f -> (EXPOSURE_BOOST_EV / step).roundToInt().coerceIn(range.lower, range.upper)
+            else -> 0
+        }
+        camera.cameraControl.setExposureCompensationIndex(index)
     }
 
     init {
@@ -244,7 +275,17 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
             emitRemoteMicrophone()
         }
         room.localParticipant.setMicrophoneEnabled(micOn)
-        if (video) setCameraEnabled(cameraOn)
+        if (video) {
+            // The call camera runs on CameraX, whose exposure can be set (see tuneCamera); without it, Camera2 as before.
+            try {
+                useCameraX()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                dropCameraX()
+            }
+            setCameraEnabled(cameraOn)
+        }
     }
 
     /**
@@ -328,8 +369,9 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
 
     /**
      * The back camera's light (owner, 2026-11-21). LiveKit's usual camera (Camera2 through WebRTC) cannot turn
-     * the light on, so the first time it is wanted this call's camera moves to LiveKit's CameraX camera, which
-     * can, through the same [republishCamera] a flip uses. Calls that never use the light keep the usual camera.
+     * the light on. Since 2026-12-04 calls start on LiveKit's CameraX camera (see tuneCamera); on a phone where that
+     * failed, the camera moves to CameraX the first time the light is wanted, through the same [republishCamera] a
+     * flip uses.
      */
     override suspend fun setTorch(on: Boolean): Boolean {
         if (!joined) return false
@@ -368,6 +410,12 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
         val provider = CameraXHelper.createCameraProvider(callLifecycle)
         CameraCapturerUtils.registerCameraProvider(provider)
         cameraXProvider = provider
+    }
+
+    /** Back to the usual Camera2 camera for the tracks created from now on. */
+    private fun dropCameraX() {
+        cameraXProvider?.let { runCatching { CameraCapturerUtils.unregisterCameraProvider(it) } }
+        cameraXProvider = null
     }
 
         override suspend fun requestPeerSwitchCamera() {
@@ -410,6 +458,19 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
 
     /** Publishes the camera the first time it is turned on, with the zoom processor (Auto size). */
     private suspend fun publishOwnCamera() {
+        try {
+            publishOwnCameraOnce()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // CameraX could not open this phone's camera: once more on the usual Camera2 camera.
+            if (cameraXProvider == null) throw e
+            dropCameraX()
+            publishOwnCameraOnce()
+        }
+    }
+
+    private suspend fun publishOwnCameraOnce() {
         val p = preset(quality)
         val participant = room.localParticipant
         // The capture defaults already carry this call's size (set at creation and by capQuality).
@@ -425,7 +486,9 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
                 degradationPreference = AUTO_DEGRADATION,
             ),
         )
-        if (!published) {
+        if (published) {
+            tuneCamera(track)
+        } else {
             track.stopCapture()
             track.dispose()
             // Fall back to LiveKit's own camera track (no zoom) rather than no video.
@@ -643,6 +706,7 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
         )
         if (published) {
             _localVideo.value = fresh
+            tuneCamera(fresh)
         } else {
             fresh.stopCapture()
             fresh.dispose()
@@ -702,6 +766,9 @@ private val AUTO_DEGRADATION = RtpParameters.DegradationPreference.MAINTAIN_FRAM
 
 /** How long the other phone's last picture stays when its camera track is replaced (flip, size change, light). */
 private const val REMOTE_VIDEO_GRACE_MS = 1_500L
+
+/** How much brighter than the camera's own choice the call camera exposes (see tuneCamera); about 2/3 of a stop. */
+private const val EXPOSURE_BOOST_EV = 0.67f
 
 /** Highest camera zoom (digital); matches CallController.MAX_CAMERA_ZOOM. */
 private const val MAX_ZOOM = 3f
