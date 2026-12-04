@@ -555,6 +555,13 @@ the deployed system.
   ends it after 3 × 10 head shots, more lives win at the end), treats test plays its duel on a fast clock; whole backend
   suite 170 tests pass locally with typecheck and lint; `ArrowDuelTest` (lives from `game.hit`) 10 tests pass locally.
   **Needs a backend redeploy** (no migration).
+- **Dusk look (owner 2026-12-04, after a reference picture):** `DuelDrawing.kt` scenery and archers redrawn again:
+  a dusk sky with stars, a big setting sun with a glow behind two lines of dark hills with sunlit ridges, haze, stacked
+  weathered stone pillars with moss (instead of boulders), several layers of thick grass with leafy clumps and twinkles;
+  the archers are smooth rounded figures in teal (you) and pink (the other person), shaded as if lit from above-left
+  (big shaded head with a warm rim light, glossy eyes, open smile, rounded limbs, suit, belt, quiver, recurve bow).
+  Rules, hit areas and sizes are unchanged, so the archers stay as small on screen as before. Checked by rendering
+  the real drawing code to PNG on a plain JVM; CI builds it for Android.
 - **Empty draw (owner 2026-12-04):** a won duel now draws party, date, gift or nothing, 25 % each
   (`TREAT_DRAWS`, `GameService.drawTreat`); "empty" adds no item and the result card says so. Test: `games.test.ts`
   (4000 draws cover all four about evenly; empty awards nothing, a gift does); 171 backend tests pass locally.
