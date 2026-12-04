@@ -265,10 +265,10 @@ private fun Header(searching: Boolean, onSearch: () -> Unit, onConnect: () -> Un
         CircleButton(
             onClick = onConnect,
             label = stringResource(R.string.home_connect_new),
-            background = SnapStyle.Yellow,
+            background = SnapStyle.Connect,
             modifier = Modifier.align(Alignment.CenterEnd),
         ) {
-            Icon(AppIcons.PersonAdd, contentDescription = null, tint = SnapStyle.OnYellow, modifier = Modifier.size(24.dp))
+            Icon(AppIcons.PersonAdd, contentDescription = null, tint = SnapStyle.OnConnect, modifier = Modifier.size(24.dp))
         }
     }
 }
@@ -463,7 +463,7 @@ private fun FilterChip(label: String, isSelected: Boolean, count: String?, onCli
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(if (isSelected) SnapStyle.Blue.copy(alpha = 0.18f) else Color.Transparent)
+            .background(if (isSelected) SnapStyle.Accent.copy(alpha = 0.18f) else Color.Transparent)
             .semantics { selected = isSelected }
             .clickable(role = Role.Tab, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -520,7 +520,7 @@ private fun ChatList(
 
 /**
  * A chat-list row in Snapchat's style (owner 2026-12-04, from a Snapchat screenshot; was Google Messages-like): a large
- * avatar, the name, and a status line with a small coloured square, "New Snap" (red), "New Chat" (blue) or
+ * avatar, the name, and a status line with a small coloured square, "New Snap" (red), "New Chat" (green) or
  * "Tap to chat" (an empty square), then " · 5h"; the 🔥 streak after the name and a camera button for a snap on the
  * right. The list has no message text to preview (the chat list API carries counts and times only).
  */
@@ -532,7 +532,7 @@ private fun ChatRow(chat: Connection, onClick: () -> Unit, onSnap: () -> Unit) {
     val fresh = snap || unread
     val accent = when {
         snap -> SnapStyle.Red
-        unread -> SnapStyle.Blue
+        unread -> SnapStyle.Accent
         else -> colors.onSurfaceVariant
     }
     Column {
