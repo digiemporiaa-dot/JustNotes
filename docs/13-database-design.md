@@ -372,3 +372,22 @@ service. Adding a line sets the note's `updated_at`.
 - `nicknames`: `user_id` → users (cascade; who set it), `connection_id` → connections (cascade), `nickname` text (CHECK
   1–40 characters), `updated_at`; primary key `(user_id, connection_id)`. Seen only by `user_id`.
 - `messages.kind` CHECK now allows `nickname` (body JSON `{"from","to"}`, sender = who set the name).
+
+## Party, Date and Gift buckets (D-34, 2026-12-04, migration `20261204130000_duel_treats`)
+
+`duel_treats`: one row per Party, Date or Gift owed after a won Arrow Duel.
+
+| Column | Type | Notes |
+|---|---|---|
+| id | uuid | PK |
+| connection_id | uuid | FK `connections`, cascade |
+| kind | text | `party`, `date` or `gift` (CHECK), picked at random by the server |
+| winner_id, loser_id | uuid | FK `users`, cascade; different (CHECK) |
+| status | text | `owed`, `submitted`, `done` (CHECK) |
+| photo | bytea | the celebration photo (JPEG, ≤ 2 MB); null exactly while `owed` (CHECK) |
+| created_at, submitted_at, done_at | timestamptz | |
+
+Index `(connection_id, created_at)`. Kept until the connection or a user is deleted (owner: kept for good). The photo
+is in the database, so it is in the backups (`deploy/backup/backup.sh` does not exclude this table). A rejected photo
+is set to null (deleted from the live database; older backups still hold it until they age out, docs/16).
+

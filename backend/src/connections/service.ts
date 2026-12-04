@@ -1,3 +1,4 @@
+import { emptyCounts, type TreatCounts, type TreatService } from "../treats/service.js";
 import type { SnapService } from "../snaps/service.js";
 import type { PrismaClient, Prisma } from "../generated/prisma/client.js";
 import { audit } from "../auth/audit.js";
@@ -48,6 +49,8 @@ export interface ConnectionSummary extends ConnectionView {
   streak: number;
   /** Snaps from the peer waiting to be opened. */
   pendingSnaps: number;
+  /** Party/Date/Gift buckets (D-34): fulfilled and total in each. */
+  treats: TreatCounts;
 }
 
 /** Fixed-window per-user counter, in memory (single backend instance, docs/02 ADR-07). */
@@ -76,6 +79,8 @@ export function qrPayload(token: string): string {
 export class ConnectionService {
   /** Snaps (D-27), for the streak and waiting snaps on the chat list; set by the server. */
   snaps: SnapService | null = null;
+  /** Party/Date/Gift buckets (D-34), for the counts on the chat list; set by the server. */
+  treats: TreatService | null = null;
 
   private readonly qrMinute = new UserRateLimiter(QR_POLICY.qrPerMinute, MINUTE);
   private readonly qrHour = new UserRateLimiter(QR_POLICY.qrPerHour, 60 * MINUTE);
@@ -133,9 +138,10 @@ export class ConnectionService {
     const byId = new Map(stats.map((s) => [s.conversation_id, s]));
     const streaks = (await this.snaps?.streaks(views.map((v) => v.id))) ?? new Map<string, number>();
     const pending = (await this.snaps?.pendingCounts(userId)) ?? new Map<string, number>();
+    const treats = (await this.treats?.counts(views.map((v) => v.id))) ?? new Map<string, TreatCounts>();
     return views.map((v) => {
       const s = byId.get(v.conversationId);
-      return { ...v, unreadCount: Number(s?.unread ?? 0), lastMessageAt: s?.last_at ?? null, streak: streaks.get(v.id) ?? 0, pendingSnaps: pending.get(v.id) ?? 0 };
+      return { ...v, unreadCount: Number(s?.unread ?? 0), lastMessageAt: s?.last_at ?? null, streak: streaks.get(v.id) ?? 0, pendingSnaps: pending.get(v.id) ?? 0, treats: treats.get(v.id) ?? emptyCounts() };
     });
   }
 

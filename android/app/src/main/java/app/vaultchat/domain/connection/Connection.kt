@@ -1,5 +1,7 @@
 package app.vaultchat.domain.connection
 
+import app.vaultchat.domain.treat.TreatCounts
+
 /** A person this user is paired with (D-21: up to nine of them), with chat-list details. */
 data class Connection(
     val id: String,
@@ -20,6 +22,8 @@ data class Connection(
     val nickname: String? = null,
     /** The person's built-in avatar key (D-32), or null. */
     val peerAvatar: String? = null,
+    /** Party/Date/Gift buckets with this person (D-34): fulfilled and total in each. */
+    val treats: TreatCounts = TreatCounts(),
 )
 
 enum class RequestDirection { INCOMING, OUTGOING }

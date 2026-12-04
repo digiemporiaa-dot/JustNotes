@@ -77,6 +77,9 @@ class AppContainer(context: Context) {
     /** Snaps (D-27). */
     val snapRepository: SnapRepository = RemoteSnapRepository(BuildConfig.API_BASE_URL, http, caller)
 
+    /** Party/Date/Gift buckets after Arrow Duel (D-34). */
+    val treatApi = app.vaultchat.data.treat.TreatApi(BuildConfig.API_BASE_URL, http, caller)
+
     /** Live change signals; run by the navigation host while signed in and in front. */
     val realtime = RealtimeClient(BuildConfig.API_BASE_URL, http, caller)
 

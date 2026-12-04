@@ -477,4 +477,37 @@
     <string name="game_leave_body">%1$s wins if you leave now.</string>
     <string name="game_leave_confirm">Leave</string>
     <string name="game_keep_playing">Keep playing</string>
+    <!-- Party, Date and Gift buckets (D-34, owner 2026-12-04). -->
+    <string name="treat_party">Party</string>
+    <string name="treat_date">Date</string>
+    <string name="treat_gift">Gift</string>
+    <string name="treat_badge_description">%1$s: %2$d of %3$d done</string>
+    <string name="treat_title">Buckets with %1$s</string>
+    <string name="treat_rules">Whoever loses an Arrow Duel owes the winner a party, a date or a gift, picked at random. Take a celebration photo when it is done; once the winner approves it, it counts.</string>
+    <string name="treat_done_label">done</string>
+    <string name="treat_empty">Nothing in the buckets yet. Play Arrow Duel from the chat menu.</string>
+    <string name="treat_load_failed">The buckets could not be loaded. Check the connection.</string>
+    <string name="treat_you_owe">You owe %1$s a %2$s</string>
+    <string name="treat_owes_you">%1$s owes you a %2$s</string>
+    <string name="treat_status_take_photo">Take a celebration photo when it is done</string>
+    <string name="treat_status_waiting_photo">Waiting for %1$s\'s photo</string>
+    <string name="treat_status_waiting_approval">Photo sent. Waiting for %1$s to approve it</string>
+    <string name="treat_status_approve">%1$s sent a photo. Approve it?</string>
+    <string name="treat_status_done">Done</string>
+    <string name="treat_take_photo">Take photo</string>
+    <string name="treat_approve">Approve</string>
+    <string name="treat_reject">Reject</string>
+    <string name="treat_photo_description">%1$s photo</string>
+    <string name="treat_camera_title">%1$s with %2$s</string>
+    <string name="treat_retake">Retake</string>
+    <string name="treat_send_photo">Send</string>
+    <string name="treat_flip_camera">Switch camera</string>
+    <string name="treat_needs_camera">The photo is taken with the camera. Allow Just Notes to use it.</string>
+    <string name="treat_allow_camera">Allow camera</string>
+    <string name="treat_send_failed">The photo could not be sent. Try again.</string>
+    <string name="treat_action_failed">That did not work. Try again.</string>
+    <string name="treat_open">Buckets</string>
+    <string name="game_treat_won">%1$s owes you a %2$s!</string>
+    <string name="game_treat_lost">You owe %1$s a %2$s.</string>
+    <string name="game_open_buckets">Buckets</string>
 </resources>

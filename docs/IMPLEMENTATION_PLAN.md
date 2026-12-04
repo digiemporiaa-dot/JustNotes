@@ -533,7 +533,23 @@ the deployed system.
   chat screens only (never over the notes); face-down hides it like the chats (and leaves the game).
 - Status: **CI build/tests only; needs two phones to play a real game.** Not cheat-proof against a modified app (the
   shooter's phone reports its hits).
-- **D-34 (Party/Date/Gift buckets with photos): decided by the owner, not built;** next update.
+- **Fix (owner screenshot, v1018):** both phones showed 0 arrows and "the last ones are landing" for good. Shots reach
+  the server with uneven delays, so it refused some (900 ms gap, special waits) that the app had already counted; the
+  server then still had arrows for that player and never ended the game. Now the server allows for the delay (600 ms
+  gap; waits and freeze less 1.5 s), and the app takes back a refused shot and shows the server's count when no shot
+  is on its way. Tests: `games.test.ts` (waits with slack), `ArrowDuelTest` (refused shot taken back, 10 tests).
+
+## Party, Date and Gift buckets (owner 2026-12-04, D-34)
+
+- **Backend:** migration `20261204130000_duel_treats` (docs/13), `src/treats/service.ts`, `src/routes/treats.ts`
+  (docs/14 §14); a duel won by play picks party/date/gift at random (`GameService.onTreat`); counts on `GET /connections`;
+  `treat.changed` signal. `test/treats.integration.test.ts` (2 tests) against PostgreSQL 16 locally; whole suite
+  170 tests pass locally with typecheck and lint.
+- **App:** `domain/treat`, `data/treat/TreatApi.kt`, `ui/treat/` — done/total pills with Party (celebration), Date
+  (heart) and Gift icons on the chat list and under the chat header; the buckets screen (three bucket cards with
+  progress, items sorted by what needs the user, camera-only photo with retake, approve/reject, full-screen photo);
+  the duel result card names what is owed and opens the buckets.
+- Status: **CI build/tests; needs a backend redeploy (with the migration) and two phones to try.**
 
 ## Next task
 

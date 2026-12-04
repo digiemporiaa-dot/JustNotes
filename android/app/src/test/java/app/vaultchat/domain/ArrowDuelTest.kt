@@ -105,9 +105,12 @@ class ArrowDuelTest {
             return GameResult.Ok(game)
         }
         val kinds = mutableListOf<ArrowKind>()
+        var refuseShots = false
         override suspend fun shot(gameId: String, seq: Int, vx: Double, vy: Double, kind: ArrowKind): GameResult<Unit> {
+            if (refuseShots) return GameResult.Failed("RATE_LIMITED")
             kinds += kind
             shots += Triple(seq, vx, vy)
+            game = game.copy(yourArrows = game.yourArrows - 1)
             return GameResult.Ok(Unit)
         }
         override suspend fun hit(gameId: String, seq: Int, part: HitPart): GameResult<GameInfo> {
@@ -282,5 +285,29 @@ class ArrowDuelTest {
         runCurrent()
         assertEquals(DuelPhase.WAITING_FOR_PEER, duel.state.value.phase)
         assertEquals(GameInfo.ARROWS, duel.state.value.myArrows)
+    }
+
+    @Test
+    fun `a shot the server refuses is taken back, and the server's arrow count is believed`() = runTest {
+        val repo = FakeRepo(base.copy(status = GameStatus.PLAYING))
+        val duel = duel(repo)
+        duel.start("c1", invite = true)
+        runCurrent()
+        advanceTimeBy(DuelController.COUNTDOWN_MS)
+        duel.tick()
+        repo.refuseShots = true
+        duel.select(ArrowKind.FIRE)
+        assertTrue(duel.shoot(0.0, 1.0))
+        runCurrent()
+        assertEquals(GameInfo.ARROWS, duel.state.value.myArrows)
+        assertTrue(duel.state.value.arrows.isEmpty())
+        assertEquals(0L, duel.cooldownLeftMs(ArrowKind.FIRE))
+        assertTrue(repo.hits.isEmpty())
+
+        // The server says 12 left: with nothing in flight, that is what is shown.
+        repo.refuseShots = false
+        repo.game = repo.game.copy(yourArrows = 12)
+        advanceTimeBy(DuelController.SIGNALLED_POLL_MS + 10)
+        assertEquals(12, duel.state.value.myArrows)
     }
 }
