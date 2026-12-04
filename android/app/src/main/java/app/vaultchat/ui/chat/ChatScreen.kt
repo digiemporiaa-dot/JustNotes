@@ -344,6 +344,7 @@ fun ChatScreen(
                     StatusBanner(BannerKind.ERROR, stringResource(R.string.chat_unavailable))
                 }
                 else -> MessageList(
+                    peerAvatar = peerAvatar,
                     messages = state.messages,
                     outgoing = state.outgoing,
                     reactions = state.reactions,
@@ -806,6 +807,8 @@ private fun MessageList(
     peerUsername: String,
     myUserId: String,
     peerReadSeq: Long,
+    /** The person's built-in avatar (D-32), shown big in the middle of an empty chat. */
+    peerAvatar: String? = null,
     disappearing: Boolean,
     peerTyping: Boolean,
     onRetry: (String) -> Unit,
@@ -867,8 +870,9 @@ private fun MessageList(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
         ) {
-            InitialsAvatar(peerUsername, size = 64.dp)
-            Text(peerUsername, color = Ref.OnSurface, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // The person's own avatar, big in the middle (owner 2026-12-04), until the first message.
+            InitialsAvatar(peerUsername, size = 112.dp, avatar = peerAvatar)
+            Text(peerUsername, color = Ref.OnSurface, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(stringResource(R.string.chat_empty), color = Ref.OnSurfaceVariant, fontSize = 14.sp, textAlign = TextAlign.Center)
         }
         return
