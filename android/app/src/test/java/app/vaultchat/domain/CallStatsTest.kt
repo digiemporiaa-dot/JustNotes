@@ -4,6 +4,7 @@ import app.vaultchat.domain.call.CallStatsAggregator
 import app.vaultchat.domain.call.RawStat
 import app.vaultchat.domain.call.StatsSample
 import app.vaultchat.domain.call.WebRtcStats
+import app.vaultchat.domain.call.estimateVideoLatencyMs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -62,5 +63,24 @@ class CallStatsTest {
         assertEquals(1000, s["recvKbpsAvg"]) // 500 kB over 4 s
         assertEquals(100.0, s["qualityLimitedPct"])
         assertEquals("cpu", s["qualityLimitation"])
+    }
+
+    @Test
+    fun `video latency is half the round trip plus the buffer wait since the last sample`() {
+        val first = StatsSample(rttMs = 40.0, videoBufferDelaySec = 3.0, videoBufferFrames = 60)
+        val next = StatsSample(rttMs = 60.0, videoBufferDelaySec = 6.0, videoBufferFrames = 120)
+        // 30 + (3 s over 60 frames = 50 ms)
+        assertEquals(80.0, estimateVideoLatencyMs(first, next)!!, 1e-9)
+        // No earlier sample: the average so far.
+        assertEquals(20.0 + 50.0, estimateVideoLatencyMs(null, first)!!, 1e-9)
+        assertNull(estimateVideoLatencyMs(null, StatsSample()))
+    }
+
+    @Test
+    fun `reads the receive buffer of the video`() {
+        val sub = listOf(RawStat("i1", "inbound-rtp", mapOf("kind" to "video", "frameWidth" to 640L, "jitterBufferDelay" to 1.5, "jitterBufferEmittedCount" to BigInteger.valueOf(30))))
+        val s = WebRtcStats.sample(emptyList(), sub)
+        assertEquals(1.5, s.videoBufferDelaySec!!, 1e-9)
+        assertEquals(30L, s.videoBufferFrames)
     }
 }

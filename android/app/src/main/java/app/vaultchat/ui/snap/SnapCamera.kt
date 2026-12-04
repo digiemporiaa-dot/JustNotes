@@ -83,6 +83,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -134,6 +136,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.vaultchat.R
+import app.vaultchat.ui.home.BottomBarSpace
 import app.vaultchat.domain.connection.Connection
 import app.vaultchat.domain.permissions.AppPermission
 import app.vaultchat.domain.permissions.PermissionStatus
@@ -275,9 +278,20 @@ fun SnapCameraScreen(
     DisposableEffect(Unit) { onDispose { (taken as? Taken.Video)?.file?.delete() } }
     BackHandler { if (taken != null && !sending) discard() else onClose() }
 
-    // The camera stays dark around the picture, with dark panels (owner 2026-11-22: the rest of the app is light).
+    // The camera is a tab like the Map (owner 2026-12-04: "camera bhi frame mein rhe naa ki full screen pr"): a
+    // rounded dark card on the app's light background, with the still bottom bar below it (drawn by the NavHost).
+    // Inside the card the camera stays dark, with dark panels (owner 2026-11-22).
+    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).screenBackground().safeDrawingPadding()) {
     CompositionLocalProvider(LocalPanel provides DarkPanel) {
-        Surface(modifier = Modifier.fillMaxSize(), color = VaultGreen.Deepest, contentColor = VaultGreen.Mint) {
+        Surface(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(start = 10.dp, end = 10.dp, top = 6.dp)
+                .clip(RoundedCornerShape(30.dp)),
+            color = VaultGreen.Deepest,
+            contentColor = VaultGreen.Mint,
+        ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 when {
                     camera.status != PermissionStatus.Granted -> Box(
@@ -429,6 +443,8 @@ fun SnapCameraScreen(
                 }
             }
         }
+    }
+    BottomBarSpace()
     }
 }
 
@@ -709,7 +725,7 @@ private fun CaptureView(
         ) {
             // The zoom level, while it is not 1x; tap it to go back to 1x.
             AnimatedVisibility(
-                visible = zoom > 1.04f && recording == null,
+                visible = zoom > 1.04f,
                 enter = fadeIn() + scaleIn(spring(dampingRatio = 0.6f, stiffness = 500f), initialScale = 0.7f),
                 exit = fadeOut() + scaleOut(targetScale = 0.7f),
             ) {
@@ -823,6 +839,37 @@ private fun CaptureView(
                                     size = Size(size.width - stroke, size.height - stroke),
                                     style = Stroke(stroke, cap = StrokeCap.Round),
                                 )
+                            }
+                        }
+                        // Hold and zoom, as in Snapchat (owner 2026-12-04): while a video records under the finger, sliding it
+                        // up zooms in, down again zooms back out (to the zoom the video started at). The taps below still
+                        // take the photo and start/stop the video; this only watches where the finger is.
+                        .pointerInput(Unit) {
+                            // A full slide up (about the height of a hand's reach) gives the most zoom the lens allows.
+                            val reach = 320.dp.toPx()
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                var startY: Float? = null
+                                var startZoom = 1f
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull() ?: break
+                                    if (!change.pressed) break
+                                    val cam = boundCamera
+                                    if (recording == null || cam == null) continue
+                                    val zoomState = cam.cameraInfo.zoomState.value ?: continue
+                                    val fromY = startY ?: change.position.y.also {
+                                        startY = it
+                                        startZoom = zoomState.zoomRatio
+                                    }
+                                    val up = ((fromY - change.position.y) / reach).coerceIn(0f, 1f)
+                                    val next = (startZoom + (zoomState.maxZoomRatio - startZoom) * up)
+                                        .coerceIn(zoomState.minZoomRatio, zoomState.maxZoomRatio)
+                                    if (kotlin.math.abs(next - zoom) > 0.02f) {
+                                        runCatching { cam.cameraControl.setZoomRatio(next) }
+                                        zoom = next
+                                    }
+                                }
                             }
                         }
                         .pointerInput(Unit) {
