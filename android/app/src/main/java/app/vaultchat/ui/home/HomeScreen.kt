@@ -13,7 +13,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
-import android.text.format.DateUtils
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -25,7 +24,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.draw.clip
 import app.vaultchat.ui.components.SkeletonRow
-import app.vaultchat.ui.components.UnreadBadge
 import app.vaultchat.ui.components.VaultIconButton
 import app.vaultchat.ui.theme.Motion
 import app.vaultchat.ui.theme.Radii
@@ -33,7 +31,6 @@ import app.vaultchat.ui.theme.Sizes
 import app.vaultchat.ui.theme.Spacing
 import app.vaultchat.ui.theme.panel
 import app.vaultchat.ui.theme.screenBackground
-import app.vaultchat.ui.components.SegmentedSwitch
 import app.vaultchat.ui.components.pressScale
 import app.vaultchat.ui.components.staggeredAppear
 import androidx.compose.animation.core.VisibilityThreshold
@@ -43,8 +40,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ripple
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
@@ -66,11 +61,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -118,6 +111,11 @@ import app.vaultchat.ui.components.InitialsAvatar
 import app.vaultchat.ui.components.PrimaryButton
 import app.vaultchat.ui.components.StatusBanner
 import app.vaultchat.ui.profile.MyAvatarButton
+import androidx.compose.foundation.border
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import app.vaultchat.ui.components.SnapStyle
 
 /**
  * Home: the chat list (D-21: one row per connected person). Calls start from a chat's header.
@@ -175,7 +173,7 @@ fun HomeScreen(
             var searching by rememberSaveable { mutableStateOf(false) }
             val listState = rememberLazyListState()
             Header(
-                listState = listState,
+                onConnect = onOpenInbox,
                 onChangePassword = onChangePassword,
                 searching = searching || state.query.isNotEmpty(),
                 onSearch = {
@@ -225,56 +223,69 @@ fun HomeScreen(
                 FilterRow(state.filter, unread = state.chats.count { it.unreadCount > 0 }, onSelect = viewModel::setFilter)
                 Box(modifier = Modifier.weight(1f)) {
                     ChatList(state.visibleChats, onChat, onSnap = onSnapTo, listState = listState, modifier = Modifier.fillMaxSize())
-                    // Connect with someone new: a Material extended button over the list, like "Start chat".
-                    ExtendedFloatingActionButton(
-                        onClick = onOpenInbox,
-                        icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                        text = { Text(stringResource(R.string.home_connect)) },
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-                    )
                 }
             }
-            VaultBottomBar(selected = BottomTab.CHAT, onChat = {}, onCamera = onOpenCamera, onMap = onOpenMap)
+            VaultBottomBar(
+                selected = BottomTab.CHAT,
+                onChat = {},
+                onCamera = onOpenCamera,
+                onMap = onOpenMap,
+                chatBadge = state.chats.count { it.unreadCount > 0 || it.pendingSnaps > 0 },
+            )
         }
     }
 }
 
 /**
- * The app's title with search (expands the search field), as a Material top app bar; connecting with someone
- * is the floating "Connect" button over the list (owner 2026-11-22: Google Messages-like look). No Settings button (removed by the owner, 2026-11-20) and no sign-out (owner request 2026-11-02).
+ * Snapchat-style header (owner 2026-12-04, from a Snapchat screenshot): the user's own avatar and a round search button
+ * on the left, "Chat" in the middle, and a yellow round button on the right to connect with someone new by QR (was the
+ * floating "Connect" button). Search only filters this user's own chats; there is no user search (D-21).
  */
 @Composable
-private fun Header(listState: LazyListState, searching: Boolean, onSearch: () -> Unit, onChangePassword: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(start = Spacing.xl, end = Spacing.sm, top = Spacing.lg, bottom = Spacing.xs),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+private fun Header(searching: Boolean, onSearch: () -> Unit, onConnect: () -> Unit, onChangePassword: () -> Unit) {
+    Box(modifier = Modifier.fillMaxWidth().padding(start = Spacing.sm, end = Spacing.md, top = Spacing.sm, bottom = Spacing.xs)) {
+        Row(modifier = Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
+            // The user's own avatar; tapping it picks a built-in one (D-32, owner 2026-11-23).
+            MyAvatarButton(size = 44, onChangePassword = onChangePassword)
+            CircleButton(
+                onClick = onSearch,
+                label = stringResource(if (searching) R.string.home_search_close else R.string.home_search_hint),
+                background = MaterialTheme.colorScheme.surfaceVariant,
+            ) {
+                Icon(if (searching) Icons.Filled.Close else Icons.Filled.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(24.dp))
+            }
+        }
         Text(
-            stringResource(R.string.home_title),
-            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
+            stringResource(R.string.tab_chat),
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold,
             maxLines = 1,
-            modifier = Modifier
-                .weight(1f)
-                .semantics { heading() }
-                // The large title shrinks and fades a little as the list scrolls under it, as on iOS. Read in the
-                // draw phase only, so scrolling does not recompose the header.
-                .graphicsLayer {
-                    val scrolled = if (listState.firstVisibleItemIndex > 0) 1f else (listState.firstVisibleItemScrollOffset / 64.dp.toPx()).coerceIn(0f, 1f)
-                    val scale = 1f - 0.16f * scrolled
-                    scaleX = scale
-                    scaleY = scale
-                    alpha = 1f - 0.25f * scrolled
-                    transformOrigin = TransformOrigin(0f, 0.5f)
-                },
+            modifier = Modifier.align(Alignment.Center).semantics { heading() },
         )
-        VaultIconButton(
-            icon = if (searching) Icons.Filled.Close else Icons.Filled.Search,
-            contentDescription = stringResource(if (searching) R.string.home_search_close else R.string.home_search_hint),
-            onClick = onSearch,
-        )
-        // The user's own avatar; tapping it picks a built-in one (D-32, owner 2026-11-23).
-        MyAvatarButton(modifier = Modifier.padding(end = Spacing.xs), onChangePassword = onChangePassword)
+        CircleButton(
+            onClick = onConnect,
+            label = stringResource(R.string.home_connect_new),
+            background = SnapStyle.Yellow,
+            modifier = Modifier.align(Alignment.CenterEnd),
+        ) {
+            Icon(AppIcons.PersonAdd, contentDescription = null, tint = SnapStyle.OnYellow, modifier = Modifier.size(24.dp))
+        }
     }
+}
+
+/** A 44 dp round button in Snapchat's header style. */
+@Composable
+private fun CircleButton(onClick: () -> Unit, label: String, background: Color, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .padding(horizontal = 4.dp)
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(background)
+            .clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
+            .semantics { contentDescription = label },
+    ) { content() }
 }
 
 /** A tonal circle holding one icon. */
@@ -428,18 +439,50 @@ private fun SearchField(query: String, onQuery: (String) -> Unit) {
     )
 }
 
+/** Snapchat-style filter chips: All, and Unread with a black count pill ("9+" above nine). */
 @Composable
 private fun FilterRow(selected: ChatFilter, unread: Int, onSelect: (ChatFilter) -> Unit) {
-    // One segmented switch whose selected pill slides between All and Unread (owner 2026-11-22).
-    SegmentedSwitch(
-        labels = listOf(
-            stringResource(R.string.home_filter_all),
-            if (unread > 0) stringResource(R.string.home_filter_unread_count, unread) else stringResource(R.string.home_filter_unread),
-        ),
-        selected = if (selected == ChatFilter.UNREAD) 1 else 0,
-        onSelect = { onSelect(if (it == 1) ChatFilter.UNREAD else ChatFilter.ALL) },
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-    )
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.md, vertical = Spacing.xs),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FilterChip(stringResource(R.string.home_filter_all), selected == ChatFilter.ALL, count = null) { onSelect(ChatFilter.ALL) }
+        FilterChip(
+            stringResource(R.string.home_filter_unread),
+            selected == ChatFilter.UNREAD,
+            count = unread.takeIf { it > 0 }?.let { if (it > 9) "9+" else it.toString() },
+        ) { onSelect(ChatFilter.UNREAD) }
+    }
+}
+
+@Composable
+private fun FilterChip(label: String, isSelected: Boolean, count: String?, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (isSelected) SnapStyle.Blue.copy(alpha = 0.18f) else Color.Transparent)
+            .semantics { selected = isSelected }
+            .clickable(role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Text(label, fontSize = 16.sp, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold, color = colors.onSurface)
+        if (count != null) {
+            Text(
+                count,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = colors.surface,
+                modifier = Modifier
+                    .padding(start = 6.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(colors.onSurface)
+                    .padding(horizontal = 7.dp, vertical = 1.dp),
+            )
+        }
+    }
 }
 
 @Composable
@@ -459,8 +502,7 @@ private fun ChatList(
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxWidth(),
-        // Room at the bottom so the last chat can scroll above the "Connect" button.
-        contentPadding = PaddingValues(top = Spacing.xs, bottom = 88.dp),
+        contentPadding = PaddingValues(top = Spacing.xs, bottom = Spacing.sm),
     ) {
         itemsIndexed(chats, key = { _, it -> it.id }) { index, chat ->
             // Rows cascade in one after another, and spring to their new place when the order changes (a new
@@ -477,10 +519,10 @@ private fun ChatList(
 }
 
 /**
- * A chat-list row, Material 3 in the spirit of Google Messages (owner 2026-11-22): avatar, name with the time
- * on the right, a status line ("New snap" in the accent colour, "N new messages" or "Tap to chat"), the
- * 🔥 streak, the unread badge and a camera button for a snap. The list has no message text to preview (the
- * chat list API carries counts and times only).
+ * A chat-list row in Snapchat's style (owner 2026-12-04, from a Snapchat screenshot; was Google Messages-like): a large
+ * avatar, the name, and a status line with a small coloured square, "New Snap" (red), "New Chat" (blue) or
+ * "Tap to chat" (an empty square), then " · 5h"; the 🔥 streak after the name and a camera button for a snap on the
+ * right. The list has no message text to preview (the chat list API carries counts and times only).
  */
 @Composable
 private fun ChatRow(chat: Connection, onClick: () -> Unit, onSnap: () -> Unit) {
@@ -488,80 +530,76 @@ private fun ChatRow(chat: Connection, onClick: () -> Unit, onSnap: () -> Unit) {
     val snap = chat.pendingSnaps > 0
     val unread = chat.unreadCount > 0
     val fresh = snap || unread
-    // A plain list row, as in Google Messages (owner 2026-11-22): no card, a ripple on tap, bold when something is new.
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 72.dp)
-            .clickable(onClick = onClick)
-            .padding(start = Spacing.lg, end = Spacing.xs, top = Spacing.sm, bottom = Spacing.sm),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.md),
-    ) {
-        InitialsAvatar(chat.peerUsername, size = Sizes.avatarRow, highlighted = snap, avatar = chat.peerAvatar)
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    chat.peerUsername,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = if (fresh) FontWeight.Bold else FontWeight.Normal,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                // Snap streak (D-27): days in a row on which both sent a snap.
-                if (chat.streak > 0) {
+    val accent = when {
+        snap -> SnapStyle.Red
+        unread -> SnapStyle.Blue
+        else -> colors.onSurfaceVariant
+    }
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 76.dp)
+                .clickable(onClick = onClick)
+                .padding(start = Spacing.md, end = Spacing.xs, top = Spacing.sm, bottom = Spacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+        ) {
+            InitialsAvatar(chat.peerUsername, size = 58.dp, highlighted = snap, avatar = chat.peerAvatar)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        " ${chat.streak}\uD83D\uDD25",
-                        style = MaterialTheme.typography.labelMedium,
+                        chat.peerUsername,
+                        fontSize = 18.sp,
+                        fontWeight = if (fresh) FontWeight.Bold else FontWeight.SemiBold,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
+                    // Snap streak (D-27): days in a row on which both sent a snap.
+                    if (chat.streak > 0) Text(" ${chat.streak}\uD83D\uDD25", fontSize = 14.sp, maxLines = 1)
                 }
-                Spacer(Modifier.weight(1f))
-                chat.lastMessageAtEpochMs?.let {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val square = Modifier.size(13.dp).clip(RoundedCornerShape(3.dp))
+                    Box(modifier = if (fresh) square.background(accent) else square.border(1.5.dp, accent, RoundedCornerShape(3.dp)))
+                    val status = when {
+                        snap -> pluralStringResource(R.plurals.home_new_snaps, chat.pendingSnaps, chat.pendingSnaps)
+                        unread -> pluralStringResource(R.plurals.home_new_messages, chat.unreadCount, chat.unreadCount)
+                        else -> stringResource(R.string.home_tap_to_chat)
+                    }
                     Text(
-                        relativeTime(it),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (fresh) colors.onSurface else colors.onSurfaceVariant,
+                        status,
+                        fontSize = 15.sp,
+                        color = accent,
                         fontWeight = if (fresh) FontWeight.Bold else FontWeight.Normal,
                         maxLines = 1,
-                        modifier = Modifier.padding(start = Spacing.sm),
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 7.dp).weight(1f, fill = false),
                     )
+                    chat.lastMessageAtEpochMs?.let {
+                        Text(" \u00B7 ${compactTime(it)}", fontSize = 15.sp, color = colors.onSurfaceVariant, maxLines = 1)
+                    }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val status = when {
-                    snap -> pluralStringResource(R.plurals.home_new_snaps, chat.pendingSnaps, chat.pendingSnaps)
-                    unread -> pluralStringResource(R.plurals.home_new_messages, chat.unreadCount, chat.unreadCount)
-                    else -> stringResource(R.string.home_tap_to_chat)
-                }
-                Text(
-                    status,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = when {
-                        snap -> colors.primary
-                        unread -> colors.onSurface
-                        else -> colors.onSurfaceVariant
-                    },
-                    fontWeight = if (fresh) FontWeight.SemiBold else FontWeight.Normal,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                UnreadBadge(chat.unreadCount, modifier = Modifier.padding(start = Spacing.sm))
-            }
+            VaultIconButton(AppIcons.PhotoCamera, stringResource(R.string.snap_button), onSnap, tint = colors.onSurfaceVariant)
         }
-        VaultIconButton(AppIcons.PhotoCamera, stringResource(R.string.snap_button), onSnap, tint = colors.onSurfaceVariant)
+        HorizontalDivider(thickness = 0.5.dp, color = colors.outlineVariant.copy(alpha = 0.7f))
     }
 }
 
-/** "10:42", "Yesterday", or a short date, in the phone's locale. */
-@Composable
-private fun relativeTime(epochMs: Long): String {
-    val context = LocalContext.current
+/** Snapchat's short age of the last message: "now", "12m", "5h", "2d", "1w", "1y". */
+private fun compactTime(epochMs: Long, now: Long = System.currentTimeMillis()): String {
+    val minutes = (now - epochMs).coerceAtLeast(0L) / 60_000L
+    val hour = 60L
+    val day = 24 * hour
+    val week = 7 * day
+    val year = 365 * day
     return when {
-        DateUtils.isToday(epochMs) -> DateUtils.formatDateTime(context, epochMs, DateUtils.FORMAT_SHOW_TIME)
-        DateUtils.isToday(epochMs + DateUtils.DAY_IN_MILLIS) -> stringResource(R.string.home_yesterday)
-        else -> DateUtils.formatDateTime(context, epochMs, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH or DateUtils.FORMAT_NO_YEAR)
+        minutes < 1 -> "now"
+        minutes < hour -> "${minutes}m"
+        minutes < day -> "${minutes / hour}h"
+        minutes < week -> "${minutes / day}d"
+        minutes < year -> "${minutes / week}w"
+        else -> "${minutes / year}y"
     }
 }

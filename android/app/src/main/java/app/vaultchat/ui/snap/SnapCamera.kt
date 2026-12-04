@@ -6,7 +6,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Spacer
 import app.vaultchat.ui.components.InitialsAvatar
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -96,18 +95,13 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -418,7 +412,7 @@ fun SnapCameraScreen(
                     }
                 }
                 if (picking) {
-                    RecipientPicker(recipients, preselect, onSend = ::sendTo, onDismiss = { picking = false })
+                    SendToSheet(recipients, preselect, onSend = ::sendTo, onDismiss = { picking = false })
                 }
                 notice?.let {
                     key(it) {
@@ -1109,49 +1103,5 @@ internal fun LoopingVideo(file: File, modifier: Modifier = Modifier, loop: Boole
         },
         onRelease = { it.stopPlayback() },
         modifier = modifier,
-    )
-}
-
-
-/** "Send to…": the people this user is paired with, any number of them ticked (as in Snapchat). */
-@Composable
-private fun RecipientPicker(people: List<Connection>, preselect: String?, onSend: (List<Connection>) -> Unit, onDismiss: () -> Unit) {
-    var chosen by remember { mutableStateOf(setOfNotNull(preselect)) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.snap_send_to)) },
-        text = {
-            if (people.isEmpty()) {
-                Text(stringResource(R.string.snap_no_people))
-            } else {
-                Column(modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                    // Each person as a row with their avatar; a chosen row lights up softly (owner 2026-11-22: premium).
-                    people.forEach { p ->
-                        val picked = p.id in chosen
-                        val tint by animateColorAsState(if (picked) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent, label = "pickRow")
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(tint)
-                                .toggleable(value = picked, role = Role.Checkbox) { chosen = if (picked) chosen - p.id else chosen + p.id }
-                                .padding(horizontal = 8.dp, vertical = 8.dp),
-                        ) {
-                            InitialsAvatar(p.peerUsername, size = 36.dp, avatar = p.peerAvatar)
-                            Text(p.peerUsername, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 12.dp).weight(1f))
-                            if (p.streak > 0) Text("\uD83D\uDD25 ${p.streak}", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(end = 4.dp))
-                            Checkbox(checked = picked, onCheckedChange = null)
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = chosen.isNotEmpty(), onClick = { onSend(people.filter { it.id in chosen }) }) {
-                Text(stringResource(R.string.snap_send_count, chosen.size))
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
 }

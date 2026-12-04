@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Launcher background: a blue notes page in Deskzo's blue (#0249FE family) with ruled lines and a dotted top line
-     (owner 2026-11-23, after a reference notes icon; 108dp adaptive canvas). -->
+<!-- Launcher background: a bright blue tile, lighter at the top (owner 2026-12-04, after a reference icon of a smiling
+     note in a blue folder). 108dp adaptive canvas; the note and the folder are ic_launcher_foreground. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
@@ -9,12 +9,10 @@
     android:viewportHeight="108">
     <path android:pathData="M0,0h108v108h-108z">
         <aapt:attr name="android:fillColor">
-            <gradient android:type="linear" android:startX="0" android:startY="54" android:endX="108" android:endY="54">
-                <item android:offset="0" android:color="#FF0232D6" />
-                <item android:offset="1" android:color="#FF3B78FF" />
+            <gradient android:type="linear" android:startX="54" android:startY="0" android:endX="54" android:endY="108">
+                <item android:offset="0" android:color="#FF3D8BFF" />
+                <item android:offset="1" android:color="#FF0B4ED8" />
             </gradient>
         </aapt:attr>
     </path>
-    <path android:fillColor="#8CFFFFFF" android:pathData="M54.1,34a0.9,0.9 0 1,0 1.8,0a0.9,0.9 0 1,0 -1.8,0M59.1,34a0.9,0.9 0 1,0 1.8,0a0.9,0.9 0 1,0 -1.8,0M64.1,34a0.9,0.9 0 1,0 1.8,0a0.9,0.9 0 1,0 -1.8,0M69.1,34a0.9,0.9 0 1,0 1.8,0a0.9,0.9 0 1,0 -1.8,0M74.1,34a0.9,0.9 0 1,0 1.8,0a0.9,0.9 0 1,0 -1.8,0M79.1,34a0.9,0.9 0 1,0 1.8,0a0.9,0.9 0 1,0 -1.8,0M84.1,34a0.9,0.9 0 1,0 1.8,0a0.9,0.9 0 1,0 -1.8,0" />
-    <path android:strokeColor="#33FFFFFF" android:strokeWidth="0.8" android:pathData="M0,52H108M0,66H108M0,80H108" />
 </vector>
