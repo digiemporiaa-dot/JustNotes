@@ -39,15 +39,20 @@ export const connectionSchema = {
   },
 } as const;
 
+const bucket = { type: "object", additionalProperties: false, required: ["done", "total"], properties: { done: { type: "integer" }, total: { type: "integer" } } } as const;
+/** Party/Date/Gift buckets (D-34). */
+const treatCountsSchema = { type: "object", additionalProperties: false, required: ["party", "date", "gift"], properties: { party: bucket, date: bucket, gift: bucket } } as const;
+
 /** A chat-list row: the connection plus unread count and latest message time (D-21). */
 const connectionSummarySchema = {
   ...connectionSchema,
-  required: [...connectionSchema.required, "unreadCount", "lastMessageAt", "streak", "pendingSnaps"],
+  required: [...connectionSchema.required, "unreadCount", "lastMessageAt", "streak", "pendingSnaps", "treats"],
   properties: {
     ...connectionSchema.properties,
     unreadCount: { type: "integer" },
     streak: { type: "integer" },
     pendingSnaps: { type: "integer" },
+    treats: treatCountsSchema,
     lastMessageAt: { type: ["string", "null"], format: "date-time" },
   },
 } as const;

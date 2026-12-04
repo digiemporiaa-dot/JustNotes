@@ -28,6 +28,8 @@ import { snapRoutes } from "./routes/snaps.js";
 import { noteRoutes } from "./routes/notes.js";
 import { profileRoutes } from "./routes/profile.js";
 import { gameRoutes } from "./routes/games.js";
+import { treatRoutes } from "./routes/treats.js";
+import type { TreatService } from "./treats/service.js";
 import type { ProfileService } from "./profile/service.js";
 import type { NoteService } from "./notes/service.js";
 import type { SnapService } from "./snaps/service.js";
@@ -59,11 +61,13 @@ export interface AppDeps {
   profile?: ProfileService;
   /** Arrow Duel (D-33): live games between paired people, in memory. */
   games?: GameService;
+  /** Party/Date/Gift buckets after a duel (D-34). */
+  treats?: TreatService;
   /** Overrides the logger (tests pass `false` or a capturing stream). */
   logger?: FastifyServerOptions["logger"];
 }
 
-export function buildApp({ config, database, auth, connections, calls, chat, media, push, realtime, settings, updates, location, snaps, notes, profile, games, logger }: AppDeps): FastifyInstance {
+export function buildApp({ config, database, auth, connections, calls, chat, media, push, realtime, settings, updates, location, snaps, notes, profile, games, treats, logger }: AppDeps): FastifyInstance {
   const app = Fastify({
     logger: logger ?? buildLoggerOptions(config),
     // Client-supplied request IDs are not trusted; every request gets a fresh one.
@@ -160,6 +164,7 @@ export function buildApp({ config, database, auth, connections, calls, chat, med
       if (notes) await api.register(noteRoutes, { auth, notes });
       if (profile) await api.register(profileRoutes, { auth, profile });
       if (games) await api.register(gameRoutes, { auth, games });
+      if (treats) await api.register(treatRoutes, { auth, treats });
       if (realtime) {
         // 16 KB frames at most; the app sends nothing but pongs anyway.
         await api.register(websocket, { options: { maxPayload: 16_384 } });

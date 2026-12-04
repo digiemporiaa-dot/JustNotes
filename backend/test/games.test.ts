@@ -106,6 +106,10 @@ describe("Arrow Duel games", () => {
     advance(GAME.minShotGapMs);
     // The axe needs its own wait; a normal arrow does not.
     expect(await code(games.shot("a", id, { seq: 2, vx: 10, vy: 5, kind: "axe" }))).toBe("RATE_LIMITED");
+    // Close to the end of its wait (network delays) it is allowed.
+    advance(ARROWS.axe.cooldownMs - GAME.waitSlackMs - GAME.minShotGapMs);
+    expect(await code(games.shot("a", id, { seq: 2, vx: 10, vy: 5, kind: "axe" }))).toBe("ok");
+    advance(GAME.minShotGapMs);
     await games.shot("a", id, { seq: 3, vx: 10, vy: 5 });
     expect(await code(games.hit("a", id, { seq: 3, part: "splash" }))).toBe("CONFLICT");
     advance(GAME.minShotGapMs);
@@ -115,7 +119,7 @@ describe("Arrow Duel games", () => {
     await games.shot("a", id, { seq: 5, vx: 10, vy: 5, kind: "ice" });
     await games.hit("a", id, { seq: 5, part: "legs" });
     expect(await code(games.shot("b", id, { seq: 1, vx: -10, vy: 5 }))).toBe("RATE_LIMITED");
-    advance(GAME.freezeMs);
+    advance(GAME.freezeMs - GAME.waitSlackMs);
     expect(await code(games.shot("b", id, { seq: 1, vx: -10, vy: 5 }))).toBe("ok");
     expect(damageOf("fire", "head")).toBe(Math.round(GAME.damage.head * ARROWS.fire.mult));
   });

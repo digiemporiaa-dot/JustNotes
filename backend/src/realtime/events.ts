@@ -15,6 +15,8 @@ export type RealtimeEvent =
   | { type: "notes.changed"; noteId: string }
   /** Arrow Duel (D-33): a game on this connection was offered, accepted, declined, left or finished. */
   | { type: "game.changed"; connectionId: string }
+  /** Party/Date/Gift buckets (D-34): something was owed, a photo sent, approved or rejected on this connection. */
+  | { type: "treat.changed"; connectionId: string }
   /**
    * Arrow Duel: the other person's shot, to the opponent only. The one signal with values instead of IDs: a game
    * needs them within a fraction of a second, and they are numbers only (no text, nothing stored).

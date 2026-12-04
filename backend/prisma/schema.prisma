@@ -53,6 +53,8 @@ model User {
   notes                      Note[]
   noteLines                  NoteLine[]
   nicknames                  Nickname[]
+  treatsWon                  DuelTreat[]               @relation("TreatWinner")
+  treatsOwed                 DuelTreat[]               @relation("TreatLoser")
   callDiagnostics            CallDiagnostic[]
   conversationParticipants   ConversationParticipant[]
   sentMessages               Message[]
@@ -195,6 +197,7 @@ model Connection {
   snaps        Snap[]
   snapStreak   SnapStreak?
   nicknames    Nickname[]
+  treats       DuelTreat[]
 
   @@unique([userAId, userBId])
   @@map("connections")
@@ -456,4 +459,29 @@ model Nickname {
 
   @@id([userId, connectionId])
   @@map("nicknames")
+}
+
+/// A Party, Date or Gift owed after an Arrow Duel (D-34, owner 2026-12-04). The loser fulfils it with a celebration
+/// photo taken with the camera; the winner approves it (done; the photo is kept) or rejects it (the photo is deleted).
+model DuelTreat {
+  id           String    @id @default(uuid()) @db.Uuid
+  connectionId String    @map("connection_id") @db.Uuid
+  /// "party" | "date" | "gift" (CHECK in SQL)
+  kind         String
+  winnerId     String    @map("winner_id") @db.Uuid
+  loserId      String    @map("loser_id") @db.Uuid
+  /// "owed" | "submitted" | "done" (CHECK in SQL)
+  status       String    @default("owed")
+  /// The celebration photo (JPEG, at most 2 MB, CHECK in SQL); kept in the database so it is in the backups.
+  photo        Bytes?
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  submittedAt  DateTime? @map("submitted_at") @db.Timestamptz(3)
+  doneAt       DateTime? @map("done_at") @db.Timestamptz(3)
+
+  connection Connection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  winner     User       @relation("TreatWinner", fields: [winnerId], references: [id], onDelete: Cascade)
+  loser      User       @relation("TreatLoser", fields: [loserId], references: [id], onDelete: Cascade)
+
+  @@index([connectionId, createdAt])
+  @@map("duel_treats")
 }

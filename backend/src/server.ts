@@ -15,6 +15,7 @@ import { RetentionService } from "./retention/service.js";
 import { LiveKitGateway } from "./calls/media.js";
 import { createFcmTransport, PushService } from "./push/service.js";
 import { GameService, prismaPairs } from "./games/service.js";
+import { TreatService } from "./treats/service.js";
 import { ConfigError, loadConfig, requireAdminKey } from "./config/env.js";
 import { PrismaDatabase } from "./db/database.js";
 import { audit } from "./auth/audit.js";
@@ -72,7 +73,11 @@ async function main() {
   // Arrow Duel (D-33): games live in memory only and end with the process.
   const games = new GameService(prismaPairs(database.prisma), hub, push);
   games.startSweeping();
-  const app = buildApp({ config, database, auth, connections, calls, chat, media, push, realtime: { hub }, settings, location, snaps, notes: new NoteService(database.prisma, hub), profile: new ProfileService(database.prisma, chat), games, ...(updates ? { updates } : {}) });
+  // Party/Date/Gift buckets (D-34): a won duel puts one in the pair's bucket.
+  const treats = new TreatService(database.prisma, hub, push);
+  connections.treats = treats;
+  games.onTreat = (connectionId, winnerId, loserId, kind) => treats.award(connectionId, winnerId, loserId, kind);
+  const app = buildApp({ config, database, auth, connections, calls, chat, media, push, realtime: { hub }, settings, location, snaps, notes: new NoteService(database.prisma, hub), profile: new ProfileService(database.prisma, chat), games, treats, ...(updates ? { updates } : {}) });
   logPush = (msg, extra) => app.log.warn(extra ?? {}, msg);
   // The database is owned (and closed) by the public app; the admin app shares it.
   const adminApp = buildAdminApp({ config, prisma: database.prisma, database, auth, admin, media, pushEnabled: push.enabled, realtime: hub, settings, location });

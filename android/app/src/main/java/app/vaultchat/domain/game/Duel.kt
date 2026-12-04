@@ -110,6 +110,8 @@ class DuelController(
     private var watcher: Job? = null
     private var listener: Job? = null
     private var started = false
+    /** Shots sent to the server and not yet answered; while 0 the server's arrow count is taken as it is. */
+    private var shotsInFlight = 0
 
     /** Opens the game on [connectionId]: [invite] sends a new invite unless one is already running. */
     fun start(connectionId: String, invite: Boolean) {
@@ -208,8 +210,23 @@ class DuelController(
                 usedAtMs = if (kind == ArrowKind.NORMAL) it.usedAtMs else it.usedAtMs + (kind to now),
             )
         }
+        shotsInFlight++
         scope.launch {
-            repo.shot(game.id, n, v.x, v.y, kind)
+            val sent = repo.shot(game.id, n, v.x, v.y, kind)
+            shotsInFlight--
+            if (sent is GameResult.Failed) {
+                // The server did not take it (too soon after a slow earlier shot, or no connection): the other phone
+                // never sees it, so it is taken back here too and the arrow is not used up.
+                _state.update {
+                    it.copy(
+                        arrows = it.arrows.filterNot { a -> a.mine && a.seq == n },
+                        myArrows = it.myArrows + 1,
+                        usedAtMs = if (kind == ArrowKind.NORMAL) it.usedAtMs else it.usedAtMs - kind,
+                    )
+                }
+                refresh()
+                return@launch
+            }
             delay((flight.duration * 1000).toLong())
             // A miss is told too, so the game ends as soon as the last arrows have landed.
             val part = landed(flight, kind) ?: HitPart.MISS
@@ -342,7 +359,7 @@ class DuelController(
                 myHp = game.yourHp,
                 peerHp = game.peerHp,
                 // The server's count, but never more than this phone has seen shot (a shot may be on its way).
-                myArrows = if (fresh) game.yourArrows else minOf(s.myArrows, game.yourArrows),
+                myArrows = if (fresh || shotsInFlight == 0) game.yourArrows else minOf(s.myArrows, game.yourArrows),
                 peerArrows = if (fresh) game.peerArrows else minOf(s.peerArrows, game.peerArrows),
                 peerUsername = game.peerUsername,
                 arrows = if (fresh) emptyList() else s.arrows,

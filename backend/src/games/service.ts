@@ -3,6 +3,7 @@ import type { PrismaClient } from "../generated/prisma/client.js";
 import { appError } from "../errors.js";
 import type { EventPublisher } from "../realtime/events.js";
 import type { PushService } from "../push/service.js";
+import { TREAT_KINDS, type TreatKind } from "../treats/service.js";
 
 /**
  * Arrow Duel (owner 2026-12-04, D-33): a live archery game between two paired people. The server only referees and
@@ -20,8 +21,13 @@ export const GAME = {
   keepOverMs: 5 * 60_000,
   /** Countdown between accepting and the first allowed shot. */
   countdownMs: 3_000,
-  /** The bow needs this long between two shots (the app waits a little longer). */
-  minShotGapMs: 900,
+  /**
+   * The bow needs this long between two shots. The app waits 1.1 s, but shots reach the server with uneven network
+   * delays, so the server allows less; a shot refused here never reaches the other phone.
+   */
+  minShotGapMs: 600,
+  /** The same slack for a special arrow's own wait and for the ice freeze. */
+  waitSlackMs: 1_500,
   maxHp: 100,
   damage: { head: 34, body: 20, legs: 12 } as const,
   /** Arrow launch speed limit, world units per second (the app's own limit is lower). */
@@ -97,6 +103,8 @@ interface Game {
   endedAt: number | null;
   /** Both archers are out of arrows: the game ends by health points at this time at the latest. */
   finishAt: number | null;
+  /** What the loser owes the winner (D-34), picked when the game was won. */
+  treat: TreatKind | null;
 }
 
 export interface GameView {
@@ -115,6 +123,8 @@ export interface GameView {
   /** Who won: "you" or "peer"; null while it runs, and when it ended without a winner (a draw, declined, expired, idle). */
   winner: "you" | "peer" | null;
   endReason: GameEndReason | null;
+  /** Party, date or gift: what the loser owes the winner (D-34); only for a game won on health or at 0. */
+  treat: TreatKind | null;
   /** When shooting may begin (after the countdown); null before acceptance. */
   startsAt: string | null;
 }
@@ -123,6 +133,8 @@ export class GameService {
   private readonly byConnection = new Map<string, Game>();
   private readonly byId = new Map<string, Game>();
   private sweeper: NodeJS.Timeout | null = null;
+  /** Keeps what a won game's loser owes (D-34); set by the server. */
+  onTreat: ((connectionId: string, winnerId: string, loserId: string, kind: TreatKind) => Promise<void>) | null = null;
 
   constructor(
     private readonly pair: PairLookup,
@@ -189,6 +201,7 @@ export class GameService {
       lastActivity: now,
       endedAt: null,
       finishAt: null,
+      treat: null,
     };
     this.byConnection.set(connectionId, game);
     this.byId.set(game.id, game);
@@ -230,9 +243,9 @@ export class GameService {
     if (game.state !== "playing" || game.startsAt === null || now < game.startsAt) throw appError(409, "CONFLICT");
     const me = game.players[userId]!;
     if (shot.seq <= me.lastSeq || me.arrows === 0) throw appError(409, "CONFLICT");
-    if (now - me.lastShotAt < GAME.minShotGapMs || now < me.frozenUntil) throw appError(429, "RATE_LIMITED");
+    if (now - me.lastShotAt < GAME.minShotGapMs || now < me.frozenUntil - GAME.waitSlackMs) throw appError(429, "RATE_LIMITED");
     const used = me.usedAt[kind];
-    if (used !== undefined && now - used < ARROWS[kind].cooldownMs) throw appError(429, "RATE_LIMITED");
+    if (used !== undefined && now - used < ARROWS[kind].cooldownMs - GAME.waitSlackMs) throw appError(429, "RATE_LIMITED");
     if (Math.hypot(shot.vx, shot.vy) > GAME.maxSpeed) throw appError(400, "VALIDATION_FAILED", [{ path: "/vx", rule: "maximum" }]);
     me.lastSeq = shot.seq;
     me.lastShotAt = now;
@@ -304,6 +317,12 @@ export class GameService {
     game.winnerId = winnerId;
     game.endReason = reason;
     game.endedAt = this.now();
+    // A game won by play (not by the other leaving) puts a party, date or gift in the pair's bucket (D-34).
+    if (winnerId !== null && (reason === "won" || reason === "arrows")) {
+      const kind = TREAT_KINDS[randomInt(TREAT_KINDS.length)]!;
+      game.treat = kind;
+      void this.onTreat?.(game.connectionId, winnerId, this.other(game, winnerId), kind).catch(() => undefined);
+    }
     this.changed(game);
   }
 
@@ -348,6 +367,7 @@ export class GameService {
       peerUsername: game.usernames[peerId] ?? "",
       winner: game.winnerId === null ? null : game.winnerId === userId ? "you" : "peer",
       endReason: game.endReason,
+      treat: game.treat,
       startsAt: game.startsAt === null ? null : new Date(game.startsAt).toISOString(),
     };
   }
