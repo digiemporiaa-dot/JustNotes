@@ -231,6 +231,7 @@ class VaultChatMessagingService : FirebaseMessagingService() {
             "msg" -> Push.showNewMessage(applicationContext)
             // A snap (D-27): "New snap", no sender or picture.
             "snap" -> Push.showNewMessage(applicationContext, R.string.snap_new_notification)
+            "game" -> Push.showNewMessage(applicationContext, R.string.game_invite_notification)
         }
     }
 

@@ -197,6 +197,8 @@ fun ChatScreen(
     nickname: String? = null,
     /** Saves a nickname (null removes it); true when the server took it. */
     onSetNickname: suspend (String?) -> Boolean = { false },
+    /** Arrow Duel (D-33): invites this person to a game. */
+    onGame: () -> Unit = {},
 ) {
     // The shown name follows a nickname set from this screen at once.
     var currentNickname by rememberSaveable { mutableStateOf(nickname) }
@@ -305,6 +307,7 @@ fun ChatScreen(
                 onTalk = onTalk,
                 onDisappearing = { showExpiry = true },
                 onNickname = { editingNickname = true },
+                onGame = onGame,
             )
             StatusStrip(disappearSeconds = state.disappearSeconds, onExpiry = { showExpiry = true })
             if (waitingSnaps > 0) {
@@ -630,6 +633,7 @@ private fun ChatHeader(
     onTalk: () -> Unit,
     onDisappearing: () -> Unit,
     onNickname: () -> Unit,
+    onGame: () -> Unit,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 4.dp),
@@ -681,6 +685,11 @@ private fun ChatHeader(
                     text = { Text(stringResource(R.string.nickname_menu)) },
                     leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
                     onClick = { menu = false; onNickname() },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.game_menu)) },
+                    leadingIcon = { Icon(AppIcons.Game, contentDescription = null) },
+                    onClick = { menu = false; onGame() },
                 )
             }
         }

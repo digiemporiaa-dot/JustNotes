@@ -38,6 +38,7 @@ import app.vaultchat.platform.KeystoreTokenStore
 import app.vaultchat.ui.permissions.PermissionPreferences
 import app.vaultchat.data.location.LocationApi
 import app.vaultchat.platform.location.LocationSharing
+import app.vaultchat.data.game.GameApi
 
 /** Manual dependency container. Small enough that a DI framework would add more than it saves. */
 class AppContainer(context: Context) {
@@ -88,6 +89,9 @@ class AppContainer(context: Context) {
     val locationApi = LocationApi(httpJson, caller)
     val notesApi = NotesApi(httpJson, caller)
     val profileApi = ProfileApi(httpJson, caller)
+
+    /** Arrow Duel (D-33): live games, held only in the server's memory. */
+    val gameApi = GameApi(httpJson, caller)
 
     /**
      * The temporary password typed at sign-in after an admin reset, held in memory only until the forced password

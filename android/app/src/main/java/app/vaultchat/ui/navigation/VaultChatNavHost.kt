@@ -64,6 +64,9 @@ import app.vaultchat.ui.call.CallSession
 import app.vaultchat.ui.call.MiniCall
 import app.vaultchat.ui.call.TalkDialog
 import app.vaultchat.ui.chat.ChatScreen
+import app.vaultchat.ui.game.GameInviteWatcher
+import app.vaultchat.ui.game.GameScreen
+import app.vaultchat.ui.game.GameViewModel
 import app.vaultchat.ui.chat.ChatViewModel
 import app.vaultchat.ui.call.IncomingCallWatcher
 import app.vaultchat.ui.connect.InboxScreen
@@ -156,6 +159,13 @@ data object MapRoute
 /** Viewing waiting snaps, oldest first; [ids] is comma-separated. */
 @Serializable
 data class SnapViewerRoute(val ids: String)
+
+/**
+ * Arrow Duel with the person on [connectionId] (D-33): [invite] sends an invite (from the chat menu), [accept] takes
+ * theirs (from the invite dialog).
+ */
+@Serializable
+data class GameRoute(val connectionId: String, val peerUsername: String, val invite: Boolean, val accept: Boolean = false)
 
 /** Outgoing: [connectionId] set, [callId] null. Incoming: [callId] set. */
 @Serializable
@@ -262,13 +272,13 @@ fun VaultChatNavHost(container: AppContainer) {
     // Quick hide (owner 2026-11-26): on the chat screens, laying the phone screen-down goes straight back to the notes.
     // Never during a call, and not on the camera, which may well point down.
     val inChats = backStack?.destination?.route?.let { r ->
-        listOf("HomeRoute", "ChatRoute", "MapRoute", "InboxRoute", "ShowQrRoute", "ScanQrRoute", "SnapViewerRoute").any { r.contains(it) }
+        listOf("HomeRoute", "ChatRoute", "MapRoute", "InboxRoute", "ShowQrRoute", "ScanQrRoute", "SnapViewerRoute", "GameRoute").any { r.contains(it) }
     } == true
     FaceDownWatcher(enabled = inChats) {
         if (!navController.popBackStack<NotesRoute>(inclusive = false)) navController.replaceAll(NotesRoute)
     }
     // Screens of a signed-in user: calls ring and live updates run on all of them (the Map too).
-    val signedIn = backStack?.destination?.route?.let { r -> listOf("NotesRoute", "NoteEditorRoute", "HomeRoute", "InboxRoute", "ShowQrRoute", "ScanQrRoute", "ChatRoute", "MapRoute").any { r.contains(it) } } == true
+    val signedIn = backStack?.destination?.route?.let { r -> listOf("NotesRoute", "NoteEditorRoute", "HomeRoute", "InboxRoute", "ShowQrRoute", "ScanQrRoute", "ChatRoute", "MapRoute", "GameRoute").any { r.contains(it) } } == true
     // Live change signals while signed in. Not tied to the screen's lifecycle, so an incoming call is
     // still noticed with the screen off while the app is open (owner request 2026-11-03).
     DisposableEffect(signedIn) {
@@ -302,6 +312,11 @@ fun VaultChatNavHost(container: AppContainer) {
         // ringing call; its 10 s auto-answer then fires even if the screen was off.
         container.wakeForCall.value = true
         navController.navigate(CallRoute(video = call.kind == CallKind.VIDEO, peerUsername = call.peerUsername, callId = call.id))
+    }
+    // An Arrow Duel invite (D-33): asked on the chat screens only, never over the notes, a call or a game.
+    val onGameScreen = backStack?.destination?.route?.contains("GameRoute") == true
+    GameInviteWatcher(container.gameApi, container.realtime, enabled = inChats && !onGameScreen && !locationBlocked) { game ->
+        navController.navigate(GameRoute(game.connectionId, game.peerUsername, invite = false, accept = true))
     }
     // Stop keeping the screen awake once the call screen is gone. Not before it was shown: a call opened
     // from the notification sets the wake first and reaches the call screen a moment later.
@@ -487,7 +502,20 @@ fun VaultChatNavHost(container: AppContainer) {
                 realUsername = route.username.ifEmpty { route.peerUsername },
                 nickname = route.nickname,
                 onSetNickname = { name -> container.profileApi.setNickname(route.connectionId, name) is ApiResult.Ok },
+                onGame = { navController.navigate(GameRoute(route.connectionId, route.peerUsername, invite = true)) },
             )
+        }
+        composable<GameRoute>(
+            enterTransition = { riseIn() },
+            popExitTransition = { sinkOut() },
+        ) { entry ->
+            val route = entry.toRoute<GameRoute>()
+            val viewModel: GameViewModel = viewModel(
+                factory = viewModelFactory {
+                    initializer { GameViewModel(container.gameApi, container.realtime, route.connectionId, route.invite) }
+                },
+            )
+            GameScreen(viewModel, peerName = route.peerUsername, acceptOnOpen = route.accept, onClose = { navController.popBackStack() })
         }
         composable<CallRoute>(
             enterTransition = { riseIn() },

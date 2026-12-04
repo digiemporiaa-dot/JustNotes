@@ -1,0 +1,96 @@
+package app.vaultchat.data.game
+
+import app.vaultchat.data.auth.AuthorizedCaller
+import app.vaultchat.data.auth.EmptyBody
+import app.vaultchat.data.network.ApiResult
+import app.vaultchat.data.network.HttpJson
+import app.vaultchat.domain.game.ArrowKind
+import app.vaultchat.domain.game.GameInfo
+import app.vaultchat.domain.game.GameRepository
+import app.vaultchat.domain.game.GameResult
+import app.vaultchat.domain.game.GameStatus
+import app.vaultchat.domain.game.HitPart
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class GameDto(
+    val id: String,
+    val connectionId: String,
+    val state: String,
+    val invitedByYou: Boolean,
+    val seed: Int,
+    val yourHp: Int,
+    val peerHp: Int,
+    val yourArrows: Int = GameInfo.ARROWS,
+    val peerArrows: Int = GameInfo.ARROWS,
+    val peerUsername: String,
+    val winner: String? = null,
+    val endReason: String? = null,
+    val startsAt: String? = null,
+)
+
+@Serializable
+data class CurrentGameDto(val game: GameDto? = null)
+
+@Serializable
+data class GamesDto(val games: List<GameDto>)
+
+@Serializable
+data class ShotDto(val seq: Int, val vx: Double, val vy: Double, val kind: String)
+
+@Serializable
+data class HitDto(val seq: Int, val part: String)
+
+/** Arrow Duel over the API (D-33, docs/14 §13). */
+class GameApi(private val http: HttpJson, private val caller: AuthorizedCaller) : GameRepository {
+    /** Offered or running games on any connection (checked when the app opens, to show an invite). */
+    suspend fun mine(): GameResult<List<GameInfo>> =
+        caller.call { http.get("api/v1/games", GamesDto.serializer(), it) }.map { dto -> dto.games.map { it.toInfo() } }
+
+    override suspend fun current(connectionId: String): GameResult<GameInfo?> =
+        caller.call { http.get("api/v1/connections/$connectionId/game", CurrentGameDto.serializer(), it) }.map { it.game?.toInfo() }
+
+    override suspend fun invite(connectionId: String): GameResult<GameInfo> =
+        caller.call { http.post("api/v1/connections/$connectionId/game", EmptyBody(), EmptyBody.serializer(), GameDto.serializer(), it) }.map { it.toInfo() }
+
+    override suspend fun accept(gameId: String): GameResult<GameInfo> =
+        caller.call { http.post("api/v1/games/$gameId/accept", EmptyBody(), EmptyBody.serializer(), GameDto.serializer(), it) }.map { it.toInfo() }
+
+    override suspend fun leave(gameId: String): GameResult<GameInfo> =
+        caller.call { http.post("api/v1/games/$gameId/leave", EmptyBody(), EmptyBody.serializer(), GameDto.serializer(), it) }.map { it.toInfo() }
+
+    override suspend fun shot(gameId: String, seq: Int, vx: Double, vy: Double, kind: ArrowKind): GameResult<Unit> =
+        caller.call { http.post<ShotDto, Unit>("api/v1/games/$gameId/shots", ShotDto(seq, vx, vy, kind.wire), ShotDto.serializer(), null, it) }.map { }
+
+    override suspend fun hit(gameId: String, seq: Int, part: HitPart): GameResult<GameInfo> =
+        caller.call { http.post("api/v1/games/$gameId/hits", HitDto(seq, part.wire), HitDto.serializer(), GameDto.serializer(), it) }.map { it.toInfo() }
+}
+
+private fun GameDto.toInfo() = GameInfo(
+    id = id,
+    connectionId = connectionId,
+    status = when (state) {
+        "invited" -> GameStatus.INVITED
+        "playing" -> GameStatus.PLAYING
+        else -> GameStatus.OVER
+    },
+    invitedByYou = invitedByYou,
+    seed = seed,
+    yourHp = yourHp,
+    peerHp = peerHp,
+    peerUsername = peerUsername,
+    yourArrows = yourArrows,
+    peerArrows = peerArrows,
+    youWon = when (winner) {
+        "you" -> true
+        "peer" -> false
+        else -> null
+    },
+    endReason = endReason,
+)
+
+private inline fun <T, R> ApiResult<T>.map(transform: (T) -> R): GameResult<R> = when (this) {
+    is ApiResult.Ok -> GameResult.Ok(transform(value))
+    is ApiResult.HttpError -> GameResult.Failed(code)
+    ApiResult.NetworkError -> GameResult.Failed(null)
+}
