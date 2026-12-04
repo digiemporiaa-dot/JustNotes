@@ -23,7 +23,7 @@ export type RealtimeEvent =
    */
   | { type: "game.shot"; gameId: string; seq: number; vx: number; vy: number; kind: string }
   /** Arrow Duel: the other person's arrow [seq] hit this user in [part]; [hp] is what this user has left. */
-  | { type: "game.hit"; gameId: string; seq: number; part: string; hp: number; kind: string };
+  | { type: "game.hit"; gameId: string; seq: number; part: string; hp: number; lives: number; kind: string };
 
 export interface EventPublisher {
   /** Best effort and immediate: users without an open socket simply miss it (they poll or get a push). */

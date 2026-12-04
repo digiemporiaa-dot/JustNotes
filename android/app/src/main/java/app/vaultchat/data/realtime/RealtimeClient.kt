@@ -127,7 +127,7 @@ class RealtimeClient(
                 val seq = field("seq")?.toIntOrNull()
                 val hp = field("hp")?.toIntOrNull()
                 val part = field("part")
-                if (id != null && seq != null && hp != null && part != null) RealtimeSignal.GameHit(id, seq, part, hp, field("kind") ?: "normal") else null
+                if (id != null && seq != null && hp != null && part != null) RealtimeSignal.GameHit(id, seq, part, hp, field("kind") ?: "normal", field("lives")?.toIntOrNull()) else null
             }
             else -> null
         }

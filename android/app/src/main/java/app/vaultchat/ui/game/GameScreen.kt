@@ -43,8 +43,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -61,6 +63,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -74,6 +78,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.vaultchat.R
+import app.vaultchat.ui.components.AppIcons
 import app.vaultchat.domain.game.ArrowKind
 import app.vaultchat.domain.game.DuelController
 import app.vaultchat.domain.game.DuelPhase
@@ -89,6 +94,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.ceil
 
 /**
@@ -195,6 +201,11 @@ private fun DuelField(controller: DuelController, state: DuelState) {
     val text = rememberTextMeasurer()
     val haptics = LocalHapticFeedback.current
     val headshot = stringResource(R.string.game_headshot)
+    val lifeLost = stringResource(R.string.game_life_lost)
+    // A lost life (owner 2026-12-04: 10 each): the archer falls, the "−1 life" rises, and it stands up again.
+    val livesSeen = remember(gameId) { mutableStateMapOf<Side, Int>() }
+    val lifeLostAtMs = remember(gameId) { mutableStateMapOf<Side, Long>() }
+    val effects = rememberCoroutineScope()
     var lastHp by remember(gameId) { mutableStateOf(state.myHp) }
 
     LaunchedEffect(gameId) {
@@ -218,6 +229,23 @@ private fun DuelField(controller: DuelController, state: DuelState) {
         lastHp = state.myHp
     }
     val mySide = state.mySide
+    LaunchedEffect(gameId, state.myLives, state.peerLives) {
+        for ((side, lives) in listOf(mySide to state.myLives, mySide.other to state.peerLives)) {
+            val before = livesSeen[side]
+            livesSeen[side] = lives
+            if (before == null || lives >= before || lives == 0 || state.phase != DuelPhase.PLAYING) continue
+            val body = bodies.getValue(side)
+            val push = state.hits.lastOrNull { it.side == side }?.push ?: Vec(if (side == Side.LEFT) -1.0 else 1.0, 0.0)
+            body.fall(field.feet(side), defaultAim(side), push, controller.nowMs() / 1000.0)
+            lifeLostAtMs[side] = controller.nowMs()
+            if (side == mySide) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            effects.launch {
+                delay(STAND_UP_MS)
+                // Not if the game ended meanwhile: then it stays down.
+                if (controller.state.value.phase == DuelPhase.PLAYING) body.reset()
+            }
+        }
+    }
     LaunchedEffect(state.phase, state.myHp, state.peerHp) {
         if (state.phase != DuelPhase.OVER) return@LaunchedEffect
         val t = controller.nowMs() / 1000.0
@@ -279,6 +307,9 @@ private fun DuelField(controller: DuelController, state: DuelState) {
         }
         drawArrows(view, state.arrows, now)
         for (hit in state.hits) drawHit(view, hit, now, text, headshot)
+        for ((side, at) in lifeLostAtMs) {
+            if (now - at < STAND_UP_MS + 600) drawLifeLost(view, field.feet(side), now - at, text, lifeLost)
+        }
         if (start != null && pull != null && state.phase == DuelPhase.PLAYING && power >= DuelController.MIN_PULL) {
             drawAim(view, controller.preview(pull.first, pull.second), start, dragNow, power.toFloat(), DuelColors.of(state.selected))
         }
@@ -286,6 +317,9 @@ private fun DuelField(controller: DuelController, state: DuelState) {
 }
 
 private fun defaultAim(side: Side) = Vec(if (side == Side.LEFT) 0.94 else -0.94, 0.34)
+
+/** How long an archer stays down after losing a life. */
+private const val STAND_UP_MS = 1_600L
 
 /**
  * The time, read again ten times a second: the countdown and the arrows' waits change with it while the game's state
@@ -315,9 +349,9 @@ private fun Hud(controller: DuelController, state: DuelState, peerName: String, 
                 Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.game_close), tint = Color.White)
             }
             Spacer(Modifier.width(10.dp))
-            HealthCard(stringResource(R.string.game_you), state.myHp, state.myArrows, DuelColors.Me, Modifier.weight(1f))
+            HealthCard(stringResource(R.string.game_you), state.myHp, state.myLives, state.myArrows, DuelColors.Me, Modifier.weight(1f))
             WindBadge(state.field.wind, mirror = state.mySide == Side.RIGHT, modifier = Modifier.padding(horizontal = 12.dp))
-            HealthCard(peerName, state.peerHp, state.peerArrows, DuelColors.Peer, Modifier.weight(1f), alignEnd = true)
+            HealthCard(peerName, state.peerHp, state.peerLives, state.peerArrows, DuelColors.Peer, Modifier.weight(1f), alignEnd = true)
         }
         if (state.phase == DuelPhase.PLAYING || state.phase == DuelPhase.COUNTDOWN) {
             Column(Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -337,7 +371,7 @@ private fun Hud(controller: DuelController, state: DuelState, peerName: String, 
 }
 
 @Composable
-private fun HealthCard(name: String, hp: Int, arrows: Int, color: Color, modifier: Modifier, alignEnd: Boolean = false) {
+private fun HealthCard(name: String, hp: Int, lives: Int, arrows: Int, color: Color, modifier: Modifier, alignEnd: Boolean = false) {
     Column(
         modifier.clip(RoundedCornerShape(16.dp)).background(Color(0x992B1D4E)).border(2.dp, color.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
             .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -345,6 +379,18 @@ private fun HealthCard(name: String, hp: Int, arrows: Int, color: Color, modifie
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            Spacer(Modifier.width(8.dp))
+            // Lives left, as a heart and a number.
+            val livesLabel = stringResource(R.string.game_lives, lives)
+            Row(
+                Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0x55FF4D6D)).padding(horizontal = 6.dp, vertical = 1.dp)
+                    .semantics(mergeDescendants = true) { contentDescription = livesLabel },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(AppIcons.Heart, contentDescription = null, tint = Color(0xFFFF4D6D), modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(3.dp))
+                Text("$lives", color = Color.White, fontWeight = FontWeight.Black, fontSize = 12.sp)
+            }
             Spacer(Modifier.width(8.dp))
             Text(stringResource(R.string.game_arrows_left, arrows), color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
         }
@@ -543,6 +589,7 @@ private fun resultTitle(state: DuelState, peerName: String): String = when (stat
 @Composable
 private fun resultDetail(state: DuelState, peerName: String): String? = when (state.endReason) {
     "left" -> if (state.youWon == true) stringResource(R.string.game_peer_left, peerName) else stringResource(R.string.game_you_left)
-    "arrows" -> stringResource(R.string.game_by_health, state.myHp, state.peerHp)
+    "arrows" -> if (state.myLives != state.peerLives) stringResource(R.string.game_by_lives, state.myLives, state.peerLives)
+    else stringResource(R.string.game_by_health, state.myHp, state.peerHp)
     else -> null
 }

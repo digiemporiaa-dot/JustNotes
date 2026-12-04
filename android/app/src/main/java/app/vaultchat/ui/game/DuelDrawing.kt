@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -869,6 +870,47 @@ fun DrawScope.drawHit(view: DuelView, hit: HitMark, nowMs: Long, text: TextMeasu
         for ((dx, dy) in listOf(-2f to 0f, 2f to 0f, 0f to -2f, 0f to 3f)) drawText(shadow, topLeft = Offset(topLeft.x + dx, topLeft.y + dy))
         drawText(layout, topLeft = topLeft)
     }
+}
+
+/** A heart at [c], [r] pixels across half its width. */
+private fun DrawScope.heart(c: Offset, r: Float, color: Color, outline: Float) {
+    val p = Path().apply {
+        moveTo(c.x, c.y + r * 0.9f)
+        cubicTo(c.x - r * 1.4f, c.y - r * 0.1f, c.x - r * 0.8f, c.y - r * 1.25f, c.x, c.y - r * 0.45f)
+        cubicTo(c.x + r * 0.8f, c.y - r * 1.25f, c.x + r * 1.4f, c.y - r * 0.1f, c.x, c.y + r * 0.9f)
+        close()
+    }
+    drawPath(p, DuelColors.Outline.copy(alpha = color.alpha), style = Stroke(outline, join = StrokeJoin.Round))
+    drawPath(p, color)
+    drawCircle(Color.White.copy(alpha = 0.6f * color.alpha), r * 0.22f, Offset(c.x - r * 0.45f, c.y - r * 0.45f))
+}
+
+/** A life lost [sinceMs] ago by the archer standing at [feet]: a heart pops up and breaks, with the label rising. */
+fun DrawScope.drawLifeLost(view: DuelView, feet: Vec, sinceMs: Long, text: TextMeasurer, label: String) {
+    val t = sinceMs / 1000f
+    val alpha = (1f - ((t - 1.2f) / 1f)).coerceIn(0f, 1f)
+    val pop = if (t < 0.2f) 0.5f + t / 0.2f * 0.7f else if (t < 0.35f) 1.2f - (t - 0.2f) / 0.15f * 0.2f else 1f
+    val c = view.at(Vec(feet.x, feet.y + 3.2 + 0.5 * t))
+    val r = view.m(0.42) * pop
+    val red = Color(0xFFFF4D6D).copy(alpha = alpha)
+    if (t < 0.6f) {
+        heart(c, r, red, view.m(0.06))
+    } else {
+        // Broken in two halves drifting apart.
+        val apart = view.m(0.25) * (t - 0.6f) * 2f
+        for (s in listOf(-1f, 1f)) {
+            val half = Offset(c.x + s * apart, c.y + apart * 0.5f)
+            clipRect(left = if (s < 0) 0f else half.x, right = if (s < 0) half.x else size.width) {
+                heart(half, r, red, view.m(0.06))
+            }
+        }
+    }
+    val style = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Black)
+    val shadow = text.measure(label, style.copy(color = DuelColors.Outline.copy(alpha = alpha)))
+    val layout = text.measure(label, style.copy(color = Color.White.copy(alpha = alpha)))
+    val topLeft = Offset(c.x - layout.size.width / 2f, c.y - r * 1.4f - layout.size.height)
+    for ((dx, dy) in listOf(-2f to 0f, 2f to 0f, 0f to -2f, 0f to 3f)) drawText(shadow, topLeft = Offset(topLeft.x + dx, topLeft.y + dy))
+    drawText(layout, topLeft = topLeft)
 }
 
 /** The dotted start of the flight while aiming, and how far the string is drawn. */

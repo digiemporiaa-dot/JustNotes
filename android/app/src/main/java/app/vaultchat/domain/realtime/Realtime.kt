@@ -27,7 +27,7 @@ sealed interface RealtimeSignal {
     /** Arrow Duel: the other person shot arrow [seq] with launch velocity ([vx], [vy]). */
     data class GameShot(val gameId: String, val seq: Int, val vx: Double, val vy: Double, val kind: String = "normal") : RealtimeSignal
     /** Arrow Duel: the other person's arrow [seq] hit this user in [part]; [hp] is what is left. */
-    data class GameHit(val gameId: String, val seq: Int, val part: String, val hp: Int, val kind: String = "normal") : RealtimeSignal
+    data class GameHit(val gameId: String, val seq: Int, val part: String, val hp: Int, val kind: String = "normal", val lives: Int? = null) : RealtimeSignal
 }
 
 interface RealtimeSignals {

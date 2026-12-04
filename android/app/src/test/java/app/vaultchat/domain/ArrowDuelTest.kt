@@ -234,10 +234,16 @@ class ArrowDuelTest {
         signals.flow.emit(RealtimeSignal.GameHit("g1", 1, "head", 66))
         runCurrent()
         assertEquals(66, duel.state.value.myHp)
+        assertEquals(GameInfo.LIVES, duel.state.value.myLives)
+        // Health at 0 cost a life: the server sends full health and one life fewer.
+        signals.flow.emit(RealtimeSignal.GameHit("g1", 1, "head", 100, lives = 9))
+        runCurrent()
+        assertEquals(100, duel.state.value.myHp)
+        assertEquals(9, duel.state.value.myLives)
         // Another game's signals are ignored.
         signals.flow.emit(RealtimeSignal.GameHit("other", 2, "head", 1))
         runCurrent()
-        assertEquals(66, duel.state.value.myHp)
+        assertEquals(100, duel.state.value.myHp)
     }
 
     @Test
@@ -259,7 +265,7 @@ class ArrowDuelTest {
     }
 
     @Test
-    fun `fifteen arrows each, misses are told to the server, and Play again invites anew`() = runTest {
+    fun `every arrow each, misses are told to the server, and Play again invites anew`() = runTest {
         val repo = FakeRepo(base.copy(status = GameStatus.PLAYING))
         val duel = duel(repo)
         duel.start("c1", invite = true)

@@ -520,11 +520,12 @@ the deployed system.
 
 - **Backend:** `backend/src/games/service.ts` (in memory only: no table, nothing in backups) and
   `backend/src/routes/games.ts` (docs/14 §13); WebSocket `game.changed`, `game.shot`, `game.hit`; push `t: "game"`.
-  15 arrows each, special arrows with their own waits, end by health when all arrows have landed (equal is a draw).
+  10 lives and 100 arrows each (owner 2026-12-04; was one life and 15), special arrows with their own waits; when all
+  arrows have landed, more lives win, then more health (equal is a draw).
   `backend/test/games.test.ts`: 8 tests pass locally (with typecheck and lint).
 - **App, rules:** `domain/game/ArrowPhysics.kt` (field from the seed, fixed-step flight with no trigonometry so both
   phones fly a shot the same way from its two numbers) and `domain/game/Duel.kt` (`DuelController`: invite, countdown,
-  shoot, replay the other person's shots, report hits and misses, reload, special arrows, 15 arrows, Play again).
+  shoot, replay the other person's shots, report hits and misses, reload, special arrows, lives, 100 arrows, Play again).
   `ArrowDuelTest`: 9 tests pass locally (compiled with kotlinc 2.1 and JUnit, outside Gradle).
 - **App, screen:** `ui/game/` — landscape, full screen, kept on; drawn on a Canvas: evening valley, rocks, stick-figure
   archers that aim, flinch when struck and fall as a ragdoll, arrows with trails (fire, ice, lightning, spinning axe,
@@ -546,6 +547,14 @@ the deployed system.
   a puffy bomb fireball, star bursts on hits, a clear ice block when frozen; gold-trimmed result card and health bars.
   Only the drawing changed: rules, hit areas and the server are untouched. Checked by rendering the real drawing code
   to PNG on a plain JVM (a small stand-in for Compose's drawing calls, not committed); CI builds it for Android.
+- **10 lives, 100 arrows (owner 2026-12-04):** each life is a full 100 health; at 0 the archer loses a life, falls, a
+  heart pops up and breaks ("−1 life") and it stands up again 1.6 s later with full health; the last life ends the game.
+  Lives show as a heart and a number on each health card; the result after all arrows names lives left (health when
+  equal). Server: `livesPerPlayer`, `lives` in `game.hit` and `yourLives`/`peerLives` in the game (docs/14 §13); an app
+  talking to a server from before lives counts one life. Tests: `games.test.ts` (a life refills health, the last life
+  ends it after 3 × 10 head shots, more lives win at the end), treats test plays its duel on a fast clock; whole backend
+  suite 170 tests pass locally with typecheck and lint; `ArrowDuelTest` (lives from `game.hit`) 10 tests pass locally.
+  **Needs a backend redeploy** (no migration).
 
 ## Party, Date and Gift buckets (owner 2026-12-04, D-34)
 
