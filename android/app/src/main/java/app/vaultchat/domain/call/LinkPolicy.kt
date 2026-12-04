@@ -1,0 +1,147 @@
+package app.vaultchat.domain.call
+
+import kotlin.math.max
+
+/** How a direction of the call's connection is doing right now. */
+enum class LinkLevel { GOOD, SHAKY, BAD }
+
+/**
+ * The connection between two stats samples (2 s apart), read from WebRTC's own numbers (owner 2026-12-04: measure
+ * first, so the call reacts in seconds instead of waiting for LiveKit's rating). [down]: what this phone receives;
+ * [up]: what it sends.
+ */
+data class LinkReading(
+    val down: LinkLevel,
+    val up: LinkLevel,
+    /** Received packets lost in this interval, %. Null when nothing came in. */
+    val lossInPct: Double?,
+    /** Sent packets the server reports lost, %. */
+    val lossOutPct: Double?,
+    val jitterMs: Double?,
+    val rttMs: Double?,
+    /** Received video stops ("freezes") in this interval. */
+    val newFreezes: Long,
+    /** The phone's encoder could not keep up (WebRTC: quality limited by CPU). */
+    val cpuLimited: Boolean,
+)
+
+/** Reads one interval. Thresholds are deliberately simple; tune them from real calls (docs/IMPLEMENTATION_PLAN.md). */
+fun readLink(prev: StatsSample?, now: StatsSample): LinkReading {
+    val lostDelta = if (prev == null) null else (now.packetsLost - prev.packetsLost).takeIf { it >= 0 }
+    val recvDelta = if (prev == null) null else (now.packetsReceived - prev.packetsReceived).takeIf { it >= 0 }
+    val lossIn = if (lostDelta != null && recvDelta != null && lostDelta + recvDelta > 0) {
+        100.0 * lostDelta / (lostDelta + recvDelta)
+    } else {
+        null
+    }
+    val freezes = if (prev == null) 0 else max(0, now.freezeCount - prev.freezeCount)
+    val rtt = now.rttMs
+    val jitter = now.jitterMs
+    val lossOut = now.sendLossPct
+
+    val down = when {
+        (lossIn ?: 0.0) >= 8 || (jitter ?: 0.0) >= 80 || (rtt ?: 0.0) >= 600 || (freezes >= 1 && (lossIn ?: 0.0) >= 3) -> LinkLevel.BAD
+        (lossIn ?: 0.0) >= 2 || (jitter ?: 0.0) >= 40 || (rtt ?: 0.0) >= 350 || freezes >= 1 -> LinkLevel.SHAKY
+        else -> LinkLevel.GOOD
+    }
+    val bandwidthLimited = now.qualityLimitation == "bandwidth"
+    // The estimate only means something while video goes out (with the camera off or paused it sinks to the voice).
+    val estimate = now.availableOutgoingBitrate.takeIf { now.sendWidth != null }
+    val up = when {
+        (lossOut ?: 0.0) >= 8 || (rtt ?: 0.0) >= 600 || (estimate != null && estimate < 250_000) -> LinkLevel.BAD
+        (lossOut ?: 0.0) >= 2 || (rtt ?: 0.0) >= 350 || (estimate != null && estimate < 600_000) || bandwidthLimited -> LinkLevel.SHAKY
+        else -> LinkLevel.GOOD
+    }
+    return LinkReading(down, up, lossIn, lossOut, jitter, rtt, freezes, cpuLimited = now.qualityLimitation == "cpu")
+}
+
+/** The most the server may send this phone of the other person's video (simulcast layer). */
+enum class ReceiveCap { NONE, MEDIUM, LOW }
+
+/** What the call should do now; the media layer acts on changes only. */
+data class LinkAdvice(
+    /** Hold the received video at this layer or below (stops it jumping between sizes). */
+    val receiveCap: ReceiveCap = ReceiveCap.NONE,
+    /** Send the camera at 360p: the upload cannot carry more. */
+    val sendSmall: Boolean = false,
+    /** Pause both videos and keep the voice: the connection is too weak for video. */
+    val audioOnly: Boolean = false,
+    /** Pause blur and night mode: the phone cannot encode the video in time. */
+    val effectsPaused: Boolean = false,
+)
+
+/**
+ * Turns a stream of [LinkReading]s into [LinkAdvice] (owner 2026-12-04: smooth video on a weak network). Down fast,
+ * up slowly: two weak samples (≈4 s) lower things at once; going back up needs a long good run and moves one step at a
+ * time, so the picture does not jump between sizes — every jump costs a short stop while the new layer starts.
+ */
+class LinkPolicy {
+    private var advice = LinkAdvice()
+    private var downWeak = 0
+    private var downBad = 0
+    private var downGood = 0
+    private var upBad = 0
+    private var upGood = 0
+    private var veryBad = 0
+    private var allGood = 0
+    private var cpu = 0
+    private var effectsPausedAt = 0L
+    private var lastCapChangeAt = 0L
+
+    val current: LinkAdvice get() = advice
+
+    fun update(r: LinkReading, nowMs: Long): LinkAdvice {
+        downWeak = if (r.down != LinkLevel.GOOD) downWeak + 1 else 0
+        downBad = if (r.down == LinkLevel.BAD) downBad + 1 else 0
+        downGood = if (r.down == LinkLevel.GOOD) downGood + 1 else 0
+        upBad = if (r.up == LinkLevel.BAD) upBad + 1 else 0
+        upGood = if (r.up == LinkLevel.GOOD) upGood + 1 else 0
+        veryBad = if (r.down == LinkLevel.BAD || r.up == LinkLevel.BAD) veryBad + 1 else 0
+        allGood = if (r.down == LinkLevel.GOOD && r.up == LinkLevel.GOOD) allGood + 1 else 0
+        cpu = if (r.cpuLimited) cpu + 1 else 0
+
+        var cap = advice.receiveCap
+        when {
+            downBad >= DOWN_AFTER && cap != ReceiveCap.LOW -> cap = ReceiveCap.LOW
+            downWeak >= DOWN_AFTER && cap == ReceiveCap.NONE -> cap = ReceiveCap.MEDIUM
+            downGood >= UP_AFTER && cap != ReceiveCap.NONE && nowMs - lastCapChangeAt >= HOLD_MS -> {
+                cap = if (cap == ReceiveCap.LOW) ReceiveCap.MEDIUM else ReceiveCap.NONE
+                downGood = 0
+            }
+        }
+        if (cap != advice.receiveCap) lastCapChangeAt = nowMs
+
+        val sendSmall = when {
+            upBad >= DOWN_AFTER -> true
+            upGood >= UP_AFTER -> false
+            else -> advice.sendSmall
+        }
+        val audioOnly = when {
+            veryBad >= AUDIO_ONLY_AFTER -> true
+            allGood >= VIDEO_BACK_AFTER -> false
+            else -> advice.audioOnly
+        }
+        // Paused effects stay paused for a while: with them off the CPU limit goes away, which says nothing about
+        // whether they would fit again.
+        val effectsPaused = when {
+            cpu >= CPU_AFTER -> true
+            advice.effectsPaused && nowMs - effectsPausedAt >= EFFECTS_PAUSE_MS -> false
+            else -> advice.effectsPaused
+        }
+        if (effectsPaused && !advice.effectsPaused) effectsPausedAt = nowMs
+
+        advice = LinkAdvice(cap, sendSmall, audioOnly, effectsPaused)
+        return advice
+    }
+
+    companion object {
+        /** Samples are 2 s apart (CallController.STATS_INTERVAL_MS). */
+        const val DOWN_AFTER = 2
+        const val UP_AFTER = 10
+        const val HOLD_MS = 20_000L
+        const val AUDIO_ONLY_AFTER = 7
+        const val VIDEO_BACK_AFTER = 10
+        const val CPU_AFTER = 3
+        const val EFFECTS_PAUSE_MS = 60_000L
+    }
+}

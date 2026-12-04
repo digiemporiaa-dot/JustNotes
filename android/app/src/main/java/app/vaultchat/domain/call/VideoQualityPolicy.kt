@@ -24,8 +24,12 @@ object VideoQualityPolicy {
     const val THERMAL_MODERATE = 2
     const val THERMAL_SEVERE = 3
 
-    fun choose(cameraSupports1080p30: Boolean, thermalStatus: Int, powerSaveMode: Boolean): CaptureQuality = when {
-        thermalStatus >= THERMAL_SEVERE -> CaptureQuality.P540
+    /**
+     * [lowEndPhone] (little memory; owner 2026-12-04): 540p at most, so the phone encodes every frame in time instead
+     * of sending a larger picture that stutters.
+     */
+    fun choose(cameraSupports1080p30: Boolean, thermalStatus: Int, powerSaveMode: Boolean, lowEndPhone: Boolean = false): CaptureQuality = when {
+        thermalStatus >= THERMAL_SEVERE || lowEndPhone -> CaptureQuality.P540
         thermalStatus >= THERMAL_MODERATE || powerSaveMode || !cameraSupports1080p30 -> CaptureQuality.P720
         else -> CaptureQuality.P1080
     }
