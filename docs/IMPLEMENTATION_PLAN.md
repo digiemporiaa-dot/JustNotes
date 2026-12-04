@@ -538,6 +538,14 @@ the deployed system.
   server then still had arrows for that player and never ended the game. Now the server allows for the delay (600 ms
   gap; waits and freeze less 1.5 s), and the app takes back a refused shot and shows the server's count when no shot
   is on its way. Tests: `games.test.ts` (waits with slack), `ArrowDuelTest` (refused shot taken back, 10 tests).
+- **Cartoon look (owner 2026-12-04, "Disney style"):** `ui/game/DuelDrawing.kt` redrawn as an original storybook
+  cartoon (no characters, logos or places from any film): golden-hour sky with stars, sun rays and drifting clouds,
+  snow-capped peaks, rolling hills with round trees, grass with flowers, mossy boulders, fireflies; the archers are
+  outlined cartoon characters (feathered cap, tunic in the player's colour, belt, boots, quiver, big eyes that blink,
+  frown while aiming, squeeze shut when struck, crossed out when fallen), the arrow nocked while aiming, outlined arrows,
+  a puffy bomb fireball, star bursts on hits, a clear ice block when frozen; gold-trimmed result card and health bars.
+  Only the drawing changed: rules, hit areas and the server are untouched. Checked by rendering the real drawing code
+  to PNG on a plain JVM (a small stand-in for Compose's drawing calls, not committed); CI builds it for Android.
 
 ## Party, Date and Gift buckets (owner 2026-12-04, D-34)
 

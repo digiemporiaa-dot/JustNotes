@@ -27,6 +27,9 @@ class ArcherBody(val side: Side) {
     private var previous: Array<Vec>? = null
     private var sticks: List<Triple<Int, Int, Double>> = emptyList()
 
+    /** How hard the archer was just struck, 0..1 (for its face). */
+    val flinch: Double get() = (abs(lean) * 2.5).coerceAtMost(1.0)
+
     /** True once the archer has fallen. */
     val fallen: Boolean get() = points != null
 
