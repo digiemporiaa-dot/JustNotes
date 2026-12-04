@@ -107,6 +107,8 @@ import androidx.compose.ui.graphics.Color
 import app.vaultchat.ui.theme.VaultGreen
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import android.os.Build
+import android.view.HapticFeedbackConstants
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -163,6 +165,7 @@ fun CallScreen(
     val localFront by viewModel.media.localFront.collectAsStateWithLifecycle()
     val liveStats by viewModel.controller.liveStats.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    CallHaptics(phase = state.phase, micOn = state.micOn, cameraOn = state.cameraOn)
     // Light in a video call (owner, 2026-11-21): on the back camera the phone's torch; on the front camera a
     // warm white glow around the screen at full brightness, which lights the face.
     var light by rememberSaveable { mutableStateOf(false) }
@@ -1502,3 +1505,32 @@ private fun AudioOutputDialog(outputs: AudioOutputs, onPick: (AudioOutput) -> Un
     )
 }
 
+/**
+ * A light vibration when the call connects, when the microphone or camera is turned on or off, and when the call ends
+ * (owner 2026-12-04: premium feel). Follows the phone's own "touch feedback" setting, so it is silent when that is off.
+ * Nothing on the first screen: only changes vibrate.
+ */
+@Composable
+private fun CallHaptics(phase: CallPhase, micOn: Boolean, cameraOn: Boolean) {
+    val view = LocalView.current
+    val confirm = if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.CONTEXT_CLICK
+    val reject = if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS
+    var lastPhase by remember { mutableStateOf(phase) }
+    LaunchedEffect(phase) {
+        if (phase != lastPhase) {
+            when (phase) {
+                CallPhase.ACTIVE -> if (lastPhase != CallPhase.RECONNECTING) view.performHapticFeedback(confirm)
+                CallPhase.ENDED -> view.performHapticFeedback(reject)
+                else -> Unit
+            }
+            lastPhase = phase
+        }
+    }
+    var lastMic by remember { mutableStateOf(micOn) }
+    var lastCamera by remember { mutableStateOf(cameraOn) }
+    LaunchedEffect(micOn, cameraOn) {
+        if (micOn != lastMic || cameraOn != lastCamera) view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        lastMic = micOn
+        lastCamera = cameraOn
+    }
+}

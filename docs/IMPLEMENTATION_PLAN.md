@@ -457,6 +457,8 @@ the deployed system.
     server plus the receive buffer wait; the other phone's leg is not in WebRTC's statistics).
     Then (owner) the received video's real bitrate as well ("· 2.1 Mbps", from its bytes between two 2 s samples),
     to see whether calls reach their ceiling (720p: 2.5 Mbps at 30 fps, 3.5 Mbps at 60 fps).
+  - Same day (owner): the dark shade over the call video only at its edges and only while the controls show; a light
+    vibration when a call connects, ends, and when the microphone or camera is switched (phone's touch-feedback setting).
 
 ## Video call: camera going off and on (owner 2026-12-04, screen video of a call)
 
