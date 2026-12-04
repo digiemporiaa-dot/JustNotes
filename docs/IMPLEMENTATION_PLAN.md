@@ -442,6 +442,9 @@ the deployed system.
     color green se replace hoga") the Snapchat blue and yellow became the app's greens (Pine for chats, ticks and the
     send bar; Sage for the connect button) and the icon's blue tile and folder became green; the red "New Snap"
     square stays.
+  - Bottom bar (owner 2026-12-04, after a reference screenshot): a floating dark-green pill (VaultGreen.Deep) with
+    icon + label tabs; the open tab is a raised light-green (Sage) circle with its icon, in place of the reference's
+    orange circle.
 
 ## Next task
 
