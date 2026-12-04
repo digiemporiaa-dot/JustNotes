@@ -490,7 +490,7 @@
     <string name="treat_you_owe">You owe %1$s a %2$s</string>
     <string name="treat_owes_you">%1$s owes you a %2$s</string>
     <string name="treat_status_take_photo">Take a celebration photo when it is done</string>
-    <string name="treat_status_waiting_photo">Waiting for %1$s's photo</string>
+    <string name="treat_status_waiting_photo">Waiting for %1$s\'s photo</string>
     <string name="treat_status_waiting_approval">Photo sent. Waiting for %1$s to approve it</string>
     <string name="treat_status_approve">%1$s sent a photo. Approve it?</string>
     <string name="treat_status_done">Done</string>
