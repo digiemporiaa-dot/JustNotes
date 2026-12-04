@@ -59,6 +59,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.SideEffect
+import androidx.core.view.WindowCompat
 import app.vaultchat.R
 import app.vaultchat.domain.connection.Connection
 import app.vaultchat.ui.components.InitialsAvatar
@@ -83,7 +87,20 @@ internal fun SendToSheet(people: List<Connection>, preselect: String?, onSend: (
         chosen = if (chosen.containsAll(ids)) chosen - ids else chosen + ids
     }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    // Edge to edge (owner 2026-12-04: the send bar went under the phone's navigation buttons): the dialog window then
+    // reports the status and navigation bars to Compose, and the padding below keeps the list and the send bar clear of
+    // them. With the window fitting itself, some phones still drew it under the buttons but reported no bars.
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        // Dark status-bar and navigation-bar icons on this light screen.
+        val view = LocalView.current
+        SideEffect {
+            (view.parent as? DialogWindowProvider)?.window?.let { window ->
+                WindowCompat.getInsetsController(window, view).apply {
+                    isAppearanceLightStatusBars = true
+                    isAppearanceLightNavigationBars = true
+                }
+            }
+        }
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(modifier = Modifier.fillMaxSize()) {
                 Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {

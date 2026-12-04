@@ -450,6 +450,8 @@ the deployed system.
     Chat ↔ Map glide a little and fade under it. The snap "Send to" bar now sits above the phone's navigation buttons.
   - Same day (owner): the camera is a tab like the Map, a rounded frame above the still bar (no longer full screen);
     Map · Chat · Camera glide in from the side they sit on, and opening Map or Camera always sits straight above Chat.
+    The "Send to" screen's dialog window is now edge to edge (v1014's padding alone did not lift the send bar on a
+    phone that drew the window under its buttons but reported no bars).
     Hold and zoom while recording a snap video: sliding the finger up from the shutter zooms in, down zooms back.
     The call header's "720p · 30 fps" now ends with an estimated video delay ("· 85 ms": half the round trip to the
     server plus the receive buffer wait; the other phone's leg is not in WebRTC's statistics).
