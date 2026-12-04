@@ -88,6 +88,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import app.vaultchat.ui.theme.Motion
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -399,16 +401,25 @@ fun CallScreen(
                     else -> null
                 }
                 if (videoLayout) {
-                    // Darker at the top and bottom so the header and controls read over any picture.
-                    Box(
-                        Modifier.fillMaxSize().background(
-                            Brush.verticalGradient(
-                                0f to RefSurface.copy(alpha = 0.7f),
-                                0.5f to Color.Transparent,
-                                1f to RefSurface.copy(alpha = 0.85f),
-                            ),
-                        ),
-                    )
+                    // Darker at the top and bottom so the header and controls read over any picture, only while they are
+                    // shown and only at the very edges (owner 2026-12-04: the shade stayed over the video all the time and
+                    // reached its middle); it fades away with the controls, leaving the picture clear.
+                    val shade by animateFloatAsState(if (controlsVisible) 1f else 0f, tween(Motion.MEDIUM), label = "videoShade")
+                    if (shade > 0f) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = shade }
+                                .background(
+                                    Brush.verticalGradient(
+                                        0f to RefSurface.copy(alpha = 0.55f),
+                                        0.16f to Color.Transparent,
+                                        0.78f to Color.Transparent,
+                                        1f to RefSurface.copy(alpha = 0.7f),
+                                    ),
+                                ),
+                        )
+                    }
                     if (!showVideo) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             CallAvatar(state.peerUsername.ifEmpty { "?" }, pulsing = state.phase != CallPhase.ACTIVE)
