@@ -141,6 +141,7 @@
     <string name="snap_button">Snap</string>
     <string name="snap_hint">Tap for a photo · hold for a video (up to %1$d s)</string>
     <string name="snap_send_to">Send to…</string>
+    <string name="snap_send">Send</string>
     <string name="snap_send_count">Send (%1$d)</string>
     <string name="snap_best_friends">Best Friends</string>
     <string name="snap_recents">Recents</string>
