@@ -341,6 +341,9 @@ Envelope: `{ "type": string, "data": object }`
 | S→C | `chat.changed` | `{ conversationId }` | New message or deletions: `GET /conversations/{id}/messages` now |
 | S→C | `call.changed` | `{ callId }` | Incoming call or status change: `GET /calls/current` now |
 | S→C | `connection.changed` | `{ requestId }` | Pairing request made, answered or withdrawn (sent to both people): re-read requests now |
+| S→C | `game.changed` | `{ connectionId }` | Arrow Duel invited, accepted or ended (both people): `GET /connections/{id}/game` now |
+| S→C | `game.shot` | `{ gameId, seq, vx, vy, kind }` | The other archer shot: fly it here (the one signal that carries values, all numbers) |
+| S→C | `game.hit` | `{ gameId, seq, part, hp, kind }` | The other archer's arrow struck this user; `hp` is what is left |
 
 Signals are best effort. Polling stays as the fallback: the chat polls every 2 s without a socket and
 every 10 s with one; the incoming-call check every 3 s / 15 s; the pairing screens every 3 s / 15 s. The chat heartbeat stays on REST
@@ -389,3 +392,33 @@ reads `GET /notes` again.
 - `GET /location-sharing/connections` (Map) also carries `me.avatar` and, per person, `avatar` and `nickname` (2026-11-25).
 - Connections (`GET /connections`, `GET /me`'s `connection`) carry `peer.avatar` and `nickname` (the caller's own name
   for the peer, or null). Notes carry `authorAvatar` and `authorNickname`; lines carry `authorNickname`.
+
+## 13. Arrow Duel (D-33, 2026-12-04)
+
+Games are held in the server's memory only (no table, nothing in backups). Only the two people on a connection see its
+game; anyone else gets `404`. A game object:
+
+```
+{ id, connectionId, state: "invited" | "playing" | "over", invitedByYou, seed, yourHp, peerHp, yourArrows, peerArrows,
+  peerUsername, winner: "you" | "peer" | null,
+  endReason: "won" | "arrows" | "left" | "declined" | "cancelled" | "expired" | "idle" | null, startsAt: ISO | null }
+```
+
+- `GET /games` → `{ games }`: the caller's invited or running games (the app checks it on the chat screens). 60/min.
+- `GET /connections/{id}/game` → `{ game | null }`: the game on that connection, finished ones for 5 min. 120/min.
+- `POST /connections/{id}/game` `{}` → `201` game: invites the other person (push `{"t":"game","id":"<connectionId>"}`,
+  high priority, 60 s). `409` while a game there is invited or running. An invite not answered in 60 s ends `expired`. 10/min.
+- `POST /games/{id}/accept` `{}` → game: only the invited person; shooting may start 3 s later. 20/min.
+- `POST /games/{id}/leave` `{}` → game: declines (`declined`), withdraws one's own invite (`cancelled`) or leaves a
+  running game (`left`, the other person wins). 20/min.
+- `POST /games/{id}/shots` `{ seq: 1..1e6, vx, vy: −60..60, kind?: normal | fire | ice | lightning | axe | bomb }` → `204`,
+  and `game.shot` to the other person. `409` before the start, for a `seq` not above the last, or with no arrows left
+  (15 each); `429` within 900 ms of the last shot, while frozen by ice, or before the special arrow's own wait is over
+  (fire 6 s, ice 8 s, lightning 6 s, axe 9 s, bomb 10 s). 90/min.
+- `POST /games/{id}/hits` `{ seq, part: head | body | legs | splash | miss }` → game: the shooter's phone reports how
+  its arrow ended; each shot once (`409` otherwise), `splash` only for a bomb. Damage head 34, body 20, legs 12 times
+  the arrow's factor (fire 1.3, lightning 0.9, axe 1.6, bomb 1.2), splash 16; an ice hit freezes the target's bow 2 s.
+  The target gets `game.hit`. At 0 the game ends `won`. When both have shot all 15 and every arrow is reported (or
+  9 s after the last shot), it ends `arrows`: more health wins, equal is a draw. 90/min.
+- A running game with no shot or hit for 2 minutes ends `idle`.
+

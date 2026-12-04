@@ -34,6 +34,9 @@ decisions there are either recorded as decided or still open; never decide an op
   the gallery before sending; since 2026-11-21 (owner) a photo or a video of at most 30 s may also be picked from the
   gallery and sent as a snap under the same rules, and any snap may be marked view once (no replay). Do not add saving
   received snaps, media kept in the chat, videos longer than 30 s or keeping snaps without the owner.
+- Arrow Duel (D-33, 2026-12-04) is a live game between two paired people, held only in the server's memory; do not
+  store games, add group games or games with strangers without the owner. The Party/Date/Gift buckets with kept
+  celebration photos (D-34) are decided by the owner but not built yet; until then the media rules above stand.
 - At most ten app users (owner decision D-21, 2026-10-29; previously exactly two), each chatting and
   calling 1-to-1 with the people they paired with by QR. No group chats or group calls. The administrator
   is a separate operational identity, not an app user.

@@ -82,6 +82,7 @@ import app.vaultchat.domain.realtime.RealtimeSignals
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlin.math.ceil
 
 /**
@@ -280,10 +281,28 @@ private fun DuelField(controller: DuelController, state: DuelState) {
 
 private fun defaultAim(side: Side) = Vec(if (side == Side.LEFT) 0.94 else -0.94, 0.34)
 
+/**
+ * The time, read again ten times a second: the countdown and the arrows' waits change with it while the game's state
+ * stays the same.
+ */
+@Composable
+private fun ticking(controller: DuelController): Long {
+    var now by remember { mutableLongStateOf(controller.nowMs()) }
+    LaunchedEffect(controller) {
+        while (true) {
+            delay(100)
+            now = controller.nowMs()
+        }
+    }
+    return now
+}
+
 /** Health, arrows left, the wind, and the arrow picker. */
 @Composable
 private fun Hud(controller: DuelController, state: DuelState, peerName: String, onClose: () -> Unit) {
     if (state.field == null) return
+    // Re-reads the arrows' waits as they run down.
+    ticking(controller)
     Box(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             IconButton(onClick = onClose, modifier = Modifier.size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.3f))) {
@@ -400,7 +419,7 @@ private fun kindName(kind: ArrowKind): Int = when (kind) {
 /** Loading, waiting, the invite, the countdown and the result, over the field. */
 @Composable
 private fun Overlay(controller: DuelController, state: DuelState, peerName: String, onClose: () -> Unit) {
-    val now = controller.nowMs()
+    val now = ticking(controller)
     when (state.phase) {
         DuelPhase.PLAYING -> return
         DuelPhase.COUNTDOWN -> {
