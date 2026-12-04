@@ -779,15 +779,19 @@ private val RefSuccess = VaultGreen.Sage
 private val RefWarning = Color(0xFFE0A33A)
 
 /**
- * "720p · 30 fps · 85 ms" of the video being received, from the call statistics; null until known. The last part is
+ * "720p · 30 fps · 85 ms · 2.1 Mbps" of the video being received, from the call statistics; null until known. The ms part is
  * the video's estimated delay (owner 2026-12-04), see estimateVideoLatencyMs.
  */
 private fun resolutionText(s: StatsSample?): String? {
     val h = s?.recvHeight ?: return null
     val fps = s.recvFps
     val base = if (fps != null) "${h}p · ${fps.roundToInt()} fps" else "${h}p"
-    val latency = s.videoLatencyMs ?: return base
-    return "$base · ${latency.roundToInt()} ms"
+    val latency = s.videoLatencyMs?.let { " · ${it.roundToInt()} ms" }.orEmpty()
+    // The received video's real bitrate (owner 2026-12-04): "2.1 Mbps", or "850 kbps" below 1 Mbps.
+    val rate = s.videoKbps?.let { kbps ->
+        if (kbps >= 1000) " · ${String.format(java.util.Locale.US, "%.1f", kbps / 1000)} Mbps" else " · ${kbps.roundToInt()} kbps"
+    }.orEmpty()
+    return base + latency + rate
 }
 
 /** Header: minimise, the other person's name with the time and connection, and the live resolution. */

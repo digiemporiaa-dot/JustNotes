@@ -455,6 +455,8 @@ the deployed system.
     Hold and zoom while recording a snap video: sliding the finger up from the shutter zooms in, down zooms back.
     The call header's "720p · 30 fps" now ends with an estimated video delay ("· 85 ms": half the round trip to the
     server plus the receive buffer wait; the other phone's leg is not in WebRTC's statistics).
+    Then (owner) the received video's real bitrate as well ("· 2.1 Mbps", from its bytes between two 2 s samples),
+    to see whether calls reach their ceiling (720p: 2.5 Mbps at 30 fps, 3.5 Mbps at 60 fps).
 
 ## Video call: camera going off and on (owner 2026-12-04, screen video of a call)
 
