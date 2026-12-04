@@ -21,6 +21,9 @@ data class GameDto(
     val seed: Int,
     val yourHp: Int,
     val peerHp: Int,
+    /** A server from before lives (owner 2026-12-04) sends none: one life, as it was then. */
+    val yourLives: Int = 1,
+    val peerLives: Int = 1,
     val yourArrows: Int = GameInfo.ARROWS,
     val peerArrows: Int = GameInfo.ARROWS,
     val peerUsername: String,
@@ -80,6 +83,8 @@ private fun GameDto.toInfo() = GameInfo(
     yourHp = yourHp,
     peerHp = peerHp,
     peerUsername = peerUsername,
+    yourLives = yourLives,
+    peerLives = peerLives,
     yourArrows = yourArrows,
     peerArrows = peerArrows,
     youWon = when (winner) {

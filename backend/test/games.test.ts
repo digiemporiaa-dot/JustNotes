@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AppError } from "../src/errors.js";
-import { ARROWS, GAME, GameService, damageOf, type PairLookup } from "../src/games/service.js";
+import { ARROWS, GAME, GameService, TREAT_DRAWS, damageOf, type PairLookup } from "../src/games/service.js";
 import type { EventPublisher, RealtimeEvent } from "../src/realtime/events.js";
 
 const CONN = "11111111-1111-4111-8111-111111111111";
@@ -43,7 +43,7 @@ describe("Arrow Duel games", () => {
   it("invites the other person and tells both phones", async () => {
     const { games, sent } = setup();
     const view = await games.invite("a", CONN);
-    expect(view).toMatchObject({ state: "invited", invitedByYou: true, yourHp: 100, peerHp: 100, peerUsername: "bob", winner: null });
+    expect(view).toMatchObject({ state: "invited", invitedByYou: true, yourHp: 100, peerHp: 100, yourLives: 10, peerLives: 10, yourArrows: 100, peerUsername: "bob", winner: null });
     expect(sent.at(-1)).toEqual({ to: ["a", "b"], event: { type: "game.changed", connectionId: CONN } });
     expect(games.mine("b").map((g) => g.id)).toEqual([view.id]);
     const theirs = await games.current("b", CONN);
@@ -77,7 +77,7 @@ describe("Arrow Duel games", () => {
     expect(await code(games.shot("a", id, { seq: 2, vx: 1, vy: 1 }))).toBe("CONFLICT");
   });
 
-  it("counts each hit once, with the server's damage, and ends at zero", async () => {
+  it("counts each hit once, with the server's damage; health at zero costs a life, and the last life ends it", async () => {
     const { games, sent, advance, id } = await playing();
     let seq = 0;
     const fire = async () => {
@@ -89,14 +89,23 @@ describe("Arrow Duel games", () => {
     const first = await fire();
     const after = await games.hit("a", id, { seq: first, part: "head" });
     expect(after.peerHp).toBe(100 - GAME.damage.head);
-    expect(sent.at(-1)).toEqual({ to: ["b"], event: { type: "game.hit", gameId: id, seq: first, part: "head", hp: 100 - GAME.damage.head, kind: "normal" } });
+    expect(sent.at(-1)).toEqual({ to: ["b"], event: { type: "game.hit", gameId: id, seq: first, part: "head", hp: 100 - GAME.damage.head, lives: 10, kind: "normal" } });
     expect(await code(games.hit("a", id, { seq: first, part: "head" }))).toBe("CONFLICT");
     // A hit needs a shot of one's own.
     expect(await code(games.hit("b", id, { seq: first, part: "head" }))).toBe("CONFLICT");
-    let view = after;
-    while (view.state === "playing") view = await games.hit("a", id, { seq: await fire(), part: "head" });
-    expect(view).toMatchObject({ state: "over", winner: "you", endReason: "won", peerHp: 0 });
-    expect(await games.current("b", CONN)).toMatchObject({ winner: "peer", yourHp: 0 });
+    // Two more head shots take the first life; b stands up again with full health.
+    await games.hit("a", id, { seq: await fire(), part: "head" });
+    let view = await games.hit("a", id, { seq: await fire(), part: "head" });
+    expect(view).toMatchObject({ state: "playing", peerHp: GAME.maxHp, peerLives: 9 });
+    expect(sent.at(-1)?.event).toMatchObject({ type: "game.hit", hp: GAME.maxHp, lives: 9 });
+    let shots = 3;
+    while (view.state === "playing") {
+      view = await games.hit("a", id, { seq: await fire(), part: "head" });
+      shots += 1;
+    }
+    expect(shots).toBe(3 * GAME.livesPerPlayer);
+    expect(view).toMatchObject({ state: "over", winner: "you", endReason: "won", peerHp: 0, peerLives: 0 });
+    expect(await games.current("b", CONN)).toMatchObject({ winner: "peer", yourHp: 0, yourLives: 0 });
   });
 
   it("special arrows: their own wait, their damage, splash only for bombs, and ice freezes the bow", async () => {
@@ -124,7 +133,7 @@ describe("Arrow Duel games", () => {
     expect(damageOf("fire", "head")).toBe(Math.round(GAME.damage.head * ARROWS.fire.mult));
   });
 
-  it("gives each archer 15 arrows and, once all have landed, the healthier one wins (equal is a draw)", async () => {
+  it("gives each archer 100 arrows and, once all have landed, more lives then more health win (equal is a draw)", async () => {
     const { games, advance, id } = await playing();
     const seqs: Record<string, number> = { a: 0, b: 0 };
     const fire = async (who: "a" | "b") => {
@@ -135,14 +144,15 @@ describe("Arrow Duel games", () => {
     for (let i = 0; i < GAME.arrowsPerPlayer; i++) {
       const a = await fire("a");
       const b = await fire("b");
-      await games.hit("a", id, { seq: a, part: i === 0 ? "legs" : "miss" });
+      // b loses one life early (three head shots) but stands up with full health: fewer lives still loses.
+      await games.hit("a", id, { seq: a, part: i < 3 ? "head" : "miss" });
       if (i < GAME.arrowsPerPlayer - 1) await games.hit("b", id, { seq: b, part: "miss" });
       advance(GAME.minShotGapMs);
     }
     expect(await code(games.shot("a", id, { seq: 99, vx: 10, vy: 5 }))).toBe("CONFLICT");
     // b's last arrow is still in the air.
     const flying = await games.current("a", CONN);
-    expect(flying).toMatchObject({ state: "playing", yourArrows: 0, peerArrows: 0, peerHp: 100 - GAME.damage.legs });
+    expect(flying).toMatchObject({ state: "playing", yourArrows: 0, peerArrows: 0, peerHp: GAME.maxHp, peerLives: GAME.livesPerPlayer - 1 });
     expect((await games.hit("b", id, { seq: seqs.b!, part: "miss" }))).toMatchObject({ state: "over", endReason: "arrows", winner: "peer" });
 
     // A phone that never reports its last arrow: the game still ends, and equal health is a draw.
@@ -155,6 +165,35 @@ describe("Arrow Duel games", () => {
     expect(await d.games.current("a", CONN)).toMatchObject({ state: "playing" });
     d.advance(GAME.lastArrowMs);
     expect(await d.games.current("a", CONN)).toMatchObject({ state: "over", endReason: "arrows", winner: null });
+  });
+
+  it("a won duel draws a party, date, gift or nothing, a quarter each; nothing adds no bucket item", async () => {
+    // The default draw covers all four, about evenly.
+    const { games } = setup();
+    const counts = new Map<string, number>();
+    for (let i = 0; i < 4000; i++) {
+      const d = games.drawTreat();
+      counts.set(d, (counts.get(d) ?? 0) + 1);
+    }
+    expect([...counts.keys()].sort()).toEqual([...TREAT_DRAWS].sort());
+    for (const n of counts.values()) expect(n).toBeGreaterThan(800);
+
+    const awarded: string[] = [];
+    for (const draw of ["empty", "gift"] as const) {
+      const p = await playing();
+      p.games.onTreat = async (_c, _w, _l, kind) => {
+        awarded.push(kind);
+      };
+      p.games.drawTreat = () => draw;
+      let view = await p.games.current("a", CONN);
+      for (let seq = 1; view!.state === "playing"; seq++) {
+        await p.games.shot("a", p.id, { seq, vx: 10, vy: 5 });
+        view = await p.games.hit("a", p.id, { seq, part: "head" });
+        p.advance(GAME.minShotGapMs);
+      }
+      expect(view).toMatchObject({ state: "over", winner: "you", treat: draw });
+    }
+    expect(awarded).toEqual(["gift"]);
   });
 
   it("leaving hands the win to the other person; declining or withdrawing an invite has no winner", async () => {

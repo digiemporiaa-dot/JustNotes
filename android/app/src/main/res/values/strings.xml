@@ -451,7 +451,7 @@
     <string name="game_close">Close</string>
     <string name="game_play_again">Play again</string>
     <string name="game_failed">The game could not start. Check the connection and try again.</string>
-    <string name="game_how_to">Drag back to draw the bow, let go to shoot. 15 arrows each.</string>
+    <string name="game_how_to">Drag back to draw the bow, let go to shoot. 10 lives and 100 arrows each.</string>
     <string name="game_you">You</string>
     <string name="game_arrows_left">%1$d arrows</string>
     <string name="game_wind">Wind</string>
@@ -466,7 +466,11 @@
     <string name="game_you_win">You win!</string>
     <string name="game_peer_wins">%1$s wins</string>
     <string name="game_draw">A draw</string>
-    <string name="game_by_health">All arrows shot. Health left: you %1$d, them %2$d.</string>
+    <string name="game_by_health">All arrows shot, equal lives. Health left: you %1$d, them %2$d.</string>
+    <string name="game_by_lives">All arrows shot. Lives left: you %1$d, them %2$d.</string>
+    <string name="game_treat_empty">Empty draw: no Party, Date or Gift this time.</string>
+    <string name="game_lives">%1$d lives left</string>
+    <string name="game_life_lost">−1 life</string>
     <string name="game_peer_left">%1$s left the game.</string>
     <string name="game_you_left">You left the game.</string>
     <string name="game_declined">%1$s said not now</string>

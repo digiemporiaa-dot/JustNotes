@@ -24,7 +24,10 @@ data class GameInfo(
     val yourHp: Int,
     val peerHp: Int,
     val peerUsername: String,
-    /** Arrows each still has to shoot (15 at the start, owner 2026-12-04). */
+    /** Lives each has left (10 at the start, owner 2026-12-04); health at 0 costs one and refills. */
+    val yourLives: Int = LIVES,
+    val peerLives: Int = LIVES,
+    /** Arrows each still has to shoot (100 at the start, owner 2026-12-04). */
     val yourArrows: Int = ARROWS,
     val peerArrows: Int = ARROWS,
     /** True: you won; false: they won; null: running, or ended without a winner (a draw too). */
@@ -36,7 +39,10 @@ data class GameInfo(
 ) {
     companion object {
         /** Arrows per archer per game (the server's GAME.arrowsPerPlayer). */
-        const val ARROWS = 15
+        const val ARROWS = 100
+
+        /** Lives per archer per game (the server's GAME.livesPerPlayer). */
+        const val LIVES = 10
     }
 }
 
@@ -72,6 +78,8 @@ data class DuelState(
     val mySide: Side = Side.LEFT,
     val myHp: Int = MAX_HP,
     val peerHp: Int = MAX_HP,
+    val myLives: Int = GameInfo.LIVES,
+    val peerLives: Int = GameInfo.LIVES,
     val myArrows: Int = GameInfo.ARROWS,
     val peerArrows: Int = GameInfo.ARROWS,
     val peerUsername: String = "",
@@ -267,7 +275,7 @@ class DuelController(
                     is RealtimeSignal.GameShot -> if (signal.gameId == game.id) peerShot(signal.seq, signal.vx, signal.vy, ArrowKind.fromWire(signal.kind))
                     is RealtimeSignal.GameHit -> if (signal.gameId == game.id) {
                         val ice = ArrowKind.fromWire(signal.kind) == ArrowKind.ICE
-                        _state.update { it.copy(myHp = signal.hp, frozenUntilMs = if (ice) nowMs() + ArrowKind.FREEZE_MS else it.frozenUntilMs) }
+                        _state.update { it.copy(myHp = signal.hp, myLives = signal.lives ?: it.myLives, frozenUntilMs = if (ice) nowMs() + ArrowKind.FREEZE_MS else it.frozenUntilMs) }
                     }
                     else -> Unit
                 }
@@ -360,6 +368,8 @@ class DuelController(
                 mySide = if (game.invitedByYou) Side.LEFT else Side.RIGHT,
                 myHp = game.yourHp,
                 peerHp = game.peerHp,
+                myLives = game.yourLives,
+                peerLives = game.peerLives,
                 // The server's count, but never more than this phone has seen shot (a shot may be on its way).
                 myArrows = if (fresh || shotsInFlight == 0) game.yourArrows else minOf(s.myArrows, game.yourArrows),
                 peerArrows = if (fresh) game.peerArrows else minOf(s.peerArrows, game.peerArrows),

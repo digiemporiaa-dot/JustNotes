@@ -343,7 +343,7 @@ Envelope: `{ "type": string, "data": object }`
 | S→C | `connection.changed` | `{ requestId }` | Pairing request made, answered or withdrawn (sent to both people): re-read requests now |
 | S→C | `game.changed` | `{ connectionId }` | Arrow Duel invited, accepted or ended (both people): `GET /connections/{id}/game` now |
 | S→C | `game.shot` | `{ gameId, seq, vx, vy, kind }` | The other archer shot: fly it here (the one signal that carries values, all numbers) |
-| S→C | `game.hit` | `{ gameId, seq, part, hp, kind }` | The other archer's arrow struck this user; `hp` is what is left |
+| S→C | `game.hit` | `{ gameId, seq, part, hp, lives, kind }` | The other archer's arrow struck this user; `hp` and `lives` are what is left (a lost life refills `hp`) |
 | S→C | `treat.changed` | `{ connectionId }` | Party/Date/Gift buckets changed (D-34): `GET /connections/{id}/treats` now |
 
 Signals are best effort. Polling stays as the fallback: the chat polls every 2 s without a socket and
@@ -400,8 +400,8 @@ Games are held in the server's memory only (no table, nothing in backups). Only 
 game; anyone else gets `404`. A game object:
 
 ```
-{ id, connectionId, state: "invited" | "playing" | "over", invitedByYou, seed, yourHp, peerHp, yourArrows, peerArrows,
-  peerUsername, winner: "you" | "peer" | null,
+{ id, connectionId, state: "invited" | "playing" | "over", invitedByYou, seed, yourHp, peerHp, yourLives, peerLives,
+  yourArrows, peerArrows, peerUsername, winner: "you" | "peer" | null,
   endReason: "won" | "arrows" | "left" | "declined" | "cancelled" | "expired" | "idle" | null, startsAt: ISO | null }
 ```
 
@@ -414,20 +414,22 @@ game; anyone else gets `404`. A game object:
   running game (`left`, the other person wins). 20/min.
 - `POST /games/{id}/shots` `{ seq: 1..1e6, vx, vy: −60..60, kind?: normal | fire | ice | lightning | axe | bomb }` → `204`,
   and `game.shot` to the other person. `409` before the start, for a `seq` not above the last, or with no arrows left
-  (15 each); `429` within 600 ms of the last shot, while frozen by ice, or before the special arrow's own wait is over
+  (100 each, owner 2026-12-04; was 15); `429` within 600 ms of the last shot, while frozen by ice, or before the special arrow's own wait is over
   (fire 6 s, ice 8 s, lightning 6 s, axe 9 s, bomb 10 s; the freeze and the waits less 1.5 s for network delays). The
   app takes back a refused shot. 90/min.
 - `POST /games/{id}/hits` `{ seq, part: head | body | legs | splash | miss }` → game: the shooter's phone reports how
   its arrow ended; each shot once (`409` otherwise), `splash` only for a bomb. Damage head 34, body 20, legs 12 times
   the arrow's factor (fire 1.3, lightning 0.9, axe 1.6, bomb 1.2), splash 16; an ice hit freezes the target's bow 2 s.
-  The target gets `game.hit`. At 0 the game ends `won`. When both have shot all 15 and every arrow is reported (or
-  9 s after the last shot), it ends `arrows`: more health wins, equal is a draw. 90/min.
+  The target gets `game.hit`. Each archer has 10 lives of 100 health (owner 2026-12-04): health at 0 costs a life and
+  refills to 100; the last life ends the game `won`. When both have shot all 100 and every arrow is reported (or 9 s
+  after the last shot), it ends `arrows`: more lives win, then more health; equal is a draw. 90/min.
 - A running game with no shot or hit for 2 minutes ends `idle`.
 
 ## 14. Party, Date and Gift buckets (D-34, 2026-12-04)
 
-A duel won by play (`endReason` `won` or `arrows`, not `left`) adds one item, picked at random, owed by the loser; the
-game object then carries `treat: "party" | "date" | "gift"` (else null). Only the two people on the connection see
+A duel won by play (`endReason` `won` or `arrows`, not `left`) draws party, date, gift or nothing, 25 % each (owner
+2026-12-04); a party, date or gift is added as one item owed by the loser. The game object then carries
+`treat: "party" | "date" | "gift" | "empty"` ("empty": the draw gave nothing; null when there was no draw). Only the two people on the connection see
 them (`404` otherwise). An item:
 
 ```

@@ -11,7 +11,7 @@ const emptyBody = { type: "object", additionalProperties: false, properties: {} 
 const gameSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["id", "connectionId", "state", "invitedByYou", "seed", "yourHp", "peerHp", "yourArrows", "peerArrows", "peerUsername", "winner", "endReason", "treat", "startsAt"],
+  required: ["id", "connectionId", "state", "invitedByYou", "seed", "yourHp", "peerHp", "yourLives", "peerLives", "yourArrows", "peerArrows", "peerUsername", "winner", "endReason", "treat", "startsAt"],
   properties: {
     id: { type: "string" },
     connectionId: { type: "string" },
@@ -20,12 +20,14 @@ const gameSchema = {
     seed: { type: "integer" },
     yourHp: { type: "integer" },
     peerHp: { type: "integer" },
+    yourLives: { type: "integer" },
+    peerLives: { type: "integer" },
     yourArrows: { type: "integer" },
     peerArrows: { type: "integer" },
     peerUsername: { type: "string" },
     winner: { type: ["string", "null"], enum: ["you", "peer", null] },
     endReason: { type: ["string", "null"], enum: ["won", "arrows", "left", "declined", "cancelled", "expired", "idle", null] },
-    treat: { type: ["string", "null"], enum: ["party", "date", "gift", null] },
+    treat: { type: ["string", "null"], enum: ["party", "date", "gift", "empty", null] },
     startsAt: { type: ["string", "null"] },
   },
 } as const;

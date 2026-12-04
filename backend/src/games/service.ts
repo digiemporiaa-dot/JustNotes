@@ -8,9 +8,10 @@ import { TREAT_KINDS, type TreatKind } from "../treats/service.js";
 /**
  * Arrow Duel (owner 2026-12-04, D-33): a live archery game between two paired people. The server only referees and
  * relays: it keeps each game in memory (nothing in the database, nothing in backups), passes each shot to the other
- * phone at once, and owns the health points and the winner. Each archer has 15 arrows (owner 2026-12-04). A game ends
- * when someone reaches 0, when both have shot every arrow and the last ones have landed (more health wins; equal is a
- * draw), when someone leaves, or when it goes quiet; a server restart ends every game.
+ * phone at once, and owns the health points, the lives and the winner. Each archer has 10 lives and 100 arrows (owner
+ * 2026-12-04): health at 0 costs a life and the archer stands up again with full health. A game ends when someone has
+ * lost every life, when both have shot every arrow and the last ones have landed (more lives win, then more health;
+ * equal is a draw), when someone leaves, or when it goes quiet; a server restart ends every game.
  */
 export const GAME = {
   /** An invite nobody answered ends after this. */
@@ -28,12 +29,15 @@ export const GAME = {
   minShotGapMs: 600,
   /** The same slack for a special arrow's own wait and for the ice freeze. */
   waitSlackMs: 1_500,
+  /** Health of one life. */
   maxHp: 100,
+  /** Lives each archer has in one game (owner 2026-12-04). */
+  livesPerPlayer: 10,
   damage: { head: 34, body: 20, legs: 12 } as const,
   /** Arrow launch speed limit, world units per second (the app's own limit is lower). */
   maxSpeed: 60,
-  /** Arrows each archer has in one game (owner 2026-12-04). */
-  arrowsPerPlayer: 15,
+  /** Arrows each archer has in one game (owner 2026-12-04; was 15). */
+  arrowsPerPlayer: 100,
   /** After the last arrow of both archers, the game ends at the latest this long later (an arrow flies at most 8 s). */
   lastArrowMs: 9_000,
   /** Shots remembered per player for hit claims. */
@@ -58,6 +62,10 @@ export const ARROWS = {
 } as const;
 
 export type ArrowKind = keyof typeof ARROWS;
+
+/** What a won duel draws for the buckets (owner 2026-12-04): a party, a date, a gift or nothing, 25 % each. */
+export const TREAT_DRAWS = [...TREAT_KINDS, "empty"] as const;
+export type TreatDraw = (typeof TREAT_DRAWS)[number];
 /** Where an arrow ended: a body part, "splash" (a bomb nearby) or "miss" (no damage; lets the game end on time). */
 export type HitPart = keyof typeof GAME.damage | "splash" | "miss";
 export type GameState = "invited" | "playing" | "over";
@@ -73,6 +81,8 @@ export type PairLookup = (connectionId: string, userId: string) => Promise<Pair 
 
 interface Player {
   hp: number;
+  /** Lives left, counting the one being played. */
+  lives: number;
   /** Arrows not yet shot. */
   arrows: number;
   lastShotAt: number;
@@ -104,7 +114,7 @@ interface Game {
   /** Both archers are out of arrows: the game ends by health points at this time at the latest. */
   finishAt: number | null;
   /** What the loser owes the winner (D-34), picked when the game was won. */
-  treat: TreatKind | null;
+  treat: TreatDraw | null;
 }
 
 export interface GameView {
@@ -116,6 +126,8 @@ export interface GameView {
   seed: number;
   yourHp: number;
   peerHp: number;
+  yourLives: number;
+  peerLives: number;
   /** Arrows each still has to shoot. */
   yourArrows: number;
   peerArrows: number;
@@ -124,7 +136,7 @@ export interface GameView {
   winner: "you" | "peer" | null;
   endReason: GameEndReason | null;
   /** Party, date or gift: what the loser owes the winner (D-34); only for a game won on health or at 0. */
-  treat: TreatKind | null;
+  treat: TreatDraw | null;
   /** When shooting may begin (after the countdown); null before acceptance. */
   startsAt: string | null;
 }
@@ -135,6 +147,8 @@ export class GameService {
   private sweeper: NodeJS.Timeout | null = null;
   /** Keeps what a won game's loser owes (D-34); set by the server. */
   onTreat: ((connectionId: string, winnerId: string, loserId: string, kind: TreatKind) => Promise<void>) | null = null;
+  /** The draw for a won duel; replaceable in tests. */
+  drawTreat: () => TreatDraw = () => TREAT_DRAWS[randomInt(TREAT_DRAWS.length)]!;
 
   constructor(
     private readonly pair: PairLookup,
@@ -284,21 +298,27 @@ export class GameService {
     const target = game.players[targetId]!;
     const now = this.now();
     target.hp = Math.max(0, target.hp - damageOf(kind, claim.part));
+    // Health at 0 costs a life; the archer stands up again with full health while lives are left.
+    if (target.hp === 0) {
+      target.lives -= 1;
+      if (target.lives > 0) target.hp = GAME.maxHp;
+    }
     if (kind === "ice") target.frozenUntil = now + GAME.freezeMs;
     game.lastActivity = now;
-    this.events?.publish([targetId], { type: "game.hit", gameId: game.id, seq: claim.seq, part: claim.part, hp: target.hp, kind });
-    if (target.hp === 0) this.end(game, userId, "won");
+    this.events?.publish([targetId], { type: "game.hit", gameId: game.id, seq: claim.seq, part: claim.part, hp: target.hp, lives: target.lives, kind });
+    if (target.lives === 0) this.end(game, userId, "won");
     else this.finishIfDone(game);
     return this.view(game, userId);
   }
 
-  /** Both archers shot every arrow and every arrow has landed: more health wins, equal is a draw. */
+  /** Both archers shot every arrow and every arrow has landed: more lives win, then more health; equal is a draw. */
   private finishIfDone(game: Game, force = false) {
     if (game.state !== "playing" || game.finishAt === null) return;
     if (!force && Object.values(game.players).some((p) => p.open.length > 0)) return;
     const [a, b] = [game.inviterId, game.inviteeId];
-    const [hpA, hpB] = [game.players[a]!.hp, game.players[b]!.hp];
-    this.end(game, hpA === hpB ? null : hpA > hpB ? a : b, "arrows");
+    const score = (p: Player) => p.lives * (GAME.maxHp + 1) + p.hp;
+    const [sA, sB] = [score(game.players[a]!), score(game.players[b]!)];
+    this.end(game, sA === sB ? null : sA > sB ? a : b, "arrows");
   }
 
   /** Ends invites nobody answered and quiet games; forgets finished games after a while. */
@@ -317,11 +337,12 @@ export class GameService {
     game.winnerId = winnerId;
     game.endReason = reason;
     game.endedAt = this.now();
-    // A game won by play (not by the other leaving) puts a party, date or gift in the pair's bucket (D-34).
+    // A game won by play (not by the other leaving) draws a party, date or gift for the pair's bucket, or nothing
+    // ("empty"), each a quarter of the time (D-34).
     if (winnerId !== null && (reason === "won" || reason === "arrows")) {
-      const kind = TREAT_KINDS[randomInt(TREAT_KINDS.length)]!;
-      game.treat = kind;
-      void this.onTreat?.(game.connectionId, winnerId, this.other(game, winnerId), kind).catch(() => undefined);
+      const draw = this.drawTreat();
+      game.treat = draw;
+      if (draw !== "empty") void this.onTreat?.(game.connectionId, winnerId, this.other(game, winnerId), draw).catch(() => undefined);
     }
     this.changed(game);
   }
@@ -362,6 +383,8 @@ export class GameService {
       seed: game.seed,
       yourHp: game.players[userId]!.hp,
       peerHp: game.players[peerId]!.hp,
+      yourLives: game.players[userId]!.lives,
+      peerLives: game.players[peerId]!.lives,
       yourArrows: game.players[userId]!.arrows,
       peerArrows: game.players[peerId]!.arrows,
       peerUsername: game.usernames[peerId] ?? "",
@@ -374,7 +397,7 @@ export class GameService {
 }
 
 function newPlayer(): Player {
-  return { hp: GAME.maxHp, arrows: GAME.arrowsPerPlayer, lastShotAt: 0, open: [], lastSeq: 0, usedAt: {}, frozenUntil: 0 };
+  return { hp: GAME.maxHp, lives: GAME.livesPerPlayer, arrows: GAME.arrowsPerPlayer, lastShotAt: 0, open: [], lastSeq: 0, usedAt: {}, frozenUntil: 0 };
 }
 
 /** Damage of one hit; the app shows the same numbers (domain/game/ArrowPhysics.kt). */

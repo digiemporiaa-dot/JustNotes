@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../src/app.js";
@@ -6,7 +7,7 @@ import { AuthService } from "../src/auth/service.js";
 import { PrismaDatabase } from "../src/db/database.js";
 import { ConnectionService } from "../src/connections/service.js";
 import { GAME, GameService, prismaPairs } from "../src/games/service.js";
-import { TreatService } from "../src/treats/service.js";
+import { TREAT_KINDS, TreatService } from "../src/treats/service.js";
 import { resetDatabase, TEST_DB_URL, testConfig } from "./helpers.js";
 
 /** A tiny but real JPEG header; the server only checks the start of the file and the size. */
@@ -20,6 +21,8 @@ describe.skipIf(!TEST_DB_URL)("Party/Date/Gift buckets (PostgreSQL)", () => {
   let treats: TreatService;
   let games: GameService;
   let ip = 0;
+  /** The games' clock runs ahead of the real one by this much, so a duel can be played without waiting. */
+  let ahead = 0;
 
   beforeAll(() => {
     database = new PrismaDatabase(config, "prisma/migrations");
@@ -33,8 +36,11 @@ describe.skipIf(!TEST_DB_URL)("Party/Date/Gift buckets (PostgreSQL)", () => {
     treats = new TreatService(database.prisma);
     const connections = new ConnectionService(database.prisma);
     connections.treats = treats;
-    games = new GameService(prismaPairs(database.prisma));
+    ahead = 0;
+    games = new GameService(prismaPairs(database.prisma), null, null, () => Date.now() + ahead);
     games.onTreat = (c, w, l, kind) => treats.award(c, w, l, kind);
+    // Never the empty draw here: these tests need an item in the bucket.
+    games.drawTreat = () => TREAT_KINDS[randomInt(TREAT_KINDS.length)]!;
     app = buildApp({
       config,
       database: { checkReadiness: database.checkReadiness.bind(database), close: async () => {} },
@@ -81,13 +87,13 @@ describe.skipIf(!TEST_DB_URL)("Party/Date/Gift buckets (PostgreSQL)", () => {
     const [a, b] = [await id("alice"), await id("bob")];
     const game = await games.invite(a, conn);
     await games.accept(b, game.id);
-    // Straight to a win: three head shots after the countdown.
-    await new Promise((r) => setTimeout(r, GAME.countdownMs + 20));
+    // Straight to a win: head shots after the countdown until every life is gone.
+    ahead += GAME.countdownMs + 20;
     let view = game;
     for (let seq = 1; view.state !== "over"; seq++) {
       await games.shot(a, game.id, { seq, vx: 10, vy: 5 });
       view = await games.hit(a, game.id, { seq, part: "head" });
-      await new Promise((r) => setTimeout(r, GAME.minShotGapMs + 10));
+      ahead += GAME.minShotGapMs + 10;
     }
     expect(view.treat).toMatch(/^(party|date|gift)$/);
     // The bucket is written right after the game ends.
