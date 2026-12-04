@@ -438,6 +438,10 @@ the deployed system.
   - App icon (owner 2026-12-04, after a reference image): blue tile, ruled note sheets with a paperclip and a
     smiling face, in a see-through blue folder (adaptive vector).
   - Status: **written; not compiled here (no Android SDK) — CI builds it; not yet tried on a phone.**
+  - Merged (PR #30) and published as **v1012**. Then (owner 2026-12-04: "green palate ... vhi rakho, icon ka only blue
+    color green se replace hoga") the Snapchat blue and yellow became the app's greens (Pine for chats, ticks and the
+    send bar; Sage for the connect button) and the icon's blue tile and folder became green; the red "New Snap"
+    square stays.
 
 ## Next task
 

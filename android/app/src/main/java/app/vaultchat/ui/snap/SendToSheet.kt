@@ -65,7 +65,7 @@ import app.vaultchat.ui.components.SnapStyle
 /**
  * "Send to…" after taking a snap, full screen in Snapchat's layout (owner 2026-12-04, from a Snapchat screenshot):
  * a search box that filters this user's own people, "Best Friends" (people with a snap streak, two per row, with
- * Select All), "Recents" (everyone else, most recent chat first), and a blue send bar once someone is ticked.
+ * Select All), "Recents" (everyone else, most recent chat first), and a green send bar once someone is ticked.
  * Only the people this user is paired with appear; there are no stories, no posting to the map and no user search
  * (D-21, D-27).
  */
@@ -182,7 +182,7 @@ private fun TopBar(query: String, onQuery: (String) -> Unit, onClose: () -> Unit
                     onValueChange = onQuery,
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface, fontSize = 17.sp),
-                    cursorBrush = SolidColor(SnapStyle.Blue),
+                    cursorBrush = SolidColor(SnapStyle.Accent),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -276,10 +276,10 @@ private fun PersonRow(person: Connection, picked: Boolean, onToggle: () -> Unit)
     }
 }
 
-/** Snapchat's round tick: an empty grey ring, or a blue disc with a white check. */
+/** Snapchat's round tick: an empty grey ring, or a green disc with a white check. */
 @Composable
 private fun TickCircle(picked: Boolean) {
-    val fill by animateColorAsState(if (picked) SnapStyle.Blue else Color.Transparent, label = "tick")
+    val fill by animateColorAsState(if (picked) SnapStyle.Accent else Color.Transparent, label = "tick")
     val ring = if (picked) Modifier else Modifier.border(1.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), CircleShape)
     Box(
         contentAlignment = Alignment.Center,
@@ -289,7 +289,7 @@ private fun TickCircle(picked: Boolean) {
     }
 }
 
-/** The blue bar with the chosen names and the round send button. */
+/** The green bar with the chosen names and the round send button. */
 @Composable
 private fun SendBar(names: String, count: Int, onSend: () -> Unit) {
     val label = stringResource(R.string.snap_send_count, count)
@@ -297,7 +297,7 @@ private fun SendBar(names: String, count: Int, onSend: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .background(SnapStyle.Blue)
+            .background(SnapStyle.Accent)
             .clickable(role = Role.Button, onClickLabel = label, onClick = onSend)
             .padding(start = 18.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
     ) {
@@ -311,7 +311,7 @@ private fun SendBar(names: String, count: Int, onSend: () -> Unit) {
             modifier = Modifier.weight(1f).padding(end = 12.dp),
         )
         Box(contentAlignment = Alignment.Center, modifier = Modifier.size(48.dp).clip(CircleShape).background(Color.White)) {
-            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = label, tint = SnapStyle.Blue, modifier = Modifier.size(24.dp))
+            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = label, tint = SnapStyle.Accent, modifier = Modifier.size(24.dp))
         }
     }
 }

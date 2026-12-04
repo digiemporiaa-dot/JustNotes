@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Launcher foreground (owner 2026-12-04, after a reference icon): a stack of ruled note sheets with a paperclip and a
-     smiling face, sliding into a translucent blue folder. 108dp adaptive canvas, drawn on ic_launcher_background; the
+     smiling face, sliding into a translucent green folder (owner 2026-12-04: green, was blue). 108dp adaptive canvas, drawn on ic_launcher_background; the
      group is scaled so the note and the clip stay inside the 66dp safe zone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
@@ -11,7 +11,7 @@
     <group android:pivotX="54" android:pivotY="54" android:scaleX="0.86" android:scaleY="0.86">
 
         <!-- Soft shadow of the sheets on the tile. -->
-        <path android:fillColor="#33001A66" android:pathData="M38,27 H74 Q76,27 76,29 V70 H36 V29 Q36,27 38,27 Z" />
+        <path android:fillColor="#33051F20" android:pathData="M38,27 H74 Q76,27 76,29 V70 H36 V29 Q36,27 38,27 Z" />
 
         <!-- The two sheets behind, a little turned. -->
         <group android:pivotX="54" android:pivotY="46" android:rotation="-7">
@@ -55,12 +55,12 @@
             android:strokeLineCap="round"
             android:pathData="M47,47.8 C48.8,53.6 59.2,53.6 61,47.8" />
 
-        <!-- The folder's front, see-through blue, with its tab on the left. -->
+        <!-- The folder's front, see-through green, with its tab on the left. -->
         <path android:pathData="M25,53.5 H42 C43.5,53.5 44.3,54 45.2,55.2 L46.6,57 H83 Q86,57 86,60 V83 Q86,88 81,88 H27 Q22,88 22,83 V56.5 Q22,53.5 25,53.5 Z">
             <aapt:attr name="android:fillColor">
                 <gradient android:type="linear" android:startX="54" android:startY="53.5" android:endX="54" android:endY="88">
-                    <item android:offset="0" android:color="#E2569BFF" />
-                    <item android:offset="1" android:color="#F71C5FE2" />
+                    <item android:offset="0" android:color="#E28EB69B" />
+                    <item android:offset="1" android:color="#F7235347" />
                 </gradient>
             </aapt:attr>
         </path>
