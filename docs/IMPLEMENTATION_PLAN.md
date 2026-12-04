@@ -476,6 +476,23 @@ the deployed system.
   CameraX camera (Camera2 as before if CameraX cannot open), exposure and white balance are measured on the middle
   of the picture, and exposure is raised about 2/3 of a stop (night mode: fully). Status: **CI only; needs a call.**
 
+## Video call: background blur and audio-only fallback (owner 2026-12-04)
+
+- **Background blur** (`platform/call/BackgroundBlur.kt`, run from `ZoomVideoProcessor`): a "Blur background" item
+  in the call's switch menu, off by default, for the video this phone sends. Google ML Kit selfie segmentation
+  (`com.google.mlkit:segmentation-selfie:16.0.0-beta6`, version taken from Google's ML Kit sample repository on
+  2026-12-04; the model is bundled in the APK) finds the person on a ¼-size copy of the frame; the rest is replaced
+  by a box-blurred copy. The mask comes from the previous frame, so fast movement can show a thin halo. It adds CPU
+  work and heat on every frame. **Requires verification:** what ML Kit sends to Google (Google's ML Kit pages could
+  not be reached from the build environment) — this is the app's first ML Kit library.
+- **Audio-only fallback** (`LiveKitMediaSession`): when LiveKit rates this phone's connection POOR or LOST for 15 s
+  in a video call, its camera is turned off and the other person's video is no longer received
+  (`RemoteTrackPublication.setEnabled(false)`); the voice goes on. A notice "Weak network: video paused" with
+  "Turn video on" is shown. GOOD/EXCELLENT for 20 s brings the video back on its own; tapping the button (or turning
+  the camera on) brings it back at once and stops the automatic pause for the rest of that call. Either phone's
+  paused or turned-off camera now shows the avatar instead of a frozen frame.
+- Status: **CI build/tests only; needs a two-phone call (blur on a mid-range phone; a weak network) to confirm.**
+
 ## Next task
 
 1. **Owner: first two-phone test** following `docs/PHONE_TEST_GUIDE.md` (no Firebase needed for it);

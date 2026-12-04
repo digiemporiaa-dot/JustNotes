@@ -53,6 +53,8 @@ media3-effect = { group = "androidx.media3", name = "media3-effect", version.ref
 media3-common = { group = "androidx.media3", name = "media3-common", version.ref = "media3" }
 core-telecom = { group = "androidx.core", name = "core-telecom", version.ref = "coreTelecom" }
 livekit-android = { group = "io.livekit", name = "livekit-android", version.ref = "livekit" }
+# Background blur in video calls (owner 2026-12-04): on-device selfie segmentation, model bundled in the app.
+mlkit-segmentation-selfie = { group = "com.google.mlkit", name = "segmentation-selfie", version = "16.0.0-beta6" }
 firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebaseBom" }
 firebase-messaging = { group = "com.google.firebase", name = "firebase-messaging" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }

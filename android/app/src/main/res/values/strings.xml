@@ -290,6 +290,10 @@
     <string name="snap_night_photos_only">Night mode: tap for a photo</string>
     <string name="call_light">Light</string>
     <string name="call_night">Night mode</string>
+    <string name="call_blur">Blur background</string>
+    <string name="call_blur_unavailable">Background blur does not work on this phone</string>
+    <string name="call_audio_only_notice">Weak network: video paused</string>
+    <string name="call_video_resume">Turn video on</string>
     <string name="call_light_unavailable">The light could not be turned on on this phone.</string>
     <string name="snap_flash_on">Flash on</string>
     <string name="snap_flash_off">Flash off</string>

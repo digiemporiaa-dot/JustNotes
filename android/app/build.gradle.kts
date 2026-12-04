@@ -195,6 +195,8 @@ dependencies {
     implementation(libs.media3.common)
     // WebRTC calls through the self-hosted LiveKit SFU (docs/08-calling.md).
     implementation(libs.livekit.android)
+    // Background blur in video calls only (owner 2026-12-04): ML Kit selfie segmentation, runs on the phone.
+    implementation(libs.mlkit.segmentation.selfie)
     // Self-managed calls in Android's telecom framework; used only when SYSTEM_CALLS is on.
     implementation(libs.core.telecom)
     // FCM only (no Analytics/Crashlytics). Initialised manually from build properties; see docs/10.

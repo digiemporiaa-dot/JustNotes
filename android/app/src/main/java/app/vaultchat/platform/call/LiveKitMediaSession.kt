@@ -38,6 +38,7 @@ import io.livekit.android.room.Room
 import io.livekit.android.room.track.LocalVideoTrack
 import io.livekit.android.room.track.Track
 import io.livekit.android.room.track.VideoTrack
+import io.livekit.android.room.track.RemoteTrackPublication
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -166,7 +167,97 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
     @Volatile private var zoom = 1f
 
     /** Every camera track gets the zoom processor, so the zoom survives flips and size changes. */
-    private fun zoomProcessor() = ZoomVideoProcessor(level = { zoom }, night = { nightVideo })
+    private fun zoomProcessor() = ZoomVideoProcessor(level = { zoom }, night = { nightVideo }, blur = { if (blurOn) blurrer else null })
+
+    /** Background blur of the sent video (owner 2026-12-04); read by [ZoomVideoProcessor] on every frame. */
+    @Volatile private var blurOn = false
+    @Volatile private var blurrer: BackgroundBlur? = null
+
+    /** Turns the background blur on or off; false when it could not start on this phone. */
+    fun setBackgroundBlur(on: Boolean): Boolean {
+        if (on && blurrer == null) {
+            blurrer = try {
+                BackgroundBlur()
+            } catch (_: Throwable) {
+                return false
+            }
+        }
+        blurOn = on
+        return true
+    }
+
+    // ---- Audio-only fallback (owner 2026-12-04) ------------------------------------------------------------------
+
+    private val _audioOnly = MutableStateFlow(false)
+
+    /**
+     * Video paused because this phone's connection stayed poor: neither camera sends nor the other person's video is
+     * received, so the voice keeps going. Comes back on its own once the connection is good again for a while, or at
+     * once with [resumeVideo].
+     */
+    val audioOnly: StateFlow<Boolean> = _audioOnly.asStateFlow()
+
+    private val _remoteCameraOff = MutableStateFlow(false)
+
+    /** The other person's camera is published but muted (turned off, or paused by their audio-only fallback). */
+    val remoteCameraOff: StateFlow<Boolean> = _remoteCameraOff.asStateFlow()
+
+    private var isVideoCall = false
+
+    /** What the person wants for their camera; the fallback restores this, never more. */
+    private var wantCamera = false
+
+    /** Off once the person asked for the video back during this call: then the fallback stays out of the way. */
+    private var autoAudioOnly = true
+    private var audioOnlyJob: Job? = null
+
+    private fun followForAudioOnly(poor: Boolean, good: Boolean) {
+        if (!isVideoCall || !autoAudioOnly) return
+        when {
+            poor && !_audioOnly.value -> if (audioOnlyJob?.isActive != true) {
+                audioOnlyJob = scope.launch {
+                    delay(AUDIO_ONLY_AFTER_MS)
+                    setAudioOnly(true)
+                }
+            }
+            good && _audioOnly.value -> if (audioOnlyJob?.isActive != true) {
+                audioOnlyJob = scope.launch {
+                    delay(VIDEO_BACK_AFTER_MS)
+                    setAudioOnly(false)
+                }
+            }
+            // A rating that does not confirm the pending change cancels it.
+            else -> audioOnlyJob?.cancel()
+        }
+    }
+
+    /** The person asked for the video back: now, and no automatic pause again in this call. */
+    fun resumeVideo() {
+        autoAudioOnly = false
+        audioOnlyJob?.cancel()
+        scope.launch { setAudioOnly(false) }
+    }
+
+    private suspend fun setAudioOnly(on: Boolean) {
+        if (!joined || released || _audioOnly.value == on) return
+        _audioOnly.value = on
+        try {
+            if (wantCamera) applyCamera(!on)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            // The camera could not change; the call goes on.
+        }
+        remoteCameraPublication()?.let { runCatching { it.setEnabled(!on) } }
+    }
+
+    private fun remoteCameraPublication(): RemoteTrackPublication? =
+        room.remoteParticipants.values.firstOrNull()?.getTrackPublication(Track.Source.CAMERA) as? RemoteTrackPublication
+
+    private fun updateRemoteCamera() {
+        val camera = room.remoteParticipants.values.firstOrNull()?.getTrackPublication(Track.Source.CAMERA)
+        _remoteCameraOff.value = camera != null && camera.muted
+    }
 
     /** Night mode of the sent camera video (owner, 2026-11-21); read by [ZoomVideoProcessor] on every frame. */
     @Volatile private var nightVideo = false
@@ -227,7 +318,10 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
                     }
                     // The server relays the other phone's mute; "muted" here means it really sends nothing.
                     is RoomEvent.TrackMuted, is RoomEvent.TrackUnmuted, is RoomEvent.TrackPublished,
-                    is RoomEvent.TrackUnpublished -> emitRemoteMicrophone()
+                    is RoomEvent.TrackUnpublished -> {
+                        emitRemoteMicrophone()
+                        updateRemoteCamera()
+                    }
                     is RoomEvent.ParticipantDisconnected -> {
                         remoteVideoGone?.cancel()
                         _remoteVideo.value = null
@@ -236,6 +330,9 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
                     is RoomEvent.TrackSubscribed -> (e.track as? VideoTrack)?.let {
                         remoteVideoGone?.cancel()
                         _remoteVideo.value = it
+                        // A new camera track of the other phone while the video is paused here: keep it paused.
+                        if (_audioOnly.value) (e.publication as? RemoteTrackPublication)?.let { p -> runCatching { p.setEnabled(false) } }
+                        updateRemoteCamera()
                     }
                     // A flip or a size change on the other phone replaces its camera track: the old one goes, the new
                     // one follows within a moment. Keep the last picture that long instead of flashing the avatar.
@@ -256,7 +353,11 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
                         launch { if (flipFrontBack()) _events.emit(MediaEvent.CameraSwitchedByPeer) }
                     }
                     is RoomEvent.ConnectionQualityChanged ->
-                        if (e.participant == room.localParticipant) onLocalConnectionQuality(e.quality.name)
+                        if (e.participant == room.localParticipant) {
+                            val q = e.quality.name
+                            followForAudioOnly(poor = q == "POOR" || q == "LOST", good = q == "GOOD" || q == "EXCELLENT")
+                            onLocalConnectionQuality(q)
+                        }
                     is RoomEvent.Reconnecting -> _events.emit(MediaEvent.Reconnecting)
                     is RoomEvent.Reconnected -> _events.emit(MediaEvent.Reconnected)
                     is RoomEvent.Disconnected -> if (!released) _events.emit(MediaEvent.Disconnected)
@@ -284,7 +385,9 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
             } catch (_: Throwable) {
                 dropCameraX()
             }
-            setCameraEnabled(cameraOn)
+            isVideoCall = true
+            wantCamera = cameraOn
+            applyCamera(cameraOn)
         }
     }
 
@@ -303,6 +406,16 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
 
     override suspend fun setCameraEnabled(enabled: Boolean) {
         if (!joined) return
+        wantCamera = enabled
+        if (_audioOnly.value) {
+            // Turning the camera on while the video is paused for the network: the person wants video now.
+            if (enabled) resumeVideo()
+            return
+        }
+        applyCamera(enabled)
+    }
+
+    private suspend fun applyCamera(enabled: Boolean) {
         val camera = room.localParticipant.getTrackPublication(Track.Source.CAMERA)
         if (enabled && camera == null) {
             // The first camera track is ours, not LiveKit's default, so it carries the zoom processor.
@@ -731,6 +844,14 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
         room.disconnect()
         room.release()
         denoiser.release()
+        audioOnlyJob?.cancel()
+        _audioOnly.value = false
+        _remoteCameraOff.value = false
+        autoAudioOnly = true
+        isVideoCall = false
+        blurOn = false
+        blurrer?.close()
+        blurrer = null
         scope.cancel()
     }
 
@@ -769,6 +890,10 @@ private const val REMOTE_VIDEO_GRACE_MS = 1_500L
 
 /** How much brighter than the camera's own choice the call camera exposes (see tuneCamera); about 2/3 of a stop. */
 private const val EXPOSURE_BOOST_EV = 0.67f
+
+/** Poor connection for this long pauses the video (audio-only fallback); good for [VIDEO_BACK_AFTER_MS] brings it back. */
+private const val AUDIO_ONLY_AFTER_MS = 15_000L
+private const val VIDEO_BACK_AFTER_MS = 20_000L
 
 /** Highest camera zoom (digital); matches CallController.MAX_CAMERA_ZOOM. */
 private const val MAX_ZOOM = 3f
