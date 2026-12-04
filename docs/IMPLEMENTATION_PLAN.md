@@ -516,6 +516,25 @@ the deployed system.
   ≈6 s, or while the phone is severely hot; phones with little memory (Android Go or under 3 GB) send at most 540p.
 - Status: **CI build/tests only; needs a two-phone call on a weak network to confirm.**
 
+## Arrow Duel (owner 2026-12-04, D-33)
+
+- **Backend:** `backend/src/games/service.ts` (in memory only: no table, nothing in backups) and
+  `backend/src/routes/games.ts` (docs/14 §13); WebSocket `game.changed`, `game.shot`, `game.hit`; push `t: "game"`.
+  15 arrows each, special arrows with their own waits, end by health when all arrows have landed (equal is a draw).
+  `backend/test/games.test.ts`: 8 tests pass locally (with typecheck and lint).
+- **App, rules:** `domain/game/ArrowPhysics.kt` (field from the seed, fixed-step flight with no trigonometry so both
+  phones fly a shot the same way from its two numbers) and `domain/game/Duel.kt` (`DuelController`: invite, countdown,
+  shoot, replay the other person's shots, report hits and misses, reload, special arrows, 15 arrows, Play again).
+  `ArrowDuelTest`: 9 tests pass locally (compiled with kotlinc 2.1 and JUnit, outside Gradle).
+- **App, screen:** `ui/game/` — landscape, full screen, kept on; drawn on a Canvas: evening valley, rocks, stick-figure
+  archers that aim, flinch when struck and fall as a ragdoll, arrows with trails (fire, ice, lightning, spinning axe,
+  bomb burst), damage numbers, reload ring, health and arrows left, wind, arrow picker with waits, countdown, invite,
+  waiting and result cards. "Play Arrow Duel" in the chat ⋮ menu; `GameInviteWatcher` asks "X challenges you" on the
+  chat screens only (never over the notes); face-down hides it like the chats (and leaves the game).
+- Status: **CI build/tests only; needs two phones to play a real game.** Not cheat-proof against a modified app (the
+  shooter's phone reports its hits).
+- **D-34 (Party/Date/Gift buckets with photos): decided by the owner, not built;** next update.
+
 ## Next task
 
 1. **Owner: first two-phone test** following `docs/PHONE_TEST_GUIDE.md` (no Firebase needed for it);

@@ -12,7 +12,16 @@ export type RealtimeEvent =
   | { type: "snap.changed"; connectionId: string }
   | { type: "connection.changed"; requestId: string }
   /** A note was written, changed, deleted or got a line (owner 2026-11-26: live notes). To its writer and their connections. */
-  | { type: "notes.changed"; noteId: string };
+  | { type: "notes.changed"; noteId: string }
+  /** Arrow Duel (D-33): a game on this connection was offered, accepted, declined, left or finished. */
+  | { type: "game.changed"; connectionId: string }
+  /**
+   * Arrow Duel: the other person's shot, to the opponent only. The one signal with values instead of IDs: a game
+   * needs them within a fraction of a second, and they are numbers only (no text, nothing stored).
+   */
+  | { type: "game.shot"; gameId: string; seq: number; vx: number; vy: number; kind: string }
+  /** Arrow Duel: the other person's arrow [seq] hit this user in [part]; [hp] is what this user has left. */
+  | { type: "game.hit"; gameId: string; seq: number; part: string; hp: number; kind: string };
 
 export interface EventPublisher {
   /** Best effort and immediate: users without an open socket simply miss it (they poll or get a push). */

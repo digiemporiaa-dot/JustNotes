@@ -113,6 +113,21 @@ class RealtimeClient(
             "snap.changed" -> field("connectionId")?.let { RealtimeSignal.SnapChanged(it) }
             "connection.changed" -> field("requestId")?.let { RealtimeSignal.ConnectionChanged(it) }
             "notes.changed" -> field("noteId")?.let { RealtimeSignal.NotesChanged(it) }
+            "game.changed" -> field("connectionId")?.let { RealtimeSignal.GameChanged(it) }
+            "game.shot" -> {
+                val id = field("gameId")
+                val seq = field("seq")?.toIntOrNull()
+                val vx = field("vx")?.toDoubleOrNull()
+                val vy = field("vy")?.toDoubleOrNull()
+                if (id != null && seq != null && vx != null && vy != null && vx.isFinite() && vy.isFinite()) RealtimeSignal.GameShot(id, seq, vx, vy, field("kind") ?: "normal") else null
+            }
+            "game.hit" -> {
+                val id = field("gameId")
+                val seq = field("seq")?.toIntOrNull()
+                val hp = field("hp")?.toIntOrNull()
+                val part = field("part")
+                if (id != null && seq != null && hp != null && part != null) RealtimeSignal.GameHit(id, seq, part, hp, field("kind") ?: "normal") else null
+            }
             else -> null
         }
     } catch (_: Exception) {
