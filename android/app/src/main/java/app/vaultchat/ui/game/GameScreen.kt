@@ -318,6 +318,9 @@ private fun DuelField(controller: DuelController, state: DuelState) {
 
 private fun defaultAim(side: Side) = Vec(if (side == Side.LEFT) 0.94 else -0.94, 0.34)
 
+/** The server's treat for a won duel whose draw came up empty. */
+private const val EMPTY_DRAW = "empty"
+
 /** How long an archer stays down after losing a life. */
 private const val STAND_UP_MS = 1_600L
 
@@ -527,6 +530,17 @@ private fun Overlay(controller: DuelController, state: DuelState, peerName: Stri
                     resultDetail(state, peerName)?.let { Message(it) }
                     // What the loser now owes (D-34), with a way to the buckets.
                     val treat = TreatKind.fromWire(state.game?.treat)
+                    if (state.game?.treat == EMPTY_DRAW && state.youWon != null) {
+                        // The draw came up empty (a quarter of wins, owner 2026-12-04): nothing is owed.
+                        Row(
+                            Modifier.clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.12f)).padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(AppIcons.Gift, contentDescription = null, tint = Color.White.copy(alpha = 0.5f), modifier = Modifier.size(26.dp))
+                            Text(stringResource(R.string.game_treat_empty), color = Color.White, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                     if (treat != null && state.youWon != null) {
                         val name = stringResource(TreatStyle.name(treat))
                         Row(

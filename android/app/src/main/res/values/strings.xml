@@ -468,6 +468,7 @@
     <string name="game_draw">A draw</string>
     <string name="game_by_health">All arrows shot, equal lives. Health left: you %1$d, them %2$d.</string>
     <string name="game_by_lives">All arrows shot. Lives left: you %1$d, them %2$d.</string>
+    <string name="game_treat_empty">Empty draw: no Party, Date or Gift this time.</string>
     <string name="game_lives">%1$d lives left</string>
     <string name="game_life_lost">−1 life</string>
     <string name="game_peer_left">%1$s left the game.</string>

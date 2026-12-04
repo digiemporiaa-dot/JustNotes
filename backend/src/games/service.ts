@@ -62,6 +62,10 @@ export const ARROWS = {
 } as const;
 
 export type ArrowKind = keyof typeof ARROWS;
+
+/** What a won duel draws for the buckets (owner 2026-12-04): a party, a date, a gift or nothing, 25 % each. */
+export const TREAT_DRAWS = [...TREAT_KINDS, "empty"] as const;
+export type TreatDraw = (typeof TREAT_DRAWS)[number];
 /** Where an arrow ended: a body part, "splash" (a bomb nearby) or "miss" (no damage; lets the game end on time). */
 export type HitPart = keyof typeof GAME.damage | "splash" | "miss";
 export type GameState = "invited" | "playing" | "over";
@@ -110,7 +114,7 @@ interface Game {
   /** Both archers are out of arrows: the game ends by health points at this time at the latest. */
   finishAt: number | null;
   /** What the loser owes the winner (D-34), picked when the game was won. */
-  treat: TreatKind | null;
+  treat: TreatDraw | null;
 }
 
 export interface GameView {
@@ -132,7 +136,7 @@ export interface GameView {
   winner: "you" | "peer" | null;
   endReason: GameEndReason | null;
   /** Party, date or gift: what the loser owes the winner (D-34); only for a game won on health or at 0. */
-  treat: TreatKind | null;
+  treat: TreatDraw | null;
   /** When shooting may begin (after the countdown); null before acceptance. */
   startsAt: string | null;
 }
@@ -143,6 +147,8 @@ export class GameService {
   private sweeper: NodeJS.Timeout | null = null;
   /** Keeps what a won game's loser owes (D-34); set by the server. */
   onTreat: ((connectionId: string, winnerId: string, loserId: string, kind: TreatKind) => Promise<void>) | null = null;
+  /** The draw for a won duel; replaceable in tests. */
+  drawTreat: () => TreatDraw = () => TREAT_DRAWS[randomInt(TREAT_DRAWS.length)]!;
 
   constructor(
     private readonly pair: PairLookup,
@@ -331,11 +337,12 @@ export class GameService {
     game.winnerId = winnerId;
     game.endReason = reason;
     game.endedAt = this.now();
-    // A game won by play (not by the other leaving) puts a party, date or gift in the pair's bucket (D-34).
+    // A game won by play (not by the other leaving) draws a party, date or gift for the pair's bucket, or nothing
+    // ("empty"), each a quarter of the time (D-34).
     if (winnerId !== null && (reason === "won" || reason === "arrows")) {
-      const kind = TREAT_KINDS[randomInt(TREAT_KINDS.length)]!;
-      game.treat = kind;
-      void this.onTreat?.(game.connectionId, winnerId, this.other(game, winnerId), kind).catch(() => undefined);
+      const draw = this.drawTreat();
+      game.treat = draw;
+      if (draw !== "empty") void this.onTreat?.(game.connectionId, winnerId, this.other(game, winnerId), draw).catch(() => undefined);
     }
     this.changed(game);
   }

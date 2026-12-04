@@ -427,8 +427,9 @@ game; anyone else gets `404`. A game object:
 
 ## 14. Party, Date and Gift buckets (D-34, 2026-12-04)
 
-A duel won by play (`endReason` `won` or `arrows`, not `left`) adds one item, picked at random, owed by the loser; the
-game object then carries `treat: "party" | "date" | "gift"` (else null). Only the two people on the connection see
+A duel won by play (`endReason` `won` or `arrows`, not `left`) draws party, date, gift or nothing, 25 % each (owner
+2026-12-04); a party, date or gift is added as one item owed by the loser. The game object then carries
+`treat: "party" | "date" | "gift" | "empty"` ("empty": the draw gave nothing; null when there was no draw). Only the two people on the connection see
 them (`404` otherwise). An item:
 
 ```

@@ -27,7 +27,7 @@ const gameSchema = {
     peerUsername: { type: "string" },
     winner: { type: ["string", "null"], enum: ["you", "peer", null] },
     endReason: { type: ["string", "null"], enum: ["won", "arrows", "left", "declined", "cancelled", "expired", "idle", null] },
-    treat: { type: ["string", "null"], enum: ["party", "date", "gift", null] },
+    treat: { type: ["string", "null"], enum: ["party", "date", "gift", "empty", null] },
     startsAt: { type: ["string", "null"] },
   },
 } as const;

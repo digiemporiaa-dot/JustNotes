@@ -555,6 +555,9 @@ the deployed system.
   ends it after 3 × 10 head shots, more lives win at the end), treats test plays its duel on a fast clock; whole backend
   suite 170 tests pass locally with typecheck and lint; `ArrowDuelTest` (lives from `game.hit`) 10 tests pass locally.
   **Needs a backend redeploy** (no migration).
+- **Empty draw (owner 2026-12-04):** a won duel now draws party, date, gift or nothing, 25 % each
+  (`TREAT_DRAWS`, `GameService.drawTreat`); "empty" adds no item and the result card says so. Test: `games.test.ts`
+  (4000 draws cover all four about evenly; empty awards nothing, a gift does); 171 backend tests pass locally.
 
 ## Party, Date and Gift buckets (owner 2026-12-04, D-34)
 

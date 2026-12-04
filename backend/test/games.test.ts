@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AppError } from "../src/errors.js";
-import { ARROWS, GAME, GameService, damageOf, type PairLookup } from "../src/games/service.js";
+import { ARROWS, GAME, GameService, TREAT_DRAWS, damageOf, type PairLookup } from "../src/games/service.js";
 import type { EventPublisher, RealtimeEvent } from "../src/realtime/events.js";
 
 const CONN = "11111111-1111-4111-8111-111111111111";
@@ -165,6 +165,35 @@ describe("Arrow Duel games", () => {
     expect(await d.games.current("a", CONN)).toMatchObject({ state: "playing" });
     d.advance(GAME.lastArrowMs);
     expect(await d.games.current("a", CONN)).toMatchObject({ state: "over", endReason: "arrows", winner: null });
+  });
+
+  it("a won duel draws a party, date, gift or nothing, a quarter each; nothing adds no bucket item", async () => {
+    // The default draw covers all four, about evenly.
+    const { games } = setup();
+    const counts = new Map<string, number>();
+    for (let i = 0; i < 4000; i++) {
+      const d = games.drawTreat();
+      counts.set(d, (counts.get(d) ?? 0) + 1);
+    }
+    expect([...counts.keys()].sort()).toEqual([...TREAT_DRAWS].sort());
+    for (const n of counts.values()) expect(n).toBeGreaterThan(800);
+
+    const awarded: string[] = [];
+    for (const draw of ["empty", "gift"] as const) {
+      const p = await playing();
+      p.games.onTreat = async (_c, _w, _l, kind) => {
+        awarded.push(kind);
+      };
+      p.games.drawTreat = () => draw;
+      let view = await p.games.current("a", CONN);
+      for (let seq = 1; view!.state === "playing"; seq++) {
+        await p.games.shot("a", p.id, { seq, vx: 10, vy: 5 });
+        view = await p.games.hit("a", p.id, { seq, part: "head" });
+        p.advance(GAME.minShotGapMs);
+      }
+      expect(view).toMatchObject({ state: "over", winner: "you", treat: draw });
+    }
+    expect(awarded).toEqual(["gift"]);
   });
 
   it("leaving hands the win to the other person; declining or withdrawing an invite has no winner", async () => {
