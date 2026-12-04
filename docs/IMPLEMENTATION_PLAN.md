@@ -486,12 +486,33 @@ the deployed system.
   work and heat on every frame. **Requires verification:** what ML Kit sends to Google (Google's ML Kit pages could
   not be reached from the build environment) — this is the app's first ML Kit library.
 - **Audio-only fallback** (`LiveKitMediaSession`): when LiveKit rates this phone's connection POOR or LOST for 15 s
-  in a video call, its camera is turned off and the other person's video is no longer received
-  (`RemoteTrackPublication.setEnabled(false)`); the voice goes on. A notice "Weak network: video paused" with
+  in a video call, its camera is turned off and the other person's video is no longer received (the
+  call screen hides it, and with adaptive stream a hidden view stops the server sending it;
+  `RemoteTrackPublication.setEnabled` is ignored on adaptive-stream tracks, LiveKit Android v2.29.1 source); the voice
+  goes on. Since the next change the trigger is the call's own statistics (below), LiveKit's rating only without them. A notice "Weak network: video paused" with
   "Turn video on" is shown. GOOD/EXCELLENT for 20 s brings the video back on its own; tapping the button (or turning
   the camera on) brings it back at once and stops the automatic pause for the rest of that call. Either phone's
   paused or turned-off camera now shows the avatar instead of a frozen frame.
 - Status: **CI build/tests only; needs a two-phone call (blur on a mid-range phone; a weak network) to confirm.**
+
+## Video call: smooth on a weak network (owner 2026-12-04, plan steps A1, B2, B3, B5)
+
+- **Measure (A1):** tapping the resolution in the call header opens network details from the last 2 s: in/out as
+  good/fair/poor, packets lost each way (out: the server's receiver report, `remote-inbound-rtp.fractionLost`), round
+  trip and jitter, how often and how long the received video stopped (`freezeCount`, `totalFreezesDuration`), and the
+  route (UDP or TCP, direct or relay), plus what the call is doing about it. The signal dot now follows the last 2 s,
+  not the whole call's loss.
+- **Faster reaction (B3):** `domain/call/LinkPolicy.kt` reads each 2 s interval (`readLink`) and decides
+  (`LinkPolicy`, unit-tested): two weak samples (≈4 s) lower things, a run of 10 good samples (20 s) raises them one
+  step. It now drives the 360p send fallback and the audio-only fallback (≈14 s very weak); LiveKit's connection
+  rating is used only while no statistics come in. Thresholds are first guesses to tune from real calls.
+- **Hold one layer (B2):** on a weak download the other person's video is held at 360p, then 180p, by reporting at
+  most that height for the video view to the server (adaptive stream; livekit-server v1.13.7 picks the layer by height,
+  `MediaTrackReceiver.GetQualityForDimension`). It comes back one step after 20 s good, so the picture does not jump
+  between sizes. **Requires verification** on a real call that the server follows the reported size this way.
+- **Less load (B5):** blur and night mode pause for at least a minute when WebRTC reports the encoder CPU-limited for
+  ≈6 s, or while the phone is severely hot; phones with little memory (Android Go or under 3 GB) send at most 540p.
+- Status: **CI build/tests only; needs a two-phone call on a weak network to confirm.**
 
 ## Next task
 

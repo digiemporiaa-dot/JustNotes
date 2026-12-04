@@ -47,6 +47,8 @@ import android.view.accessibility.AccessibilityManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.expandVertically
 import androidx.activity.compose.BackHandler
 import app.vaultchat.platform.call.CallForegroundService
 import app.vaultchat.platform.push.Push
@@ -123,6 +125,8 @@ import app.vaultchat.platform.call.AudioOutput
 import app.vaultchat.domain.connection.ConnResult
 import app.vaultchat.VaultChatApplication
 import app.vaultchat.domain.call.StatsSample
+import app.vaultchat.domain.call.LinkLevel
+import app.vaultchat.domain.call.LinkReading
 import app.vaultchat.BuildConfig
 import app.vaultchat.domain.call.CallEndReason
 import app.vaultchat.domain.call.CallKind
@@ -167,6 +171,12 @@ fun CallScreen(
     // Audio-only fallback (owner 2026-12-04): on a long weak connection the video pauses and the voice goes on.
     val audioOnly by viewModel.media.audioOnly.collectAsStateWithLifecycle()
     val remoteCameraOff by viewModel.media.remoteCameraOff.collectAsStateWithLifecycle()
+    // Smooth video on a weak network (owner 2026-12-04): the connection read every 2 s and what the call does about it.
+    val link by viewModel.controller.link.collectAsStateWithLifecycle()
+    val receiveCap by viewModel.media.receiveCap.collectAsStateWithLifecycle()
+    val effectsPaused by viewModel.media.effectsPaused.collectAsStateWithLifecycle()
+    val sendingSmall = viewModel.controller.linkAdvice.collectAsStateWithLifecycle().value.sendSmall
+    var showNetwork by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     CallHaptics(phase = state.phase, micOn = state.micOn, cameraOn = state.cameraOn)
     // Light in a video call (owner, 2026-11-21): on the back camera the phone's torch; on the front camera a
@@ -393,7 +403,7 @@ fun CallScreen(
                 if (selfIsBig) {
                     VideoView(room, localVideo, mirror = localFront, modifier = zoomedView)
                 } else if (showVideo) {
-                    VideoView(room, remoteVideo, mirror = false, modifier = zoomedView)
+                    VideoView(room, remoteVideo, mirror = false, modifier = zoomedView, maxHeight = receiveCap)
                 }
                 if (showVideo) {
                     Box(
@@ -451,7 +461,7 @@ fun CallScreen(
                                 .safeDrawingPadding()
                                 .padding(end = 16.dp, bottom = 112.dp)
                                 .offset { IntOffset(pipOffset.x.roundToInt(), pipOffset.y.roundToInt()) },
-                            content = { VideoView(room, smallTrack, mirror = !selfIsBig && localFront, modifier = Modifier.fillMaxSize()) },
+                            content = { VideoView(room, smallTrack, mirror = !selfIsBig && localFront, modifier = Modifier.fillMaxSize(), maxHeight = if (selfIsBig) receiveCap else null) },
                             onDrag = { drag ->
                                 pipOffset = Offset(
                                     (pipOffset.x + drag.x).coerceIn(-maxPipX, 0f),
@@ -474,7 +484,7 @@ fun CallScreen(
                             .size(width = 112.dp, height = 160.dp)
                             .clip(RoundedCornerShape(12.dp)),
                     ) {
-                        VideoView(room, smallTrack, mirror = !selfIsBig && localFront, modifier = Modifier.fillMaxSize())
+                        VideoView(room, smallTrack, mirror = !selfIsBig && localFront, modifier = Modifier.fillMaxSize(), maxHeight = if (selfIsBig) receiveCap else null)
                         // A transparent layer on top takes the taps and drags (the video view itself does not).
                         Box(
                             modifier = Modifier
@@ -607,7 +617,7 @@ fun CallScreen(
                     AnimatedVisibility(visible = controlsVisible, enter = fadeIn(), exit = fadeOut()) {
                         Column(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
                             val phase = phaseText(state.phase, state.endReason, incoming)
-                            val quality = qualityLevel(liveStats)
+                            val quality = linkLevel(link) ?: qualityLevel(liveStats)
                             RefHeader(
                                 name = state.peerUsername.ifEmpty { "…" },
                                 status = when {
@@ -621,7 +631,18 @@ fun CallScreen(
                                 onChat = onOpenChat?.takeIf { state.phase in setOf(CallPhase.ACTIVE, CallPhase.RECONNECTING, CallPhase.CONNECTING) },
                                 resolution = resolutionText(liveStats),
                                 quality = quality,
+                                onResolution = { showNetwork = !showNetwork },
                             )
+                            AnimatedVisibility(visible = showNetwork && liveStats != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                                NetworkDetails(
+                                    stats = liveStats,
+                                    link = link,
+                                    receiveCap = receiveCap,
+                                    sendingSmall = sendingSmall,
+                                    effectsPaused = effectsPaused,
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                )
+                            }
                             if (peerMuted) {
                                 MutedPill(stringResource(R.string.call_peer_muted, state.peerUsername), Modifier.align(Alignment.CenterHorizontally))
                             }
@@ -702,7 +723,7 @@ fun CallScreen(
                     )
                     // Connection quality from the call's real statistics (round-trip time and packet loss);
                     // nothing is shown until the first sample, and nothing is estimated.
-                    val quality = if (state.phase == CallPhase.ACTIVE || state.phase == CallPhase.RECONNECTING) qualityLevel(liveStats) else null
+                    val quality = if (state.phase == CallPhase.ACTIVE || state.phase == CallPhase.RECONNECTING) linkLevel(link) ?: qualityLevel(liveStats) else null
                     if (quality != null) {
                         Spacer(Modifier.height(6.dp))
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -855,6 +876,8 @@ private fun RefHeader(
     resolution: String?,
     quality: Int?,
     onChat: (() -> Unit)? = null,
+    /** Tapping the resolution opens the network details (owner 2026-12-04). */
+    onResolution: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 12.dp),
@@ -914,6 +937,7 @@ private fun RefHeader(
                     .clip(RoundedCornerShape(50))
                     .background(RefContainer.copy(alpha = 0.9f))
                     .border(1.dp, RefOutlineVariant, RoundedCornerShape(50))
+                    .then(if (onResolution != null) Modifier.clickable(role = Role.Button, onClickLabel = stringResource(R.string.call_network_details), onClick = onResolution) else Modifier)
                     .padding(horizontal = 8.dp, vertical = 4.dp),
             ) {
                 val dot = when (quality) {
@@ -1151,6 +1175,71 @@ private fun qualityLevel(s: StatsSample?): Int? {
         r < 350 && loss < 0.06 -> 2
         else -> 1
     }
+}
+
+/** Signal bars from the last 2 s (the worse of receiving and sending): 3 good, 2 shaky, 1 weak. */
+private fun linkLevel(r: LinkReading?): Int? {
+    if (r == null) return null
+    return 3 - maxOf(r.down.ordinal, r.up.ordinal)
+}
+
+/**
+ * The call's network, measured (owner 2026-12-04: "pehle naapna"): what is lost each way, the delay and its spread,
+ * how often the picture stopped, the route (UDP or the slower TCP; direct or through a relay), and what the call is
+ * doing about it. Opens from the resolution in the header.
+ */
+@Composable
+private fun NetworkDetails(
+    stats: StatsSample?,
+    link: LinkReading?,
+    receiveCap: Int?,
+    sendingSmall: Boolean,
+    effectsPaused: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    fun pct(v: Double?) = v?.let { String.format(java.util.Locale.US, "%.1f%%", it) } ?: "–"
+    fun ms(v: Double?) = v?.let { "${it.roundToInt()} ms" } ?: "–"
+    val lines = mutableListOf<String>()
+    if (link != null) {
+        lines += stringResource(R.string.call_net_receiving, stringResource(levelLabel(link.down))) + " · " +
+            stringResource(R.string.call_net_sending, stringResource(levelLabel(link.up)))
+        lines += stringResource(R.string.call_net_loss, pct(link.lossInPct), pct(link.lossOutPct))
+        lines += stringResource(R.string.call_net_delay, ms(link.rttMs), ms(link.jitterMs))
+    }
+    if (stats != null) {
+        lines += stringResource(R.string.call_net_freezes, stats.freezeCount.toInt(), String.format(java.util.Locale.US, "%.1f", stats.freezeSec))
+        val protocol = stats.protocol?.uppercase() ?: "–"
+        val route = when (stats.candidateType) {
+            null -> null
+            "relay" -> stringResource(R.string.call_net_route_relay, protocol)
+            else -> stringResource(R.string.call_net_route_direct, protocol)
+        }
+        val tcp = stringResource(R.string.call_net_tcp_slow)
+        if (route != null) lines += if (stats.protocol == "tcp") "$route · $tcp" else route
+    }
+    if (receiveCap != null) lines += stringResource(R.string.call_net_receive_capped, receiveCap)
+    if (sendingSmall) lines += stringResource(R.string.call_net_send_small)
+    if (effectsPaused) lines += stringResource(R.string.call_net_effects_paused)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(RefContainer.copy(alpha = 0.92f))
+            .border(1.dp, RefOutlineVariant, RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        lines.forEach {
+            Text(it, color = RefOnSurface, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp)
+        }
+    }
+}
+
+private fun levelLabel(level: LinkLevel): Int = when (level) {
+    LinkLevel.GOOD -> R.string.call_quality_good
+    LinkLevel.SHAKY -> R.string.call_quality_fair
+    LinkLevel.BAD -> R.string.call_quality_poor
 }
 
 private fun qualityLabel(level: Int): Int = when (level) {

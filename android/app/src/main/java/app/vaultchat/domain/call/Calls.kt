@@ -108,6 +108,12 @@ interface MediaSession {
     /** Releases camera, microphone and the connection. Safe to call more than once. */
     fun disconnect()
 
+    /**
+     * Acts on the latest [LinkAdvice] (owner 2026-12-04: smooth video on a weak network), every 2 s in a video call;
+     * only changes matter. A no-op where unsupported (e.g. the test fake).
+     */
+    fun applyLink(advice: LinkAdvice) = Unit
+
     /** Current WebRTC statistics, or null when unavailable (not connected, or the SDK failed). */
     suspend fun stats(): StatsSample? = null
 }

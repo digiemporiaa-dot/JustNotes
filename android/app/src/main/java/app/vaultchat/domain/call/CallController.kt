@@ -105,6 +105,17 @@ class CallController(
     /** The latest statistics sample, for the debug overlay used in testing (docs/08 §11). */
     val liveStats: StateFlow<StatsSample?> = _liveStats.asStateFlow()
 
+    private val _link = MutableStateFlow<LinkReading?>(null)
+
+    /** The connection over the last 2 s (owner 2026-12-04: shown in the call's network details). */
+    val link: StateFlow<LinkReading?> = _link.asStateFlow()
+
+    private val _linkAdvice = MutableStateFlow(LinkAdvice())
+
+    /** What the call currently does about the connection (smaller received video, 360p sent, paused effects). */
+    val linkAdvice: StateFlow<LinkAdvice> = _linkAdvice.asStateFlow()
+    private val linkPolicy = LinkPolicy()
+
     private var poller: Job? = null
     private var mediaEvents: Job? = null
     private var watchdog: Job? = null
@@ -405,6 +416,14 @@ class CallController(
                     val raw = it.copy(atMs = nowMs())
                     val prev = recent.lastOrNull()
                     val sample = raw.copy(videoLatencyMs = estimateVideoLatencyMs(prev, raw), videoKbps = videoKbps(prev, raw))
+                    val reading = readLink(prev, sample)
+                    _link.value = reading
+                    // Video calls only: the policy lowers or pauses video; a voice call has nothing to lower.
+                    if (_state.value.kind == CallKind.VIDEO && prev != null) {
+                        val advice = linkPolicy.update(reading, sample.atMs)
+                        _linkAdvice.value = advice
+                        media.applyLink(advice)
+                    }
                     stats.add(sample)
                     _liveStats.value = sample
                     recent.addLast(sample)

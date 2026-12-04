@@ -38,6 +38,10 @@ data class StatsSample(
     val videoBytesReceived: Long = 0,
     /** Bitrate of the received video since the last sample, kilobits per second (see [videoKbps]); set by the caller. */
     val videoKbps: Double? = null,
+    /** Sent packets lost on the way to the server, % (the server's latest receiver report, worst of audio/video). */
+    val sendLossPct: Double? = null,
+    /** Total time the received video stood still, seconds (cumulative). */
+    val freezeSec: Double = 0.0,
 )
 
 /**
@@ -112,6 +116,8 @@ object WebRtcStats {
             videoBufferDelaySec = inVideo?.num("jitterBufferDelay"),
             videoBufferFrames = inVideo?.long("jitterBufferEmittedCount") ?: 0,
             videoBytesReceived = inVideo?.long("bytesReceived") ?: 0,
+            sendLossPct = publisher.filter { it.type == "remote-inbound-rtp" }.mapNotNull { it.num("fractionLost") }.maxOrNull()?.times(100),
+            freezeSec = inbound.sumOf { it.num("totalFreezesDuration") ?: 0.0 },
         )
     }
 

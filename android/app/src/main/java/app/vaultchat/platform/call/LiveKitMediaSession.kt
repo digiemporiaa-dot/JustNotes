@@ -6,6 +6,8 @@ import android.hardware.camera2.CameraManager
 import android.os.PowerManager
 import android.util.Size
 import app.vaultchat.domain.call.CaptureQuality
+import app.vaultchat.domain.call.LinkAdvice
+import app.vaultchat.domain.call.ReceiveCap
 import app.vaultchat.domain.call.VideoQualityPolicy
 import io.livekit.android.room.track.CameraPosition
 import io.livekit.android.room.track.DataPublishReliability
@@ -38,7 +40,6 @@ import io.livekit.android.room.Room
 import io.livekit.android.room.track.LocalVideoTrack
 import io.livekit.android.room.track.Track
 import io.livekit.android.room.track.VideoTrack
-import io.livekit.android.room.track.RemoteTrackPublication
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -167,7 +168,56 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
     @Volatile private var zoom = 1f
 
     /** Every camera track gets the zoom processor, so the zoom survives flips and size changes. */
-    private fun zoomProcessor() = ZoomVideoProcessor(level = { zoom }, night = { nightVideo }, blur = { if (blurOn) blurrer else null })
+    private fun zoomProcessor() = ZoomVideoProcessor(
+        level = { zoom },
+        night = { nightVideo && !effectsHeld },
+        blur = { if (blurOn && !effectsHeld) blurrer else null },
+    )
+
+    // ---- Smooth video on a weak network (owner 2026-12-04), driven by CallController's LinkPolicy ----------------
+
+    private val power: PowerManager? = appContext.getSystemService(PowerManager::class.java)
+
+    /** Blur and night mode held back because the phone cannot encode in time, or is hot. */
+    @Volatile private var effectsHeld = false
+    private val _effectsPaused = MutableStateFlow(false)
+    val effectsPaused: StateFlow<Boolean> = _effectsPaused.asStateFlow()
+
+    private val _receiveCap = MutableStateFlow<Int?>(null)
+
+    /**
+     * The tallest received video this phone asks the server for, px (360 or 180), or null for no limit. With
+     * adaptive stream the server picks the other person's simulcast layer from the size of the view showing it (it
+     * compares heights; livekit-server v1.13.7 MediaTrackReceiver.GetQualityForDimension), so the call screen reports
+     * at most this height for the view. LiveKit's setVideoQuality does nothing on adaptive-stream tracks.
+     */
+    val receiveCap: StateFlow<Int?> = _receiveCap.asStateFlow()
+
+    /** When the stats last advised; while recent, LiveKit's slower rating does not change the sent size. */
+    @Volatile private var lastAdviceAtMs = 0L
+
+    private fun statsDriving(): Boolean = android.os.SystemClock.elapsedRealtime() - lastAdviceAtMs < 10_000
+
+    override fun applyLink(advice: LinkAdvice) {
+        if (released) return
+        lastAdviceAtMs = android.os.SystemClock.elapsedRealtime()
+        _receiveCap.value = when (advice.receiveCap) {
+            ReceiveCap.NONE -> null
+            ReceiveCap.MEDIUM -> 360
+            ReceiveCap.LOW -> 180
+        }
+        val hot = (power?.currentThermalStatus ?: 0) >= PowerManager.THERMAL_STATUS_SEVERE
+        effectsHeld = advice.effectsPaused || hot
+        _effectsPaused.value = effectsHeld && (blurOn || nightVideo)
+        if (!userPicked && advice.sendSmall != slowNetwork) {
+            slowJob?.cancel()
+            retarget(slow = advice.sendSmall, afterMs = 0)
+        }
+        if (isVideoCall && autoAudioOnly && advice.audioOnly != _audioOnly.value) {
+            audioOnlyJob?.cancel()
+            scope.launch { setAudioOnly(advice.audioOnly) }
+        }
+    }
 
     /** Background blur of the sent video (owner 2026-12-04); read by [ZoomVideoProcessor] on every frame. */
     @Volatile private var blurOn = false
@@ -248,11 +298,9 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
         } catch (_: Throwable) {
             // The camera could not change; the call goes on.
         }
-        remoteCameraPublication()?.let { runCatching { it.setEnabled(!on) } }
+        // The other person's video stops coming too: the call screen hides it, and with adaptive stream a hidden view
+        // tells the server to stop sending it (RemoteTrackPublication.setEnabled is ignored on such tracks).
     }
-
-    private fun remoteCameraPublication(): RemoteTrackPublication? =
-        room.remoteParticipants.values.firstOrNull()?.getTrackPublication(Track.Source.CAMERA) as? RemoteTrackPublication
 
     private fun updateRemoteCamera() {
         val camera = room.remoteParticipants.values.firstOrNull()?.getTrackPublication(Track.Source.CAMERA)
@@ -330,8 +378,6 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
                     is RoomEvent.TrackSubscribed -> (e.track as? VideoTrack)?.let {
                         remoteVideoGone?.cancel()
                         _remoteVideo.value = it
-                        // A new camera track of the other phone while the video is paused here: keep it paused.
-                        if (_audioOnly.value) (e.publication as? RemoteTrackPublication)?.let { p -> runCatching { p.setEnabled(false) } }
                         updateRemoteCamera()
                     }
                     // A flip or a size change on the other phone replaces its camera track: the old one goes, the new
@@ -355,8 +401,11 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
                     is RoomEvent.ConnectionQualityChanged ->
                         if (e.participant == room.localParticipant) {
                             val q = e.quality.name
-                            followForAudioOnly(poor = q == "POOR" || q == "LOST", good = q == "GOOD" || q == "EXCELLENT")
-                            onLocalConnectionQuality(q)
+                            // LiveKit's rating (a few seconds late) only while no call statistics come in.
+                            if (!statsDriving()) {
+                                followForAudioOnly(poor = q == "POOR" || q == "LOST", good = q == "GOOD" || q == "EXCELLENT")
+                                onLocalConnectionQuality(q)
+                            }
                         }
                     is RoomEvent.Reconnecting -> _events.emit(MediaEvent.Reconnecting)
                     is RoomEvent.Reconnected -> _events.emit(MediaEvent.Reconnected)
@@ -850,6 +899,10 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
         autoAudioOnly = true
         isVideoCall = false
         blurOn = false
+        effectsHeld = false
+        _effectsPaused.value = false
+        _receiveCap.value = null
+        lastAdviceAtMs = 0L
         blurrer?.close()
         blurrer = null
         scope.cancel()
@@ -940,7 +993,15 @@ private fun chooseQuality(context: Context): CaptureQuality {
     } catch (_: Exception) {
         false
     }
-    return VideoQualityPolicy.choose(supports1080p30, power?.currentThermalStatus ?: 0, power?.isPowerSaveMode == true)
+    // Little memory (Android Go, or under 3 GB): 540p at most, so every frame is encoded in time (owner 2026-12-04).
+    val lowEnd = try {
+        val am = context.getSystemService(android.app.ActivityManager::class.java)
+        val info = android.app.ActivityManager.MemoryInfo().also { am?.getMemoryInfo(it) }
+        am?.isLowRamDevice == true || (info.totalMem in 1 until 3_000_000_000L)
+    } catch (_: Exception) {
+        false
+    }
+    return VideoQualityPolicy.choose(supports1080p30, power?.currentThermalStatus ?: 0, power?.isPowerSaveMode == true, lowEnd)
 }
 
 /**
