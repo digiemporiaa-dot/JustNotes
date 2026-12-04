@@ -492,6 +492,8 @@ the deployed system.
   the camera on) brings it back at once and stops the automatic pause for the rest of that call. Either phone's
   paused or turned-off camera now shows the avatar instead of a frozen frame.
 - Status: **CI build/tests only; needs a two-phone call (blur on a mid-range phone; a weak network) to confirm.**
+- Same day (owner): an empty chat shows the person's chosen built-in avatar (D-32) big in the middle, with their
+  name, instead of only their initial; it goes once the first message is there. Status: **CI only.**
 
 ## Next task
 
