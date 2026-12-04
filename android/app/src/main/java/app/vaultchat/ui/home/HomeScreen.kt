@@ -134,7 +134,8 @@ fun HomeScreen(
     /** The camera button on a chat row: a snap for that person. */
     onSnapTo: (Connection) -> Unit = {},
     /** The Map tab: connected people's latest locations (D-06 as widened 2026-11-19). */
-    onOpenMap: () -> Unit = {},
+    /** How many chats have something new, for the red count on the bar's Chat tab. */
+    onChatBadge: (Int) -> Unit = {},
     /** The user's own password change (owner 2026-11-23), from the avatar sheet. */
     onChangePassword: () -> Unit = {},
 ) {
@@ -225,13 +226,10 @@ fun HomeScreen(
                     ChatList(state.visibleChats, onChat, onSnap = onSnapTo, listState = listState, modifier = Modifier.fillMaxSize())
                 }
             }
-            VaultBottomBar(
-                selected = BottomTab.CHAT,
-                onChat = {},
-                onCamera = onOpenCamera,
-                onMap = onOpenMap,
-                chatBadge = state.chats.count { it.unreadCount > 0 || it.pendingSnaps > 0 },
-            )
+            // The bar itself is drawn over the tab screens by the NavHost, so it stays still between tabs.
+            val badge = state.chats.count { it.unreadCount > 0 || it.pendingSnaps > 0 }
+            LaunchedEffect(badge) { onChatBadge(badge) }
+            BottomBarSpace()
         }
     }
 }

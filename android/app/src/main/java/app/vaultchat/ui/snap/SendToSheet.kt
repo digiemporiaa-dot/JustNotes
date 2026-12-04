@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -84,7 +86,7 @@ internal fun SendToSheet(people: List<Connection>, preselect: String?, onSend: (
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(modifier = Modifier.fillMaxSize()) {
-                Column(modifier = Modifier.fillMaxSize()) {
+                Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
                     TopBar(query = query, onQuery = { query = it }, onClose = onDismiss)
                     if (people.isEmpty()) {
                         Text(
@@ -298,6 +300,8 @@ private fun SendBar(names: String, count: Int, onSend: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .background(SnapStyle.Accent)
+            // Above the phone's own navigation buttons (owner 2026-12-04: the send button went under them).
+            .navigationBarsPadding()
             .clickable(role = Role.Button, onClickLabel = label, onClick = onSend)
             .padding(start = 18.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
     ) {

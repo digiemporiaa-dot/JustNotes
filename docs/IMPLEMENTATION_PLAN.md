@@ -445,6 +445,9 @@ the deployed system.
   - Bottom bar (owner 2026-12-04, after a reference screenshot): a floating dark-green pill (VaultGreen.Deep) with
     icon + label tabs; the open tab is a raised light-green (Sage) circle with its icon, in place of the reference's
     orange circle.
+  - Same day (owner: "bar still ho, bs inner circle switch hua ho", with a smooth switch): the bar is drawn once over
+    the Chat and Map screens by the NavHost and no longer slides with them; one circle springs to the opened tab, and
+    Chat ↔ Map glide a little and fade under it. The snap "Send to" bar now sits above the phone's navigation buttons.
 
 ## Video call: camera going off and on (owner 2026-12-04, screen video of a call)
 

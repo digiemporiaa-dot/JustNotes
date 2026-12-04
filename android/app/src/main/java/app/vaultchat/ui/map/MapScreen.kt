@@ -95,8 +95,7 @@ import app.vaultchat.data.location.FriendsMapDto
 import app.vaultchat.data.location.LocationApi
 import app.vaultchat.data.network.ApiResult
 import app.vaultchat.ui.components.AppIcons
-import app.vaultchat.ui.home.BottomTab
-import app.vaultchat.ui.home.VaultBottomBar
+import app.vaultchat.ui.home.BottomBarSpace
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -145,8 +144,6 @@ private val PersonColors = listOf(
 @Composable
 fun MapScreen(
     api: LocationApi,
-    onChat: () -> Unit,
-    onCamera: () -> Unit,
     onOpenChat: (connectionId: String) -> Unit = {},
     onCallPerson: (connectionId: String, username: String, video: Boolean) -> Unit = { _, _, _ -> },
 ) {
@@ -187,7 +184,8 @@ fun MapScreen(
                     modifier = Modifier.align(Alignment.TopEnd).padding(14.dp).staggeredAppear(0),
                 )
             }
-            VaultBottomBar(selected = BottomTab.MAP, onChat = onChat, onCamera = onCamera, onMap = {})
+            // The bar itself is drawn over the tab screens by the NavHost, so it stays still between tabs.
+            BottomBarSpace()
         }
     }
 }
