@@ -88,6 +88,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import app.vaultchat.ui.theme.Motion
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -105,6 +107,8 @@ import androidx.compose.ui.graphics.Color
 import app.vaultchat.ui.theme.VaultGreen
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import android.os.Build
+import android.view.HapticFeedbackConstants
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -161,6 +165,7 @@ fun CallScreen(
     val localFront by viewModel.media.localFront.collectAsStateWithLifecycle()
     val liveStats by viewModel.controller.liveStats.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    CallHaptics(phase = state.phase, micOn = state.micOn, cameraOn = state.cameraOn)
     // Light in a video call (owner, 2026-11-21): on the back camera the phone's torch; on the front camera a
     // warm white glow around the screen at full brightness, which lights the face.
     var light by rememberSaveable { mutableStateOf(false) }
@@ -399,16 +404,25 @@ fun CallScreen(
                     else -> null
                 }
                 if (videoLayout) {
-                    // Darker at the top and bottom so the header and controls read over any picture.
-                    Box(
-                        Modifier.fillMaxSize().background(
-                            Brush.verticalGradient(
-                                0f to RefSurface.copy(alpha = 0.7f),
-                                0.5f to Color.Transparent,
-                                1f to RefSurface.copy(alpha = 0.85f),
-                            ),
-                        ),
-                    )
+                    // Darker at the top and bottom so the header and controls read over any picture, only while they are
+                    // shown and only at the very edges (owner 2026-12-04: the shade stayed over the video all the time and
+                    // reached its middle); it fades away with the controls, leaving the picture clear.
+                    val shade by animateFloatAsState(if (controlsVisible) 1f else 0f, tween(Motion.MEDIUM), label = "videoShade")
+                    if (shade > 0f) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = shade }
+                                .background(
+                                    Brush.verticalGradient(
+                                        0f to RefSurface.copy(alpha = 0.55f),
+                                        0.16f to Color.Transparent,
+                                        0.78f to Color.Transparent,
+                                        1f to RefSurface.copy(alpha = 0.7f),
+                                    ),
+                                ),
+                        )
+                    }
                     if (!showVideo) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             CallAvatar(state.peerUsername.ifEmpty { "?" }, pulsing = state.phase != CallPhase.ACTIVE)
@@ -779,15 +793,19 @@ private val RefSuccess = VaultGreen.Sage
 private val RefWarning = Color(0xFFE0A33A)
 
 /**
- * "720p · 30 fps · 85 ms" of the video being received, from the call statistics; null until known. The last part is
+ * "720p · 30 fps · 85 ms · 2.1 Mbps" of the video being received, from the call statistics; null until known. The ms part is
  * the video's estimated delay (owner 2026-12-04), see estimateVideoLatencyMs.
  */
 private fun resolutionText(s: StatsSample?): String? {
     val h = s?.recvHeight ?: return null
     val fps = s.recvFps
     val base = if (fps != null) "${h}p · ${fps.roundToInt()} fps" else "${h}p"
-    val latency = s.videoLatencyMs ?: return base
-    return "$base · ${latency.roundToInt()} ms"
+    val latency = s.videoLatencyMs?.let { " · ${it.roundToInt()} ms" }.orEmpty()
+    // The received video's real bitrate (owner 2026-12-04): "2.1 Mbps", or "850 kbps" below 1 Mbps.
+    val rate = s.videoKbps?.let { kbps ->
+        if (kbps >= 1000) " · ${String.format(java.util.Locale.US, "%.1f", kbps / 1000)} Mbps" else " · ${kbps.roundToInt()} kbps"
+    }.orEmpty()
+    return base + latency + rate
 }
 
 /** Header: minimise, the other person's name with the time and connection, and the live resolution. */
@@ -1487,3 +1505,32 @@ private fun AudioOutputDialog(outputs: AudioOutputs, onPick: (AudioOutput) -> Un
     )
 }
 
+/**
+ * A light vibration when the call connects, when the microphone or camera is turned on or off, and when the call ends
+ * (owner 2026-12-04: premium feel). Follows the phone's own "touch feedback" setting, so it is silent when that is off.
+ * Nothing on the first screen: only changes vibrate.
+ */
+@Composable
+private fun CallHaptics(phase: CallPhase, micOn: Boolean, cameraOn: Boolean) {
+    val view = LocalView.current
+    val confirm = if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.CONTEXT_CLICK
+    val reject = if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS
+    var lastPhase by remember { mutableStateOf(phase) }
+    LaunchedEffect(phase) {
+        if (phase != lastPhase) {
+            when (phase) {
+                CallPhase.ACTIVE -> if (lastPhase != CallPhase.RECONNECTING) view.performHapticFeedback(confirm)
+                CallPhase.ENDED -> view.performHapticFeedback(reject)
+                else -> Unit
+            }
+            lastPhase = phase
+        }
+    }
+    var lastMic by remember { mutableStateOf(micOn) }
+    var lastCamera by remember { mutableStateOf(cameraOn) }
+    LaunchedEffect(micOn, cameraOn) {
+        if (micOn != lastMic || cameraOn != lastCamera) view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        lastMic = micOn
+        lastCamera = cameraOn
+    }
+}

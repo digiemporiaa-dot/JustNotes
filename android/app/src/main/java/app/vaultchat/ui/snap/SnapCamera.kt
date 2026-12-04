@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import app.vaultchat.ui.components.pressScale
 import app.vaultchat.ui.components.staggeredAppear
 import app.vaultchat.ui.permissions.openAppSettings
@@ -360,12 +361,13 @@ fun SnapCameraScreen(
                         Text("①", color = if (viewOnce) VaultGreen.Deepest else Color.White, fontWeight = FontWeight.Bold)
                         Text(stringResource(R.string.snap_view_once), color = if (viewOnce) VaultGreen.Deepest else Color.White, fontWeight = FontWeight.SemiBold)
                     }
+                    // Retake, Save and Send side by side, all the same width (owner 2026-12-04).
                     Row(
-                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().safeDrawingPadding().padding(20.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().safeDrawingPadding().padding(horizontal = 16.dp, vertical = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        CameraPillButton(stringResource(R.string.snap_retake), enabled = !sending, onClick = ::discard)
+                        CameraPillButton(stringResource(R.string.snap_retake), enabled = !sending, onClick = ::discard, modifier = Modifier.weight(1f))
                         // Save your own photo or video to the phone (owner, 2026-11-20). Received snaps have no Save, and
                         // one picked from the gallery is already there.
                         val savedText = stringResource(R.string.snap_saved)
@@ -374,6 +376,7 @@ fun SnapCameraScreen(
                             label = stringResource(R.string.snap_save),
                             icon = AppIcons.Download,
                             enabled = !sending && !saving,
+                            modifier = Modifier.weight(1f),
                             onClick = {
                                 val item = taken ?: return@CameraPillButton
                                 saving = true
@@ -390,11 +393,12 @@ fun SnapCameraScreen(
                             },
                         )
                         CameraPillButton(
-                            label = stringResource(R.string.snap_send_to),
+                            label = stringResource(R.string.snap_send),
                             icon = AppIcons.ArrowUpward,
                             primary = true,
                             busy = sending,
                             enabled = !sending,
+                            modifier = Modifier.weight(1f),
                             onClick = { picking = true },
                         )
                     }
@@ -997,27 +1001,29 @@ private fun CameraPillButton(
     primary: Boolean = false,
     enabled: Boolean = true,
     busy: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(50)
     val content = if (primary) VaultGreen.Deepest else Color.White
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        modifier = modifier
             .heightIn(min = 48.dp)
             .pressScale(interaction, 0.94f)
             .then(if (primary) Modifier.clip(shape).background(VaultGreen.Sage) else Modifier.cameraChip(shape, on = false))
             .clickable(interactionSource = interaction, indication = ripple(), enabled = enabled, role = Role.Button, onClick = onClick)
             .graphicsLayer { alpha = if (enabled || busy) 1f else 0.5f }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 12.dp),
     ) {
         if (busy) {
             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = content)
         } else if (icon != null) {
             Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(18.dp))
         }
-        Text(label, color = content, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        // One line always (owner 2026-12-04: "Send to…" broke onto two lines and the buttons sat up and down).
+        Text(label, color = content, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
     }
 }
 

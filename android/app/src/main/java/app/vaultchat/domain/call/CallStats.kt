@@ -34,7 +34,24 @@ data class StatsSample(
     val videoBufferFrames: Long = 0,
     /** Estimated delay of the received video, ms (see [estimateVideoLatencyMs]); set by the caller from two samples. */
     val videoLatencyMs: Double? = null,
+    /** Bytes of the received video only (cumulative), for its bitrate. */
+    val videoBytesReceived: Long = 0,
+    /** Bitrate of the received video since the last sample, kilobits per second (see [videoKbps]); set by the caller. */
+    val videoKbps: Double? = null,
 )
+
+/**
+ * The received video's bitrate between two samples, kbit/s (owner 2026-12-04: show the call's real bitrate, to see
+ * whether it reaches its ceiling). Null without an earlier sample, when no time passed, or when the counter went back
+ * (a new video track).
+ */
+fun videoKbps(prev: StatsSample?, now: StatsSample): Double? {
+    if (prev == null) return null
+    val ms = now.atMs - prev.atMs
+    val bytes = now.videoBytesReceived - prev.videoBytesReceived
+    if (ms <= 0 || bytes < 0) return null
+    return bytes * 8.0 / ms
+}
 
 /**
  * About how late the received video is (owner 2026-12-04: show the video's latency next to its quality): half this
@@ -94,6 +111,7 @@ object WebRtcStats {
             availableOutgoingBitrate = pairs.firstNotNullOfOrNull { it.num("availableOutgoingBitrate") },
             videoBufferDelaySec = inVideo?.num("jitterBufferDelay"),
             videoBufferFrames = inVideo?.long("jitterBufferEmittedCount") ?: 0,
+            videoBytesReceived = inVideo?.long("bytesReceived") ?: 0,
         )
     }
 

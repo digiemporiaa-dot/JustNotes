@@ -5,6 +5,7 @@ import app.vaultchat.domain.call.RawStat
 import app.vaultchat.domain.call.StatsSample
 import app.vaultchat.domain.call.WebRtcStats
 import app.vaultchat.domain.call.estimateVideoLatencyMs
+import app.vaultchat.domain.call.videoKbps
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -82,5 +83,16 @@ class CallStatsTest {
         val s = WebRtcStats.sample(emptyList(), sub)
         assertEquals(1.5, s.videoBufferDelaySec!!, 1e-9)
         assertEquals(30L, s.videoBufferFrames)
+    }
+
+    @Test
+    fun `video bitrate comes from the received video bytes between two samples`() {
+        val first = StatsSample(atMs = 10_000, videoBytesReceived = 1_000_000)
+        val next = StatsSample(atMs = 12_000, videoBytesReceived = 1_500_000)
+        // 500 kB in 2 s = 2000 kbit/s
+        assertEquals(2000.0, videoKbps(first, next)!!, 1e-9)
+        assertNull(videoKbps(null, next))
+        // A new track restarts the counter: no rate for that step.
+        assertNull(videoKbps(next, StatsSample(atMs = 14_000, videoBytesReceived = 10)))
     }
 }

@@ -403,7 +403,8 @@ class CallController(
             while (isActive) {
                 media.stats()?.let {
                     val raw = it.copy(atMs = nowMs())
-                    val sample = raw.copy(videoLatencyMs = estimateVideoLatencyMs(recent.lastOrNull(), raw))
+                    val prev = recent.lastOrNull()
+                    val sample = raw.copy(videoLatencyMs = estimateVideoLatencyMs(prev, raw), videoKbps = videoKbps(prev, raw))
                     stats.add(sample)
                     _liveStats.value = sample
                     recent.addLast(sample)

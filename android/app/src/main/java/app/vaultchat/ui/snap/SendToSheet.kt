@@ -20,8 +20,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -59,6 +62,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.SideEffect
+import androidx.core.view.WindowCompat
 import app.vaultchat.R
 import app.vaultchat.domain.connection.Connection
 import app.vaultchat.ui.components.InitialsAvatar
@@ -83,10 +90,29 @@ internal fun SendToSheet(people: List<Connection>, preselect: String?, onSend: (
         chosen = if (chosen.containsAll(ids)) chosen - ids else chosen + ids
     }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    // The app's own window knows its bars even where the dialog window is not told about them; the larger of the two
+    // is used below, so the list and the send bar stay clear of the status bar and the navigation buttons either way.
+    val appTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val appBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    // Edge to edge (owner 2026-12-04: the send bar went under the phone's navigation buttons): the dialog window then
+    // reports the status and navigation bars to Compose, and the padding below keeps the list and the send bar clear of
+    // them. With the window fitting itself, some phones still drew it under the buttons but reported no bars.
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        // Dark status-bar and navigation-bar icons on this light screen.
+        val view = LocalView.current
+        SideEffect {
+            (view.parent as? DialogWindowProvider)?.window?.let { window ->
+                WindowCompat.getInsetsController(window, view).apply {
+                    isAppearanceLightStatusBars = true
+                    isAppearanceLightNavigationBars = true
+                }
+            }
+        }
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(modifier = Modifier.fillMaxSize()) {
-                Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+                val top = maxOf(appTop, WindowInsets.statusBars.asPaddingValues().calculateTopPadding())
+                val bottom = maxOf(appBottom, WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
+                Column(modifier = Modifier.fillMaxSize().padding(top = top)) {
                     TopBar(query = query, onQuery = { query = it }, onClose = onDismiss)
                     if (people.isEmpty()) {
                         Text(
@@ -105,7 +131,7 @@ internal fun SendToSheet(people: List<Connection>, preselect: String?, onSend: (
                         LazyColumn(
                             modifier = Modifier.weight(1f),
                             // Room under the last row for the send bar.
-                            contentPadding = PaddingValues(bottom = 96.dp),
+                            contentPadding = PaddingValues(bottom = 96.dp + bottom),
                         ) {
                             if (query.isNotBlank()) {
                                 if (matches.isEmpty()) {
@@ -147,7 +173,7 @@ internal fun SendToSheet(people: List<Connection>, preselect: String?, onSend: (
                     modifier = Modifier.align(Alignment.BottomCenter),
                 ) {
                     val picked = people.filter { it.id in chosen }
-                    SendBar(names = picked.joinToString(", ") { it.peerUsername }, count = picked.size) { onSend(picked) }
+                    SendBar(names = picked.joinToString(", ") { it.peerUsername }, count = picked.size, bottomInset = bottom) { onSend(picked) }
                 }
             }
         }
@@ -293,7 +319,7 @@ private fun TickCircle(picked: Boolean) {
 
 /** The green bar with the chosen names and the round send button. */
 @Composable
-private fun SendBar(names: String, count: Int, onSend: () -> Unit) {
+private fun SendBar(names: String, count: Int, bottomInset: Dp, onSend: () -> Unit) {
     val label = stringResource(R.string.snap_send_count, count)
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -301,7 +327,7 @@ private fun SendBar(names: String, count: Int, onSend: () -> Unit) {
             .fillMaxWidth()
             .background(SnapStyle.Accent)
             // Above the phone's own navigation buttons (owner 2026-12-04: the send button went under them).
-            .navigationBarsPadding()
+            .padding(bottom = bottomInset)
             .clickable(role = Role.Button, onClickLabel = label, onClick = onSend)
             .padding(start = 18.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
     ) {
