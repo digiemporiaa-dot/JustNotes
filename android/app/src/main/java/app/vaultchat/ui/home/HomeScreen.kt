@@ -1,5 +1,6 @@
 package app.vaultchat.ui.home
 
+import app.vaultchat.ui.treat.TreatBadges
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Offset
@@ -557,6 +558,8 @@ private fun ChatRow(chat: Connection, onClick: () -> Unit, onSnap: () -> Unit) {
                     // Snap streak (D-27): days in a row on which both sent a snap.
                     if (chat.streak > 0) Text(" ${chat.streak}\uD83D\uDD25", fontSize = 14.sp, maxLines = 1)
                 }
+                // Party/Date/Gift buckets with this person (D-34): done/total, once a duel has filled one.
+                if (chat.treats.any) TreatBadges(chat.treats)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val square = Modifier.size(13.dp).clip(RoundedCornerShape(3.dp))
                     Box(modifier = if (fresh) square.background(accent) else square.border(1.5.dp, accent, RoundedCornerShape(3.dp)))

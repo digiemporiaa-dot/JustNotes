@@ -1,5 +1,6 @@
 package app.vaultchat.data.connection
 
+import app.vaultchat.data.treat.TreatCountsDto
 import app.vaultchat.data.auth.EmptyBody
 import app.vaultchat.data.network.ApiResult
 import app.vaultchat.data.network.HttpJson
@@ -28,6 +29,8 @@ data class ConnectionDto(
     // Snaps (D-27); absent from older servers.
     val streak: Int = 0,
     val pendingSnaps: Int = 0,
+    // Party/Date/Gift buckets (D-34); absent from older servers.
+    val treats: TreatCountsDto = TreatCountsDto(),
 )
 
 @Serializable
@@ -69,6 +72,7 @@ fun ConnectionDto.toDomain() = Connection(
     lastMessageAtEpochMs = lastMessageAt?.let { Instant.parse(it).toEpochMilli() },
     streak = streak,
     pendingSnaps = pendingSnaps,
+    treats = treats.toDomain(),
 )
 
 fun RequestDto.toDomain() = ConnectionRequest(

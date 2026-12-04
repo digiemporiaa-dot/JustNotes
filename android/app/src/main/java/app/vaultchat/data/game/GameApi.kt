@@ -26,6 +26,7 @@ data class GameDto(
     val peerUsername: String,
     val winner: String? = null,
     val endReason: String? = null,
+    val treat: String? = null,
     val startsAt: String? = null,
 )
 
@@ -87,6 +88,7 @@ private fun GameDto.toInfo() = GameInfo(
         else -> null
     },
     endReason = endReason,
+    treat = treat,
 )
 
 private inline fun <T, R> ApiResult<T>.map(transform: (T) -> R): GameResult<R> = when (this) {

@@ -31,6 +31,8 @@ data class GameInfo(
     val youWon: Boolean?,
     /** "won", "arrows", "left", "declined", "cancelled", "expired", "idle", or null. */
     val endReason: String?,
+    /** What the loser owes the winner (D-34): "party", "date" or "gift"; null otherwise. */
+    val treat: String? = null,
 ) {
     companion object {
         /** Arrows per archer per game (the server's GAME.arrowsPerPlayer). */

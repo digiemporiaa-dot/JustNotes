@@ -79,6 +79,8 @@ import app.vaultchat.domain.game.HitMark
 import app.vaultchat.domain.game.Side
 import app.vaultchat.domain.game.Vec
 import app.vaultchat.domain.realtime.RealtimeSignals
+import app.vaultchat.domain.treat.TreatKind
+import app.vaultchat.ui.treat.TreatStyle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -107,7 +109,7 @@ class GameViewModel(repo: GameRepository, signals: RealtimeSignals?, connectionI
  * bow (pull back, away from the other archer) and let go to shoot; each archer has 15 arrows.
  */
 @Composable
-fun GameScreen(viewModel: GameViewModel, peerName: String, acceptOnOpen: Boolean, onClose: () -> Unit) {
+fun GameScreen(viewModel: GameViewModel, peerName: String, acceptOnOpen: Boolean, onClose: () -> Unit, onBuckets: () -> Unit = {}) {
     val controller = viewModel.controller
     val state by controller.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -132,7 +134,7 @@ fun GameScreen(viewModel: GameViewModel, peerName: String, acceptOnOpen: Boolean
     Box(Modifier.fillMaxSize().background(DuelColors.SkyTop)) {
         DuelField(controller, state)
         Hud(controller, state, peerName, onClose = ::close)
-        Overlay(controller, state, peerName, onClose)
+        Overlay(controller, state, peerName, onClose, onBuckets)
     }
 
     if (confirmLeave) {
@@ -418,7 +420,7 @@ private fun kindName(kind: ArrowKind): Int = when (kind) {
 
 /** Loading, waiting, the invite, the countdown and the result, over the field. */
 @Composable
-private fun Overlay(controller: DuelController, state: DuelState, peerName: String, onClose: () -> Unit) {
+private fun Overlay(controller: DuelController, state: DuelState, peerName: String, onClose: () -> Unit, onBuckets: () -> Unit) {
     val now = ticking(controller)
     when (state.phase) {
         DuelPhase.PLAYING -> return
@@ -462,6 +464,25 @@ private fun Overlay(controller: DuelController, state: DuelState, peerName: Stri
                 DuelPhase.OVER -> {
                     Text(resultTitle(state, peerName), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp, textAlign = TextAlign.Center)
                     resultDetail(state, peerName)?.let { Message(it) }
+                    // What the loser now owes (D-34), with a way to the buckets.
+                    val treat = TreatKind.fromWire(state.game?.treat)
+                    if (treat != null && state.youWon != null) {
+                        val name = stringResource(TreatStyle.name(treat))
+                        Row(
+                            Modifier.clip(RoundedCornerShape(16.dp)).background(TreatStyle.color(treat).copy(alpha = 0.22f))
+                                .clickable(onClick = onBuckets).padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(TreatStyle.icon(treat), contentDescription = null, tint = TreatStyle.color(treat), modifier = Modifier.size(26.dp))
+                            Text(
+                                if (state.youWon == true) stringResource(R.string.game_treat_won, peerName, name) else stringResource(R.string.game_treat_lost, peerName, name),
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(stringResource(R.string.game_open_buckets) + " ›", color = TreatStyle.color(treat), fontSize = 13.sp)
+                        }
+                    }
                     Choices(
                         primary = stringResource(R.string.game_play_again) to { controller.rematch() },
                         secondary = stringResource(R.string.game_close) to onClose,

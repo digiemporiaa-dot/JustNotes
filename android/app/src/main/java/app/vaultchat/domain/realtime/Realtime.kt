@@ -21,6 +21,9 @@ sealed interface RealtimeSignal {
     data class NotesChanged(val noteId: String) : RealtimeSignal
     /** Arrow Duel (D-33): a game on this connection was offered, accepted, declined, left or finished. */
     data class GameChanged(val connectionId: String) : RealtimeSignal
+
+    /** Party/Date/Gift buckets (D-34) on this connection changed: re-read them. */
+    data class TreatChanged(val connectionId: String) : RealtimeSignal
     /** Arrow Duel: the other person shot arrow [seq] with launch velocity ([vx], [vy]). */
     data class GameShot(val gameId: String, val seq: Int, val vx: Double, val vy: Double, val kind: String = "normal") : RealtimeSignal
     /** Arrow Duel: the other person's arrow [seq] hit this user in [part]; [hp] is what is left. */

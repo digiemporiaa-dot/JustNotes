@@ -1,5 +1,7 @@
 package app.vaultchat.ui.chat
 
+import app.vaultchat.domain.treat.TreatCounts
+import app.vaultchat.ui.treat.TreatBadges
 import androidx.compose.material.icons.filled.MoreVert
 import app.vaultchat.ui.components.popOnChange
 import androidx.compose.animation.togetherWith
@@ -199,6 +201,9 @@ fun ChatScreen(
     onSetNickname: suspend (String?) -> Boolean = { false },
     /** Arrow Duel (D-33): invites this person to a game. */
     onGame: () -> Unit = {},
+    /** Party/Date/Gift buckets with this person (D-34), and opening them. */
+    treats: TreatCounts = TreatCounts(),
+    onTreats: () -> Unit = {},
 ) {
     // The shown name follows a nickname set from this screen at once.
     var currentNickname by rememberSaveable { mutableStateOf(nickname) }
@@ -310,6 +315,10 @@ fun ChatScreen(
                 onGame = onGame,
             )
             StatusStrip(disappearSeconds = state.disappearSeconds, onExpiry = { showExpiry = true })
+            // The buckets (D-34), under the timer: tap to see and complete them.
+            Box(Modifier.fillMaxWidth().padding(bottom = 6.dp), contentAlignment = Alignment.Center) {
+                TreatBadges(treats, large = true, modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onTreats))
+            }
             if (waitingSnaps > 0) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

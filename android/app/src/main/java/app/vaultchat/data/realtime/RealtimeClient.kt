@@ -114,6 +114,7 @@ class RealtimeClient(
             "connection.changed" -> field("requestId")?.let { RealtimeSignal.ConnectionChanged(it) }
             "notes.changed" -> field("noteId")?.let { RealtimeSignal.NotesChanged(it) }
             "game.changed" -> field("connectionId")?.let { RealtimeSignal.GameChanged(it) }
+            "treat.changed" -> field("connectionId")?.let { RealtimeSignal.TreatChanged(it) }
             "game.shot" -> {
                 val id = field("gameId")
                 val seq = field("seq")?.toIntOrNull()
