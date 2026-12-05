@@ -329,7 +329,9 @@ authorization, epochs, deletion — therefore lives only in the REST handlers.
   refreshes the token and reconnects (no in-band renewal). Logout, revocation, password reset or a
   disabled account close it with `4403` within a minute (periodic session re-check).
 - Server ping every 25 s; a missed pong drops the socket. The app reconnects with backoff (1, 2, 4 … max
-  30 s). Max frame 16 KB. The app sends nothing; more than 20 frames/second closes the socket (`1008`).
+  30 s). Max frame 16 KB. The app sends only Jet Duel's game frames (below, since 2026-12-05; before that it sent
+  nothing); more than 60 frames/second closes the socket (`1008`, was 20). A frame that does not fit, or that the game
+  refuses, is dropped without an answer.
 - The app keeps the socket open only while it is signed in and in front; in the background, calls arrive
   by FCM (docs/10).
 
@@ -341,9 +343,13 @@ Envelope: `{ "type": string, "data": object }`
 | S→C | `chat.changed` | `{ conversationId }` | New message or deletions: `GET /conversations/{id}/messages` now |
 | S→C | `call.changed` | `{ callId }` | Incoming call or status change: `GET /calls/current` now |
 | S→C | `connection.changed` | `{ requestId }` | Pairing request made, answered or withdrawn (sent to both people): re-read requests now |
-| S→C | `game.changed` | `{ connectionId }` | Arrow Duel invited, accepted or ended (both people): `GET /connections/{id}/game` now |
-| S→C | `game.shot` | `{ gameId, seq, vx, vy, kind }` | The other archer shot: fly it here (the one signal that carries values, all numbers) |
-| S→C | `game.hit` | `{ gameId, seq, part, hp, lives, kind }` | The other archer's arrow struck this user; `hp` and `lives` are what is left (a lost life refills `hp`) |
+| S→C | `game.changed` | `{ connectionId }` | Jet Duel invited, accepted or ended (both people): `GET /connections/{id}/game` now |
+| C→S | `game.move` | `{ gameId, x, y, vx, vy, aim, f }` | This player's place (metres), speed, aim (radians) and flags, about 15 a second; relayed as is |
+| S→C | `game.move` | the same | The other player's place: draw them there (game signals carry values, all numbers) |
+| C→S | `game.fire` | `{ gameId, seq, x, y, angle, weapon: pistol \| rifle }` | A shot left this player's gun |
+| S→C | `game.fire` | the same | The other player fired: fly the bullet here |
+| C→S | `game.hit` | `{ gameId, seq, part: head \| body \| legs }` | This player's bullet `seq` struck the other player |
+| S→C | `game.hit` | `{ gameId, seq, part, hp, lives, weapon, target: you \| peer }` | To both: who was hit, with what is left (a lost life refills `hp`) |
 | S→C | `treat.changed` | `{ connectionId }` | Party/Date/Gift buckets changed (D-34): `GET /connections/{id}/treats` now |
 
 Signals are best effort. Polling stays as the fallback: the chat polls every 2 s without a socket and
@@ -394,40 +400,40 @@ reads `GET /notes` again.
 - Connections (`GET /connections`, `GET /me`'s `connection`) carry `peer.avatar` and `nickname` (the caller's own name
   for the peer, or null). Notes carry `authorAvatar` and `authorNickname`; lines carry `authorNickname`.
 
-## 13. Arrow Duel (D-33, 2026-12-04)
+## 13. Jet Duel (Arrow Duel, D-33, 2026-12-04; guns and jetpacks since 2026-12-05)
 
 Games are held in the server's memory only (no table, nothing in backups). Only the two people on a connection see its
-game; anyone else gets `404`. A game object:
+game; anyone else gets `404`. Since 2026-12-05 (owner) the game is a jetpack shooter on a big map with a pistol and a
+rifle; the archery shots (`/shots`, `/hits`, special arrows, 100 arrows) are gone. A game object:
 
 ```
 { id, connectionId, state: "invited" | "playing" | "over", invitedByYou, seed, yourHp, peerHp, yourLives, peerLives,
-  yourArrows, peerArrows, peerUsername, winner: "you" | "peer" | null,
-  endReason: "won" | "arrows" | "left" | "declined" | "cancelled" | "expired" | "idle" | null, startsAt: ISO | null }
+  peerUsername, winner: "you" | "peer" | null,
+  endReason: "won" | "time" | "left" | "declined" | "cancelled" | "expired" | "idle" | null, treat,
+  startsAt: ISO | null, endsAt: ISO | null }
 ```
 
 - `GET /games` → `{ games }`: the caller's invited or running games (the app checks it on the chat screens). 60/min.
 - `GET /connections/{id}/game` → `{ game | null }`: the game on that connection, finished ones for 5 min. 120/min.
 - `POST /connections/{id}/game` `{}` → `201` game: invites the other person (push `{"t":"game","id":"<connectionId>"}`,
   high priority, 60 s). `409` while a game there is invited or running. An invite not answered in 60 s ends `expired`. 10/min.
-- `POST /games/{id}/accept` `{}` → game: only the invited person; shooting may start 3 s later. 20/min.
+- `POST /games/{id}/accept` `{}` → game: only the invited person; shooting may start 3 s later; the game lasts 6 minutes
+  from then (`endsAt`). 20/min.
 - `POST /games/{id}/leave` `{}` → game: declines (`declined`), withdraws one's own invite (`cancelled`) or leaves a
   running game (`left`, the other person wins). 20/min.
-- `POST /games/{id}/shots` `{ seq: 1..1e6, vx, vy: −60..60, kind?: normal | fire | ice | lightning | axe | bomb }` → `204`,
-  and `game.shot` to the other person. `409` before the start, for a `seq` not above the last, or with no arrows left
-  (100 each, owner 2026-12-04; was 15); `429` within 600 ms of the last shot, while frozen by ice, or before the special arrow's own wait is over
-  (fire 6 s, ice 8 s, lightning 6 s, axe 9 s, bomb 10 s; the freeze and the waits less 1.5 s for network delays). The
-  app takes back a refused shot. 90/min.
-- `POST /games/{id}/hits` `{ seq, part: head | body | legs | splash | miss }` → game: the shooter's phone reports how
-  its arrow ended; each shot once (`409` otherwise), `splash` only for a bomb. Damage head 34, body 20, legs 12 times
-  the arrow's factor (fire 1.3, lightning 0.9, axe 1.6, bomb 1.2), splash 16; an ice hit freezes the target's bow 2 s.
-  The target gets `game.hit`. Each archer has 10 lives of 100 health (owner 2026-12-04): health at 0 costs a life and
-  refills to 100; the last life ends the game `won`. When both have shot all 100 and every arrow is reported (or 9 s
-  after the last shot), it ends `arrows`: more lives win, then more health; equal is a draw. 90/min.
-- A running game with no shot or hit for 2 minutes ends `idle`.
+- Play goes over the WebSocket (§10). `seed` builds the same map on both phones (72 × 32 m, mirrored); the inviter
+  starts on the left. `game.move` is refused off the map (with a few metres to spare) or faster than 60 m/s. `game.fire`
+  is refused before the start, while the player is down after losing a life, for a `seq` not above the last, or sooner
+  than half the gun's gap after its last shot (pistol 300 ms, rifle 110 ms; half for network delays). `game.hit` counts
+  each shot once; damage pistol head 30, body 18, legs 12; rifle 14, 9, 6. Hits on a player who is down (2.5 s after
+  losing a life) do not count.
+- Each player has 10 lives of 100 health (owner 2026-12-04): health at 0 costs a life and refills to 100; the last life
+  ends the game `won`. When the time is up it ends `time`: more lives win, then more health; equal is a draw.
+- A running game with no movement, shot or hit for 2 minutes ends `idle`.
 
 ## 14. Party, Date and Gift buckets (D-34, 2026-12-04)
 
-A duel won by play (`endReason` `won` or `arrows`, not `left`) draws party, date, gift or nothing, 25 % each (owner
+A duel won by play (`endReason` `won` or `time`, not `left`) draws party, date, gift or nothing, 25 % each (owner
 2026-12-04); a party, date or gift is added as one item owed by the loser. The game object then carries
 `treat: "party" | "date" | "gift" | "empty"` ("empty": the draw gave nothing; null when there was no draw). Only the two people on the connection see
 them (`404` otherwise). An item:
