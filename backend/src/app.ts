@@ -166,9 +166,9 @@ export function buildApp({ config, database, auth, connections, calls, chat, med
       if (games) await api.register(gameRoutes, { auth, games });
       if (treats) await api.register(treatRoutes, { auth, treats });
       if (realtime) {
-        // 16 KB frames at most; the app sends nothing but pongs anyway.
+        // 16 KB frames at most; the app sends only pongs and small game frames.
         await api.register(websocket, { options: { maxPayload: 16_384 } });
-        await api.register(realtimeRoutes, { auth, ...realtime });
+        await api.register(realtimeRoutes, { auth, ...realtime, ...(games ? { games } : {}) });
       }
     }, { prefix: "/api/v1" });
   }
