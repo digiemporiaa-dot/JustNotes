@@ -566,6 +566,35 @@ the deployed system.
   (`TREAT_DRAWS`, `GameService.drawTreat`); "empty" adds no item and the result card says so. Test: `games.test.ts`
   (4000 draws cover all four about evenly; empty awards nothing, a gift does); 171 backend tests pass locally.
 
+- **Jet Duel: guns, jetpacks and a big map (owner 2026-12-05, "Mini Militia - War.io ki trh gun and udne and ground
+  ka feature"; owner's picks: change Arrow Duel itself, pistol + rifle, a big map with a following camera, two
+  sticks).** The gameplay style of a jetpack shooter with our own name, art, map and rules (no names, characters, maps
+  or art from those games). Archery is gone (special arrows, 100 arrows, wind, `/shots` and `/hits`); invites, 10
+  lives, the result card and the Party/Date/Gift draw stay.
+  - **Backend:** `games/service.ts` rewritten: `WEAPONS` (pistol gap 300 ms, damage 30/18/12; rifle 110 ms, 14/9/6),
+    `move`/`fire`/`hit`, a 2.5 s down time after a lost life (hits then do not count, the player cannot shoot), a
+    6-minute round (`endsAt`; ends `time`: more lives, then more health, win), idle after 2 minutes without movement.
+    `routes/realtime.ts` now reads the app's `game.move`, `game.fire` and `game.hit` frames (docs/14 §10; frame cap 60/s,
+    was 20) and drops any that do not fit; `game.hit` goes to both people with `target`. Still nothing stored.
+    Tests: `games.test.ts` rewritten (relay, gun gaps, damage, lives, down time, time limit, draw), a new WebSocket
+    test plays move, fire and hit end to end; 171 backend tests pass locally with typecheck and lint.
+  - **App, rules:** `domain/game/Arena.kt` (a 72 × 32 m map from the seed, mirrored: ground, five tiers of stone ledges,
+    crates and walls; walking, jetpack with fuel that burns in 2.8 s and refills on the ground in 1.8 s, solid blocks,
+    straight fast bullets with head/body/legs hit areas) and `domain/game/Duel.kt` (`DuelController.frame`: moves this
+    soldier by the sticks, fires while the right stick is pushed far, magazines and reloads (pistol 12, rifle 30),
+    sends its place about 15 times a second, flies both players' bullets, claims hits, eases the other soldier to their
+    last report, down and back at the start after a lost life). `RealtimeClient` now also sends (`GameLink`).
+    `JetDuelTest`: 8 tests pass locally (kotlinc 2.1 + JUnit, outside Gradle).
+  - **App, screen:** `ui/game/ArenaDrawing.kt` (dusk sky, sun and hills with parallax, grassy ground, mossy ledges with
+    vines, crates, brick walls; round jetpack troopers in teal and pink with a visor, twin tanks and flames, a pistol or
+    a rifle along the aim, muzzle flashes, tracers, sparks, damage numbers and "Headshot!", the other player's name and
+    an edge pointer when they are off screen) and `GameScreen.kt` (a camera that follows this player, the left half of
+    the screen is the move stick, the right half the aim/fire stick, health/lives/fuel cards, the time left, gun switch
+    and reload buttons, "Back in a moment…" while down). Checked by rendering the real drawing code to PNG on a plain
+    JVM; CI builds it for Android. Shown as "Jet Duel".
+  - Status: **CI build/tests; needs two phones to judge feel and lag over real networks; needs a backend redeploy**
+    (no migration). Not cheat-proof against a modified app (each phone reports its own place and hits).
+
 ## Party, Date and Gift buckets (owner 2026-12-04, D-34)
 
 - **Backend:** migration `20261204130000_duel_treats` (docs/13), `src/treats/service.ts`, `src/routes/treats.ts`

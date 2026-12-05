@@ -24,10 +24,15 @@ sealed interface RealtimeSignal {
 
     /** Party/Date/Gift buckets (D-34) on this connection changed: re-read them. */
     data class TreatChanged(val connectionId: String) : RealtimeSignal
-    /** Arrow Duel: the other person shot arrow [seq] with launch velocity ([vx], [vy]). */
-    data class GameShot(val gameId: String, val seq: Int, val vx: Double, val vy: Double, val kind: String = "normal") : RealtimeSignal
-    /** Arrow Duel: the other person's arrow [seq] hit this user in [part]; [hp] is what is left. */
-    data class GameHit(val gameId: String, val seq: Int, val part: String, val hp: Int, val kind: String = "normal", val lives: Int? = null) : RealtimeSignal
+    /** Jet Duel (D-33): the other player's place, speed, aim and flags (flying, rifle, on the ground). */
+    data class GameMove(val gameId: String, val x: Double, val y: Double, val vx: Double, val vy: Double, val aim: Double, val f: Int) : RealtimeSignal
+    /** Jet Duel: the other player fired a [weapon] from ([x], [y]) at [angle] radians. */
+    data class GameFire(val gameId: String, val seq: Int, val x: Double, val y: Double, val angle: Double, val weapon: String) : RealtimeSignal
+    /**
+     * Jet Duel: shot [seq] hit [target] ("you": this user; "peer": the other person, by this user's shot) in [part];
+     * [hp] and [lives] are what the hit player has left.
+     */
+    data class GameHit(val gameId: String, val seq: Int, val part: String, val hp: Int, val lives: Int, val weapon: String, val target: String) : RealtimeSignal
 }
 
 interface RealtimeSignals {

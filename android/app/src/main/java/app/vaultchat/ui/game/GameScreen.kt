@@ -11,7 +11,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,10 +42,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -59,8 +56,10 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -78,32 +77,34 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.vaultchat.R
-import app.vaultchat.ui.components.AppIcons
-import app.vaultchat.domain.game.ArrowKind
 import app.vaultchat.domain.game.DuelController
 import app.vaultchat.domain.game.DuelPhase
 import app.vaultchat.domain.game.DuelState
+import app.vaultchat.domain.game.GameLink
 import app.vaultchat.domain.game.GameRepository
-import app.vaultchat.domain.game.HitMark
-import app.vaultchat.domain.game.Side
+import app.vaultchat.domain.game.Sticks
 import app.vaultchat.domain.game.Vec
+import app.vaultchat.domain.game.Weapon
 import app.vaultchat.domain.realtime.RealtimeSignals
 import app.vaultchat.domain.treat.TreatKind
+import app.vaultchat.ui.components.AppIcons
 import app.vaultchat.ui.treat.TreatStyle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
- * Holds one Arrow Duel across screen rotation. Its scope is not the ViewModel's: leaving the game when the screen
+ * Holds one Jet Duel across screen rotation. Its scope is not the ViewModel's: leaving the game when the screen
  * closes must still reach the server after the ViewModel is gone.
  */
-class GameViewModel(repo: GameRepository, signals: RealtimeSignals?, connectionId: String, invite: Boolean) : ViewModel() {
+class GameViewModel(repo: GameRepository, signals: RealtimeSignals?, link: GameLink?, connectionId: String, invite: Boolean) : ViewModel() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    val controller = DuelController(repo, signals, scope) { SystemClock.elapsedRealtime() }
+    val controller = DuelController(repo, signals, link, scope, { SystemClock.elapsedRealtime() })
 
     init {
         controller.start(connectionId, invite)
@@ -115,8 +116,9 @@ class GameViewModel(repo: GameRepository, signals: RealtimeSignals?, connectionI
 }
 
 /**
- * Arrow Duel (D-33): an original live archery game with a paired person, played sideways. Drag anywhere to draw the
- * bow (pull back, away from the other archer) and let go to shoot; each archer has 15 arrows.
+ * Jet Duel (Arrow Duel, D-33; guns and jetpacks since owner 2026-12-05): an original live shooter with a paired person,
+ * played sideways on a big map that follows this player. Left thumb: walk, push up to fly. Right thumb: aim, push far
+ * to shoot.
  */
 @Composable
 fun GameScreen(viewModel: GameViewModel, peerName: String, acceptOnOpen: Boolean, onClose: () -> Unit, onBuckets: () -> Unit = {}) {
@@ -142,7 +144,7 @@ fun GameScreen(viewModel: GameViewModel, peerName: String, acceptOnOpen: Boolean
     BackHandler(onBack = ::close)
 
     Box(Modifier.fillMaxSize().background(DuelColors.SkyTop)) {
-        DuelField(controller, state)
+        ArenaField(controller, state, peerName)
         Hud(controller, state, peerName, onClose = ::close)
         Overlay(controller, state, peerName, onClose, onBuckets)
     }
@@ -188,24 +190,31 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
-/** The field, the archers and the arrows, redrawn every frame; dragging aims and shoots. */
+/** The two thumb sticks as the fingers hold them (read by the game every frame, not drawn from Compose state). */
+private class Thumbs {
+    var leftId: PointerId? = null
+    var leftOrigin = Offset.Zero
+    var left = Offset.Zero
+    var rightId: PointerId? = null
+    var rightOrigin = Offset.Zero
+    var right = Offset.Zero
+
+    fun sticks() = Sticks(moveX = left.x.toDouble(), moveY = left.y.toDouble(), aimX = right.x.toDouble(), aimY = right.y.toDouble(), aiming = rightId != null)
+}
+
+/** The arena, redrawn every frame around this player's trooper; the left and right halves of the screen are the sticks. */
 @Composable
-private fun DuelField(controller: DuelController, state: DuelState) {
-    val field = state.field ?: return
+private fun ArenaField(controller: DuelController, state: DuelState, peerName: String) {
+    val arena = state.arena ?: return
     val gameId = state.game?.id
-    val bodies = remember(gameId) { mapOf(Side.LEFT to ArcherBody(Side.LEFT), Side.RIGHT to ArcherBody(Side.RIGHT)) }
-    val seenHits = remember(gameId) { mutableSetOf<HitMark>() }
+    val thumbs = remember(gameId) { Thumbs() }
     var frameNanos by remember { mutableLongStateOf(0L) }
-    var dragStart by remember { mutableStateOf<Offset?>(null) }
-    var dragNow by remember { mutableStateOf(Offset.Zero) }
+    val camera = remember(gameId) { doubleArrayOf(Double.NaN, Double.NaN) }
+    val walk = remember(gameId) { doubleArrayOf(0.0, 0.0) }
     val text = rememberTextMeasurer()
     val haptics = LocalHapticFeedback.current
     val headshot = stringResource(R.string.game_headshot)
-    val lifeLost = stringResource(R.string.game_life_lost)
-    // A lost life (owner 2026-12-04: 10 each): the archer falls, the "−1 life" rises, and it stands up again.
-    val livesSeen = remember(gameId) { mutableStateMapOf<Side, Int>() }
-    val lifeLostAtMs = remember(gameId) { mutableStateMapOf<Side, Long>() }
-    val effects = rememberCoroutineScope()
+    val stickRadius = with(LocalDensity.current) { 64.dp.toPx() }
     var lastHp by remember(gameId) { mutableStateOf(state.myHp) }
 
     LaunchedEffect(gameId) {
@@ -214,115 +223,92 @@ private fun DuelField(controller: DuelController, state: DuelState) {
             withFrameNanos { now ->
                 val dt = if (last == 0L) 1.0 / 60 else ((now - last) / 1e9).coerceIn(0.0, 0.05)
                 last = now
-                controller.tick()
-                bodies.values.forEach { it.step(dt, field) }
+                controller.frame(thumbs.sticks())
+                val s = controller.state.value
+                walk[0] += abs(s.me.vx) * dt * 2.6
+                walk[1] += abs(s.peer.vx) * dt * 2.6
                 frameNanos = now
             }
         }
-    }
-    // New hits knock the archers; the loser falls.
-    LaunchedEffect(state.hits) {
-        for (hit in state.hits) if (seenHits.add(hit)) bodies.getValue(hit.side).hit(hit.part, hit.push)
     }
     LaunchedEffect(state.myHp) {
         if (state.myHp < lastHp) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         lastHp = state.myHp
     }
-    val mySide = state.mySide
-    LaunchedEffect(gameId, state.myLives, state.peerLives) {
-        for ((side, lives) in listOf(mySide to state.myLives, mySide.other to state.peerLives)) {
-            val before = livesSeen[side]
-            livesSeen[side] = lives
-            if (before == null || lives >= before || lives == 0 || state.phase != DuelPhase.PLAYING) continue
-            val body = bodies.getValue(side)
-            val push = state.hits.lastOrNull { it.side == side }?.push ?: Vec(if (side == Side.LEFT) -1.0 else 1.0, 0.0)
-            body.fall(field.feet(side), defaultAim(side), push, controller.nowMs() / 1000.0)
-            lifeLostAtMs[side] = controller.nowMs()
-            if (side == mySide) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-            effects.launch {
-                delay(STAND_UP_MS)
-                // Not if the game ended meanwhile: then it stays down.
-                if (controller.state.value.phase == DuelPhase.PLAYING) body.reset()
-            }
-        }
-    }
-    LaunchedEffect(state.phase, state.myHp, state.peerHp) {
-        if (state.phase != DuelPhase.OVER) return@LaunchedEffect
-        val t = controller.nowMs() / 1000.0
-        for ((side, hp) in listOf(mySide to state.myHp, mySide.other to state.peerHp)) {
-            if (hp > 0) continue
-            val push = state.hits.lastOrNull { it.side == side }?.push ?: Vec(if (side == Side.LEFT) -1.0 else 1.0, 0.0)
-            bodies.getValue(side).fall(field.feet(side), defaultAim(side), push, t)
-        }
-    }
 
     Canvas(
         Modifier.fillMaxSize().pointerInput(gameId) {
-            detectDragGestures(
-                onDragStart = { dragStart = it; dragNow = it },
-                onDrag = { change, _ -> dragNow = change.position },
-                onDragEnd = {
-                    val start = dragStart
-                    dragStart = null
-                    if (start != null) {
-                        val view = DuelView.of(size.width.toFloat(), size.height.toFloat(), mirror = mySide == Side.RIGHT)
-                        val (px, py) = view.pull(dragNow.x - start.x, dragNow.y - start.y)
-                        if (controller.shoot(px, py)) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    for (change in event.changes) {
+                        val id = change.id
+                        val pos = change.position
+                        if (change.pressed && !change.previousPressed) {
+                            if (pos.x < size.width / 2f && thumbs.leftId == null) {
+                                thumbs.leftId = id
+                                thumbs.leftOrigin = pos
+                            } else if (pos.x >= size.width / 2f && thumbs.rightId == null) {
+                                thumbs.rightId = id
+                                thumbs.rightOrigin = pos
+                            }
+                        }
+                        when {
+                            id == thumbs.leftId && change.pressed ->
+                                thumbs.left = clampUnit((pos.x - thumbs.leftOrigin.x) / stickRadius, (thumbs.leftOrigin.y - pos.y) / stickRadius)
+                            id == thumbs.leftId -> {
+                                thumbs.leftId = null
+                                thumbs.left = Offset.Zero
+                            }
+                            id == thumbs.rightId && change.pressed ->
+                                thumbs.right = clampUnit((pos.x - thumbs.rightOrigin.x) / stickRadius, (thumbs.rightOrigin.y - pos.y) / stickRadius)
+                            id == thumbs.rightId -> {
+                                thumbs.rightId = null
+                                thumbs.right = Offset.Zero
+                            }
+                        }
+                        change.consume()
                     }
-                },
-                onDragCancel = { dragStart = null },
-            )
+                }
+            }
         },
     ) {
         // Reading the frame time redraws this every frame.
         if (frameNanos == -1L) return@Canvas
+        val s = controller.state.value
         val now = controller.nowMs()
         val timeS = now / 1000.0
-        val view = DuelView.of(size.width, size.height, mirror = mySide == Side.RIGHT)
-        drawScenery(view, field, timeS)
+        // The camera eases after this player, a little ahead of the aim.
+        val target = s.me.feet + Vec(cos(s.myAim) * 2.5, 1.2 + sin(s.myAim) * 1.2)
+        if (camera[0].isNaN()) {
+            camera[0] = target.x
+            camera[1] = target.y
+        } else {
+            camera[0] += (target.x - camera[0]) * 0.12
+            camera[1] += (target.y - camera[1]) * 0.12
+        }
+        val view = ArenaView.of(size.width, size.height, Vec(camera[0], camera[1]))
+        drawBackdrop(view, timeS)
+        drawBlocks(view, arena, timeS)
+        val peerWeapon = s.peerWeapon
+        drawSoldier(view, s.peer, s.peerAim, DuelColors.Peer, peerWeapon, s.peerDown(now) || (s.phase == DuelPhase.OVER && s.peerLives == 0), timeS, walk[1], now - s.peerLastShotMs)
+        drawNameTag(view, s.peer.feet, peerName, DuelColors.Peer, text)
+        drawSoldier(view, s.me, s.myAim, DuelColors.Me, s.weapon, s.myDown(now) || (s.phase == DuelPhase.OVER && s.myLives == 0), timeS, walk[0], now - s.myLastShotMs)
+        drawBullets(view, s.bullets, now, DuelColors.Me, DuelColors.Peer)
+        drawImpacts(view, s.impacts, now, text, headshot)
+        drawPeerPointer(view, s.peer.feet, DuelColors.Peer)
 
-        val start = dragStart
-        val pull = start?.let { view.pull(dragNow.x - it.x, dragNow.y - it.y) }
-        val power = pull?.let { (px, py) -> kotlin.math.sqrt(px * px + py * py).coerceAtMost(1.0) } ?: 0.0
-        for (side in Side.entries) {
-            val body = bodies.getValue(side)
-            val mine = side == mySide
-            val aim = when {
-                mine && pull != null && power >= DuelController.MIN_PULL -> Vec(-pull.first, -pull.second)
-                !mine -> state.arrows.lastOrNull { !it.mine }?.flight?.headingAt(0.0) ?: defaultAim(side)
-                else -> state.arrows.lastOrNull { it.mine }?.flight?.headingAt(0.0) ?: defaultAim(side)
-            }
-            val drawing = mine && pull != null && power >= DuelController.MIN_PULL
-            val pose = body.pose(field.feet(side), aim, if (drawing) power else 0.0, timeS)
-            val frozen = if (mine) now < state.frozenUntilMs else state.hits.any { it.side == side && it.kind == ArrowKind.ICE && now - it.atMs < ArrowKind.FREEZE_MS }
-            drawArcher(view, pose, aim, if (mine) DuelColors.Me else DuelColors.Peer, body.fallen, frozen, drawing, timeS, body.flinch, if (drawing) state.selected else null)
-            if (mine && state.phase == DuelPhase.PLAYING && !body.fallen) {
-                val reload = controller.reloadLeftMs()
-                if (reload > 0) {
-                    val iced = now < state.frozenUntilMs
-                    val total = if (iced) ArrowKind.FREEZE_MS else DuelController.RELOAD_MS
-                    drawReload(view, pose[ArcherBody.HEAD], (reload / total.toFloat()).coerceIn(0f, 1f), if (iced) DuelColors.of(ArrowKind.ICE) else Color.White)
-                }
-            }
-        }
-        drawArrows(view, state.arrows, now)
-        for (hit in state.hits) drawHit(view, hit, now, text, headshot)
-        for ((side, at) in lifeLostAtMs) {
-            if (now - at < STAND_UP_MS + 600) drawLifeLost(view, field.feet(side), now - at, text, lifeLost)
-        }
-        if (start != null && pull != null && state.phase == DuelPhase.PLAYING && power >= DuelController.MIN_PULL) {
-            drawAim(view, controller.preview(pull.first, pull.second), start, dragNow, power.toFloat(), DuelColors.of(state.selected))
+        if (s.phase == DuelPhase.PLAYING || s.phase == DuelPhase.COUNTDOWN) {
+            // The sticks: where the thumbs are, or faint at rest in the bottom corners.
+            val rest = stickRadius * 1.6f
+            drawStick(if (thumbs.leftId != null) thumbs.leftOrigin else Offset(rest, size.height - rest), stickRadius, thumbs.left, thumbs.leftId != null, DuelColors.Me)
+            drawStick(if (thumbs.rightId != null) thumbs.rightOrigin else Offset(size.width - rest, size.height - rest), stickRadius, thumbs.right, thumbs.rightId != null, DuelColors.Gold)
         }
     }
 }
 
-private fun defaultAim(side: Side) = Vec(if (side == Side.LEFT) 0.94 else -0.94, 0.34)
-
 /** The server's treat for a won duel whose draw came up empty. */
 private const val EMPTY_DRAW = "empty"
-
-/** How long an archer stays down after losing a life. */
-private const val STAND_UP_MS = 1_600L
 
 /**
  * The time, read again ten times a second: the countdown and the arrows' waits change with it while the game's state
@@ -340,41 +326,99 @@ private fun ticking(controller: DuelController): Long {
     return now
 }
 
-/** Health, arrows left, the wind, and the arrow picker. */
+/** Health, lives and fuel, the time left, and the gun buttons. */
 @Composable
 private fun Hud(controller: DuelController, state: DuelState, peerName: String, onClose: () -> Unit) {
-    if (state.field == null) return
-    // Re-reads the arrows' waits as they run down.
-    ticking(controller)
+    if (state.arena == null) return
+    val now = ticking(controller)
     Box(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             IconButton(onClick = onClose, modifier = Modifier.size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.3f))) {
                 Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.game_close), tint = Color.White)
             }
             Spacer(Modifier.width(10.dp))
-            HealthCard(stringResource(R.string.game_you), state.myHp, state.myLives, state.myArrows, DuelColors.Me, Modifier.weight(1f))
-            WindBadge(state.field.wind, mirror = state.mySide == Side.RIGHT, modifier = Modifier.padding(horizontal = 12.dp))
-            HealthCard(peerName, state.peerHp, state.peerLives, state.peerArrows, DuelColors.Peer, Modifier.weight(1f), alignEnd = true)
+            HealthCard(stringResource(R.string.game_you), state.myHp, state.myLives, state.me.fuel, DuelColors.Me, Modifier.weight(1f))
+            TimeBadge(state, now, Modifier.padding(horizontal = 12.dp))
+            HealthCard(peerName, state.peerHp, state.peerLives, null, DuelColors.Peer, Modifier.weight(1f), alignEnd = true)
         }
         if (state.phase == DuelPhase.PLAYING || state.phase == DuelPhase.COUNTDOWN) {
-            Column(Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally) {
-                if (state.myArrows == 0) {
-                    Text(
-                        stringResource(R.string.game_out_of_arrows),
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.4f)).padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
-                } else {
-                    ArrowPicker(controller, state)
+            Row(Modifier.align(Alignment.BottomCenter), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                GunButton(controller, state, now)
+                val reloading = state.reloadUntilMs > now
+                val reloadLabel = stringResource(R.string.game_reload)
+                Box(
+                    Modifier.size(48.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.35f))
+                        .border(1.5.dp, Color.White.copy(alpha = 0.5f), CircleShape).clickable { controller.reload() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(if (reloading) "…" else "R", color = Color.White, fontWeight = FontWeight.Black, fontSize = 16.sp,
+                        modifier = Modifier.semantics { contentDescription = reloadLabel })
                 }
+            }
+            if (state.myDown(now)) {
+                Text(
+                    stringResource(R.string.game_respawn),
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.Center).clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = 0.4f)).padding(horizontal = 16.dp, vertical = 8.dp),
+                )
             }
         }
     }
 }
 
+/** The gun in hand with its rounds; tap to switch between the pistol and the rifle. */
 @Composable
-private fun HealthCard(name: String, hp: Int, lives: Int, arrows: Int, color: Color, modifier: Modifier, alignEnd: Boolean = false) {
+private fun GunButton(controller: DuelController, state: DuelState, now: Long) {
+    val weapon = state.weapon
+    val name = stringResource(if (weapon == Weapon.PISTOL) R.string.game_pistol else R.string.game_rifle)
+    val switchLabel = stringResource(R.string.game_switch_weapon)
+    val reloadLeft = (state.reloadUntilMs - now).coerceAtLeast(0)
+    Row(
+        Modifier.clip(RoundedCornerShape(24.dp)).background(Color.Black.copy(alpha = 0.35f))
+            .border(1.5.dp, DuelColors.Gold.copy(alpha = 0.7f), RoundedCornerShape(24.dp))
+            .clickable(onClickLabel = switchLabel) { controller.switchWeapon() }
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Canvas(Modifier.size(width = 44.dp, height = 22.dp)) {
+            // The gun's outline, pointing right.
+            val h = size.height
+            val body = if (weapon == Weapon.RIFLE) size.width else size.width * 0.6f
+            drawRoundRect(Color.White, topLeft = Offset(0f, h * 0.2f), size = androidx.compose.ui.geometry.Size(body, h * 0.3f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(h * 0.08f))
+            drawRoundRect(Color.White, topLeft = Offset(if (weapon == Weapon.RIFLE) body * 0.3f else 0f, h * 0.45f), size = androidx.compose.ui.geometry.Size(h * 0.28f, h * 0.5f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(h * 0.06f))
+        }
+        Column {
+            Text(name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text(
+                if (reloadLeft > 0) stringResource(R.string.game_reload) + " ${"%.1f".format(reloadLeft / 1000.0)}s" else "${state.ammo.getValue(weapon)} / ${weapon.magazine}",
+                color = if (reloadLeft > 0) DuelColors.Gold else Color.White.copy(alpha = 0.85f),
+                fontSize = 12.sp,
+            )
+        }
+        Text("⇄", color = DuelColors.Gold, fontSize = 18.sp, fontWeight = FontWeight.Black)
+    }
+}
+
+/** Minutes and seconds left in the round. */
+@Composable
+private fun TimeBadge(state: DuelState, now: Long, modifier: Modifier) {
+    val left = if (state.roundEndsAtMs == 0L) DuelController.ROUND_MS else (state.roundEndsAtMs - maxOf(now, state.countdownEndsAtMs)).coerceAtLeast(0)
+    val secs = ceil(left / 1000.0).toInt()
+    val label = stringResource(R.string.game_time_left)
+    Column(
+        modifier.clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = 0.32f)).padding(horizontal = 12.dp, vertical = 6.dp)
+            .semantics(mergeDescendants = true) { contentDescription = label },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("%d:%02d".format(secs / 60, secs % 60), color = if (secs <= 30) Color(0xFFFF8A80) else Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+    }
+}
+
+@Composable
+private fun HealthCard(name: String, hp: Int, lives: Int, fuel: Double?, color: Color, modifier: Modifier, alignEnd: Boolean = false) {
     Column(
         modifier.clip(RoundedCornerShape(16.dp)).background(Color(0x992B1D4E)).border(2.dp, color.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
             .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -395,7 +439,7 @@ private fun HealthCard(name: String, hp: Int, lives: Int, arrows: Int, color: Co
                 Text("$lives", color = Color.White, fontWeight = FontWeight.Black, fontSize = 12.sp)
             }
             Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.game_arrows_left, arrows), color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
+            Text("$hp", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
         }
         Spacer(Modifier.height(6.dp))
         val fraction = (hp / DuelState.MAX_HP.toFloat()).coerceIn(0f, 1f)
@@ -406,71 +450,18 @@ private fun HealthCard(name: String, hp: Int, lives: Int, arrows: Int, color: Co
                     .background(Brush.verticalGradient(if (fraction < 0.3f) listOf(Color(0xFFFF8A80), Color(0xFFE53935)) else listOf(Color.White.copy(alpha = 0.55f).compositeOver(color), color))),
             )
         }
-        Text("$hp", color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp)
-    }
-}
-
-@Composable
-private fun WindBadge(wind: Double, mirror: Boolean, modifier: Modifier) {
-    val toRight = (wind > 0) != mirror
-    val arrow = when {
-        wind == 0.0 -> "·"
-        toRight -> "→"
-        else -> "←"
-    }
-    Column(
-        modifier.clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = 0.32f)).padding(horizontal = 12.dp, vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(stringResource(R.string.game_wind), color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp)
-        Text("$arrow ${"%.1f".format(kotlin.math.abs(wind))}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-    }
-}
-
-/** Normal, fire, ice, lightning, axe and bomb; a special one shows its wait as a shrinking shade. */
-@Composable
-private fun ArrowPicker(controller: DuelController, state: DuelState) {
-    Row(
-        Modifier.clip(RoundedCornerShape(22.dp)).background(Color.Black.copy(alpha = 0.32f)).padding(horizontal = 8.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        for (kind in ArrowKind.entries) {
-            val wait = controller.cooldownLeftMs(kind)
-            val selected = state.selected == kind
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.widthIn(min = 48.dp)) {
-                Box(
-                    Modifier.size(44.dp).clip(CircleShape)
-                        .background(DuelColors.of(kind).copy(alpha = if (selected) 0.45f else 0.18f))
-                        .border(if (selected) 2.dp else 1.dp, if (selected) Color.White else Color.White.copy(alpha = 0.3f), CircleShape)
-                        .clickable { controller.select(kind) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Canvas(Modifier.size(34.dp)) {
-                        // A small arrow pointing up and right, drawn like the ones on the field.
-                        drawArrow(DuelView.icon(size.width, size.height), Vec(0.32, 0.32), Vec(1.0, 1.0), kind, spin = 0.6)
-                        if (wait > 0) {
-                            drawArc(
-                                Color.Black.copy(alpha = 0.6f),
-                                startAngle = -90f,
-                                sweepAngle = 360f * (wait / kind.cooldownMs.toFloat()),
-                                useCenter = true,
-                            )
-                        }
-                    }
-                }
-                Text(stringResource(kindName(kind)), color = Color.White, fontSize = 10.sp)
+        if (fuel != null) {
+            // The jetpack's fuel.
+            Spacer(Modifier.height(4.dp))
+            val fuelLabel = stringResource(R.string.game_fuel)
+            Box(
+                Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Color.Black.copy(alpha = 0.35f))
+                    .semantics { contentDescription = fuelLabel },
+            ) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(fuel.toFloat().coerceIn(0f, 1f)).clip(RoundedCornerShape(3.dp)).background(Brush.horizontalGradient(listOf(DuelColors.Flame, DuelColors.Gold))))
             }
         }
     }
-}
-
-private fun kindName(kind: ArrowKind): Int = when (kind) {
-    ArrowKind.NORMAL -> R.string.game_arrow_normal
-    ArrowKind.FIRE -> R.string.game_arrow_fire
-    ArrowKind.ICE -> R.string.game_arrow_ice
-    ArrowKind.LIGHTNING -> R.string.game_arrow_lightning
-    ArrowKind.AXE -> R.string.game_arrow_axe
-    ArrowKind.BOMB -> R.string.game_arrow_bomb
 }
 
 /** Loading, waiting, the invite, the countdown and the result, over the field. */
@@ -603,7 +594,7 @@ private fun resultTitle(state: DuelState, peerName: String): String = when (stat
 @Composable
 private fun resultDetail(state: DuelState, peerName: String): String? = when (state.endReason) {
     "left" -> if (state.youWon == true) stringResource(R.string.game_peer_left, peerName) else stringResource(R.string.game_you_left)
-    "arrows" -> if (state.myLives != state.peerLives) stringResource(R.string.game_by_lives, state.myLives, state.peerLives)
+    "time" -> if (state.myLives != state.peerLives) stringResource(R.string.game_by_lives, state.myLives, state.peerLives)
     else stringResource(R.string.game_by_health, state.myHp, state.peerHp)
     else -> null
 }

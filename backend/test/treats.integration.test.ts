@@ -91,9 +91,9 @@ describe.skipIf(!TEST_DB_URL)("Party/Date/Gift buckets (PostgreSQL)", () => {
     ahead += GAME.countdownMs + 20;
     let view = game;
     for (let seq = 1; view.state !== "over"; seq++) {
-      await games.shot(a, game.id, { seq, vx: 10, vy: 5 });
-      view = await games.hit(a, game.id, { seq, part: "head" });
-      ahead += GAME.minShotGapMs + 10;
+      games.fire(a, game.id, { seq, x: 10, y: 4, angle: 0, weapon: "pistol" });
+      view = games.hit(a, game.id, { seq, part: "head" });
+      ahead += GAME.respawnMs + 10;
     }
     expect(view.treat).toMatch(/^(party|date|gift)$/);
     // The bucket is written right after the game ends.

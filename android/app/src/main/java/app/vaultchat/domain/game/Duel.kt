@@ -5,12 +5,16 @@ import app.vaultchat.domain.realtime.RealtimeSignals
 import app.vaultchat.domain.realtime.pollWithSignals
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.hypot
+import kotlin.random.Random
 
 enum class GameStatus { INVITED, PLAYING, OVER }
 
@@ -27,21 +31,15 @@ data class GameInfo(
     /** Lives each has left (10 at the start, owner 2026-12-04); health at 0 costs one and refills. */
     val yourLives: Int = LIVES,
     val peerLives: Int = LIVES,
-    /** Arrows each still has to shoot (100 at the start, owner 2026-12-04). */
-    val yourArrows: Int = ARROWS,
-    val peerArrows: Int = ARROWS,
     /** True: you won; false: they won; null: running, or ended without a winner (a draw too). */
     val youWon: Boolean?,
-    /** "won", "arrows", "left", "declined", "cancelled", "expired", "idle", or null. */
+    /** "won", "time", "left", "declined", "cancelled", "expired", "idle", or null. */
     val endReason: String?,
-    /** What the loser owes the winner (D-34): "party", "date" or "gift"; null otherwise. */
+    /** What the loser owes the winner (D-34): "party", "date", "gift" or "empty"; null otherwise. */
     val treat: String? = null,
 ) {
     companion object {
-        /** Arrows per archer per game (the server's GAME.arrowsPerPlayer). */
-        const val ARROWS = 100
-
-        /** Lives per archer per game (the server's GAME.livesPerPlayer). */
+        /** Lives per player per game (the server's GAME.livesPerPlayer). */
         const val LIVES = 10
     }
 }
@@ -52,65 +50,90 @@ sealed interface GameResult<out T> {
     data class Failed(val code: String?) : GameResult<Nothing>
 }
 
-/** The server side of Arrow Duel (backend/src/routes/games.ts). */
+/** The server side of the game (backend/src/routes/games.ts): inviting, accepting and leaving. */
 interface GameRepository {
     suspend fun current(connectionId: String): GameResult<GameInfo?>
     suspend fun invite(connectionId: String): GameResult<GameInfo>
     suspend fun accept(gameId: String): GameResult<GameInfo>
     suspend fun leave(gameId: String): GameResult<GameInfo>
-    suspend fun shot(gameId: String, seq: Int, vx: Double, vy: Double, kind: ArrowKind): GameResult<Unit>
-    suspend fun hit(gameId: String, seq: Int, part: HitPart): GameResult<GameInfo>
+}
+
+/** Sends this phone's game frames over the live connection (docs/14 §10); false when it is not connected. */
+fun interface GameLink {
+    fun send(type: String, data: Map<String, Any>): Boolean
 }
 
 enum class DuelPhase { LOADING, WAITING_FOR_PEER, INVITED, COUNTDOWN, PLAYING, OVER, FAILED }
 
-/** An arrow on the field: whose, and when it left the bow (the controller's clock). */
-data class LiveArrow(val seq: Int, val shooter: Side, val flight: Flight, val startMs: Long, val mine: Boolean, val kind: ArrowKind = ArrowKind.NORMAL)
+/** The two sticks as the screen reads them: x to the right, y upwards, each -1..1. */
+data class Sticks(
+    val moveX: Double = 0.0,
+    val moveY: Double = 0.0,
+    val aimX: Double = 0.0,
+    val aimY: Double = 0.0,
+    /** The right stick is held. */
+    val aiming: Boolean = false,
+)
 
-/** An arrow struck an archer at [atMs] (drives the ragdoll on screen). */
-data class HitMark(val side: Side, val part: HitPart, val at: Vec, val push: Vec, val atMs: Long, val kind: ArrowKind = ArrowKind.NORMAL)
+/** A bullet struck something at [at]: a block ([side] null) or a soldier, for the sparks and the damage numbers. */
+data class Impact(val at: Vec, val atMs: Long, val side: Side? = null, val part: HitPart? = null, val damage: Int = 0)
 
 data class DuelState(
     val phase: DuelPhase = DuelPhase.LOADING,
     val game: GameInfo? = null,
-    val field: Field? = null,
-    /** This phone's archer: the inviter stands on the left. */
+    val arena: Arena? = null,
+    /** This phone's soldier: the inviter starts on the left. */
     val mySide: Side = Side.LEFT,
     val myHp: Int = MAX_HP,
     val peerHp: Int = MAX_HP,
     val myLives: Int = GameInfo.LIVES,
     val peerLives: Int = GameInfo.LIVES,
-    val myArrows: Int = GameInfo.ARROWS,
-    val peerArrows: Int = GameInfo.ARROWS,
     val peerUsername: String = "",
-    val arrows: List<LiveArrow> = emptyList(),
-    val hits: List<HitMark> = emptyList(),
+    val me: Soldier = Soldier(Arena.SPAWN_X, 0.0),
+    /** Aim in radians (0: right, π/2: up). */
+    val myAim: Double = 0.0,
+    val peer: Soldier = Soldier(Arena.WIDTH - Arena.SPAWN_X, 0.0),
+    val peerAim: Double = PI,
+    val peerWeapon: Weapon = Weapon.PISTOL,
+    val weapon: Weapon = Weapon.PISTOL,
+    /** Rounds left in each gun's magazine. */
+    val ammo: Map<Weapon, Int> = Weapon.entries.associateWith { it.magazine },
+    /** Reloading [weapon] until then; 0 when not. */
+    val reloadUntilMs: Long = 0,
+    val myLastShotMs: Long = 0,
+    val peerLastShotMs: Long = 0,
+    val bullets: List<Bullet> = emptyList(),
+    val impacts: List<Impact> = emptyList(),
+    /** Down after losing a life until then (then back at the start). */
+    val myDownUntilMs: Long = 0,
+    val peerDownUntilMs: Long = 0,
     val countdownEndsAtMs: Long = 0,
-    val reloadedAtMs: Long = 0,
-    /** The arrow the next shot uses; a special one goes back to normal after it is shot. */
-    val selected: ArrowKind = ArrowKind.NORMAL,
-    /** When each special arrow was last shot (its own wait, [ArrowKind.cooldownMs]). */
-    val usedAtMs: Map<ArrowKind, Long> = emptyMap(),
-    /** An ice arrow froze this phone's bow until then. */
-    val frozenUntilMs: Long = 0,
+    /** When the time is up (this phone's clock). */
+    val roundEndsAtMs: Long = 0,
     val youWon: Boolean? = null,
     val endReason: String? = null,
 ) {
+    fun myDown(nowMs: Long) = nowMs < myDownUntilMs
+    fun peerDown(nowMs: Long) = nowMs < peerDownUntilMs
+
     companion object {
         const val MAX_HP = 100
     }
 }
 
 /**
- * One Arrow Duel on this phone (D-33): real time, both archers shoot whenever their bow is ready. This phone flies its
- * own arrows and, when one strikes the other archer, tells the server, which keeps the health points; the other
- * person's arrows arrive as two numbers and are flown again here, so both phones see the same flight.
+ * One Jet Duel on this phone (D-33, guns and jetpacks since 2026-12-05): real time. This phone moves its own soldier
+ * and flies its own bullets; it sends where it is about 15 times a second and each shot as it leaves the gun, and
+ * claims a hit when one of its bullets strikes the other soldier. The server keeps the health and the lives and tells
+ * both phones. The other soldier is drawn from its last reported place, carried forward by its speed.
  */
 class DuelController(
     private val repo: GameRepository,
     private val signals: RealtimeSignals?,
+    private val link: GameLink?,
     private val scope: CoroutineScope,
     val nowMs: () -> Long,
+    private val random: Random = Random.Default,
 ) {
     private val _state = MutableStateFlow(DuelState())
     val state: StateFlow<DuelState> = _state.asStateFlow()
@@ -120,8 +143,13 @@ class DuelController(
     private var watcher: Job? = null
     private var listener: Job? = null
     private var started = false
-    /** Shots sent to the server and not yet answered; while 0 the server's arrow count is taken as it is. */
-    private var shotsInFlight = 0
+    private var lastFrameMs = 0L
+    private var lastSentMs = 0L
+    /** The other soldier's last report: where, how fast, and when it arrived. */
+    private var peerReport: Soldier? = null
+    private var peerReportMs = 0L
+    /** Waiting to come back at the start after losing a life. */
+    private var respawnPending = false
 
     /** Opens the game on [connectionId]: [invite] sends a new invite unless one is already running. */
     fun start(connectionId: String, invite: Boolean) {
@@ -178,91 +206,146 @@ class DuelController(
         scope.launch { (repo.leave(game.id) as? GameResult.Ok)?.let { apply(it.value) } }
     }
 
-    /** Milliseconds the bow still needs before it can shoot again (reload or ice); 0 when ready. */
-    fun reloadLeftMs(): Long = (maxOf(_state.value.reloadedAtMs, _state.value.frozenUntilMs) - nowMs()).coerceAtLeast(0)
-
-    /** Milliseconds before [kind] can be used again; 0 when ready. */
-    fun cooldownLeftMs(kind: ArrowKind): Long {
-        val used = _state.value.usedAtMs[kind] ?: return 0
-        return (used + kind.cooldownMs - nowMs()).coerceAtLeast(0)
-    }
-
-    /** Picks the arrow for the next shot; a special one only once its wait is over. Tapping it again picks normal. */
-    fun select(kind: ArrowKind) {
-        val next = if (_state.value.selected == kind) ArrowKind.NORMAL else kind
-        if (next != ArrowKind.NORMAL && cooldownLeftMs(next) > 0) return
-        _state.update { it.copy(selected = next) }
-    }
-
-    /**
-     * Shoots with the bow drawn by [pullX], [pullY] (world directions, length 0..1, see [Arrow.launch]). Returns false
-     * when the bow is not ready or the game is not running.
-     */
-    fun shoot(pullX: Double, pullY: Double): Boolean {
-        val s = _state.value
-        val game = s.game ?: return false
-        val field = s.field ?: return false
-        val now = nowMs()
-        if (s.phase == DuelPhase.COUNTDOWN && now >= s.countdownEndsAtMs) _state.update { it.copy(phase = DuelPhase.PLAYING) }
-        if (_state.value.phase != DuelPhase.PLAYING || now < s.reloadedAtMs || now < s.frozenUntilMs || s.myArrows <= 0) return false
-        if (pullX * pullX + pullY * pullY < MIN_PULL * MIN_PULL) return false
-        val kind = if (cooldownLeftMs(s.selected) > 0) ArrowKind.NORMAL else s.selected
-        val v = Arrow.launch(pullX, pullY, kind)
-        val n = ++seq
-        val flight = Arrow.fly(field, s.mySide, v, kind = kind)
-        val arrow = LiveArrow(n, s.mySide, flight, now, mine = true, kind = kind)
-        _state.update {
-            it.copy(
-                arrows = (it.arrows + arrow).takeLast(MAX_ARROWS),
-                myArrows = it.myArrows - 1,
-                reloadedAtMs = now + RELOAD_MS,
-                selected = ArrowKind.NORMAL,
-                usedAtMs = if (kind == ArrowKind.NORMAL) it.usedAtMs else it.usedAtMs + (kind to now),
-            )
+    /** Switches between the pistol and the rifle (a reload in progress stops). */
+    fun switchWeapon() {
+        _state.update { s ->
+            val next = if (s.weapon == Weapon.PISTOL) Weapon.RIFLE else Weapon.PISTOL
+            s.copy(weapon = next, reloadUntilMs = if (s.ammo.getValue(next) == 0) nowMs() + next.reloadMs else 0)
         }
-        shotsInFlight++
-        scope.launch {
-            val sent = repo.shot(game.id, n, v.x, v.y, kind)
-            shotsInFlight--
-            if (sent is GameResult.Failed) {
-                // The server did not take it (too soon after a slow earlier shot, or no connection): the other phone
-                // never sees it, so it is taken back here too and the arrow is not used up.
-                _state.update {
-                    it.copy(
-                        arrows = it.arrows.filterNot { a -> a.mine && a.seq == n },
-                        myArrows = it.myArrows + 1,
-                        usedAtMs = if (kind == ArrowKind.NORMAL) it.usedAtMs else it.usedAtMs - kind,
-                    )
-                }
-                refresh()
-                return@launch
-            }
-            delay((flight.duration * 1000).toLong())
-            // A miss is told too, so the game ends as soon as the last arrows have landed.
-            val part = landed(flight, kind) ?: HitPart.MISS
-            (repo.hit(game.id, n, part) as? GameResult.Ok)?.let { apply(it.value) }
-        }
-        return true
     }
 
-    /** The aim line while drawing: the first part of the flight only, so aiming still takes skill. */
-    fun preview(pullX: Double, pullY: Double): Flight? {
-        val s = _state.value
-        val field = s.field ?: return null
-        val kind = if (cooldownLeftMs(s.selected) > 0) ArrowKind.NORMAL else s.selected
-        return Arrow.fly(field, s.mySide, Arrow.launch(pullX, pullY, kind), maxTime = PREVIEW_S, kind = kind)
-    }
-
-    /** Ends the countdown on time, and drops arrows that landed long ago and old hit marks (called every frame). */
-    fun tick() {
+    /** Reloads the gun in hand, unless it is full or already reloading. */
+    fun reload() {
         val now = nowMs()
         _state.update { s ->
-            s.copy(
-                phase = if (s.phase == DuelPhase.COUNTDOWN && now >= s.countdownEndsAtMs) DuelPhase.PLAYING else s.phase,
-                arrows = s.arrows.filter { now - it.startMs < (it.flight.duration * 1000).toLong() + KEEP_LANDED_MS },
-                hits = s.hits.filter { now - it.atMs < KEEP_HIT_MS },
-            )
+            if (s.reloadUntilMs > now || s.ammo.getValue(s.weapon) == s.weapon.magazine) s else s.copy(reloadUntilMs = now + s.weapon.reloadMs)
         }
+    }
+
+    /** Milliseconds of reloading left; 0 when the gun is ready. */
+    fun reloadLeftMs(): Long = (_state.value.reloadUntilMs - nowMs()).coerceAtLeast(0)
+
+    /**
+     * One frame: moves this soldier by the [sticks], fires while the right stick is pushed far, moves the bullets and
+     * the other soldier, and sends this soldier's place now and then. Called by the screen every frame.
+     */
+    fun frame(sticks: Sticks) {
+        val now = nowMs()
+        val dt = if (lastFrameMs == 0L) 1.0 / 60 else ((now - lastFrameMs) / 1000.0).coerceIn(0.0, 0.1)
+        val previous = if (lastFrameMs == 0L) now else lastFrameMs
+        lastFrameMs = now
+        val begin = _state.value
+        if (begin.phase == DuelPhase.COUNTDOWN && now >= begin.countdownEndsAtMs) _state.update { it.copy(phase = DuelPhase.PLAYING) }
+        val s0 = _state.value
+        val arena = s0.arena ?: return
+        val live = s0.phase == DuelPhase.COUNTDOWN || s0.phase == DuelPhase.PLAYING
+
+        var s = s0
+        if (live) {
+            // Back at the start after losing a life, with full tanks and magazines.
+            if (respawnPending && now >= s.myDownUntilMs) {
+                respawnPending = false
+                val at = arena.spawn(s.mySide)
+                s = s.copy(me = Soldier(at.x, at.y, onGround = true), ammo = Weapon.entries.associateWith { it.magazine }, reloadUntilMs = 0)
+            }
+            val down = s.myDown(now)
+            // A soldier who is down lies still (it still falls to the ground).
+            val me = (if (down) s.me.copy(vx = 0.0) else s.me).step(dt, if (down) 0.0 else sticks.moveX, !down && sticks.moveY > FLY_STICK, arena)
+            val aim = when {
+                down -> s.myAim
+                sticks.aiming && hypot(sticks.aimX, sticks.aimY) > AIM_STICK -> atan2(sticks.aimY, sticks.aimX)
+                // Without aiming, the soldier faces the way it walks.
+                sticks.moveX > 0.3 && abs(s.myAim) > PI / 2 -> 0.0
+                sticks.moveX < -0.3 && abs(s.myAim) < PI / 2 -> PI
+                else -> s.myAim
+            }
+            s = s.copy(me = me, myAim = aim)
+            // A finished reload fills the magazine.
+            if (s.reloadUntilMs in 1..now) s = s.copy(reloadUntilMs = 0, ammo = s.ammo + (s.weapon to s.weapon.magazine))
+            if (s.phase == DuelPhase.PLAYING && !down && sticks.aiming && hypot(sticks.aimX, sticks.aimY) > FIRE_STICK) s = fire(s, now)
+        }
+        s = s.copy(peer = peerNow(s, now, dt))
+        s = moveBullets(s, previous, now)
+        s = s.copy(impacts = s.impacts.filter { now - it.atMs < KEEP_IMPACT_MS })
+        _state.value = s
+
+        if (live && now - lastSentMs >= SEND_EVERY_MS) {
+            lastSentMs = now
+            val game = s.game ?: return
+            val me = s.me
+            var flags = 0
+            if (me.flying) flags = flags or FLAG_FLYING
+            if (s.weapon == Weapon.RIFLE) flags = flags or FLAG_RIFLE
+            if (me.onGround) flags = flags or FLAG_GROUND
+            link?.send("game.move", mapOf("gameId" to game.id, "x" to round2(me.x), "y" to round2(me.y), "vx" to round2(me.vx), "vy" to round2(me.vy), "aim" to round2(s.myAim), "f" to flags))
+        }
+    }
+
+    private fun fire(s: DuelState, now: Long): DuelState {
+        val game = s.game ?: return s
+        val weapon = s.weapon
+        val ammo = s.ammo.getValue(weapon)
+        if (s.reloadUntilMs > now || now - s.myLastShotMs < weapon.gapMs) return s
+        if (ammo <= 0) return s.copy(reloadUntilMs = now + weapon.reloadMs)
+        val from = Soldier.muzzle(s.me.feet, s.myAim)
+        // A barrel poking into a wall stops the bullet at once (moveBullets).
+        val angle = s.myAim + (random.nextDouble() * 2 - 1) * weapon.spread
+        val n = ++seq
+        val bullet = Bullet(n, mine = true, weapon = weapon, from = from, angle = angle, startMs = now)
+        link?.send("game.fire", mapOf("gameId" to game.id, "seq" to n, "x" to round2(from.x), "y" to round2(from.y), "angle" to round4(angle), "weapon" to weapon.wire))
+        val left = ammo - 1
+        return s.copy(
+            bullets = (s.bullets + bullet).takeLast(MAX_BULLETS),
+            ammo = s.ammo + (weapon to left),
+            myLastShotMs = now,
+            // An empty magazine reloads by itself.
+            reloadUntilMs = if (left == 0) now + weapon.reloadMs else s.reloadUntilMs,
+        )
+    }
+
+    /** Moves each bullet from where it was at [fromMs] to where it is at [toMs]; one that strikes something stops. */
+    private fun moveBullets(s: DuelState, fromMs: Long, toMs: Long): DuelState {
+        val arena = s.arena ?: return s
+        val game = s.game
+        val kept = ArrayList<Bullet>(s.bullets.size)
+        val impacts = s.impacts.toMutableList()
+        for (b in s.bullets) {
+            val t0 = (fromMs - b.startMs).coerceAtLeast(0) / 1000.0
+            val t1 = ((toMs - b.startMs) / 1000.0).coerceAtMost(b.weapon.lifeS)
+            if (t0 >= b.weapon.lifeS) continue
+            val a = b.at(t0)
+            val z = b.at(t1)
+            val wall = arena.firstBlock(a, z)
+            // My bullets strike the other soldier; theirs strike mine (only the sparks: the server says the damage).
+            val targetSide = if (b.mine) s.mySide.other else s.mySide
+            val target = if (b.mine) s.peer.feet else s.me.feet
+            val targetDown = if (b.mine) s.peerDown(toMs) else s.myDown(toMs)
+            val hit = if (targetDown || s.phase != DuelPhase.PLAYING) null else Soldier.hitTest(target, a, z)
+            when {
+                hit != null && (wall == null || hit.first <= wall) -> {
+                    val at = a + (z - a) * hit.first
+                    val part = hit.second
+                    impacts += Impact(at, toMs, targetSide, part, if (b.mine) b.weapon.damage(part) else 0)
+                    if (b.mine && game != null) link?.send("game.hit", mapOf("gameId" to game.id, "seq" to b.seq, "part" to part.wire))
+                }
+                wall != null -> impacts += Impact(a + (z - a) * wall, toMs)
+                t1 >= b.weapon.lifeS -> Unit
+                else -> kept += b
+            }
+        }
+        return s.copy(bullets = kept, impacts = impacts.takeLast(MAX_IMPACTS))
+    }
+
+    /** The other soldier: its last report carried forward a little, eased in so it does not jump. */
+    private fun peerNow(s: DuelState, now: Long, dt: Double): Soldier {
+        val report = peerReport ?: return s.peer
+        val ahead = ((now - peerReportMs) / 1000.0).coerceAtMost(MAX_AHEAD_S)
+        val tx = (report.x + report.vx * ahead).coerceIn(0.0, Arena.WIDTH)
+        val ty = (report.y + report.vy * ahead).coerceIn(0.0, Arena.HEIGHT)
+        val shown = s.peer
+        if (hypot(tx - shown.x, ty - shown.y) > SNAP_M) return report.copy(x = tx, y = ty)
+        val k = (dt * EASE).coerceAtMost(1.0)
+        return report.copy(x = shown.x + (tx - shown.x) * k, y = shown.y + (ty - shown.y) * k)
     }
 
     private fun listen() {
@@ -272,10 +355,21 @@ class DuelController(
             live.signals.collect { signal ->
                 val game = _state.value.game ?: return@collect
                 when (signal) {
-                    is RealtimeSignal.GameShot -> if (signal.gameId == game.id) peerShot(signal.seq, signal.vx, signal.vy, ArrowKind.fromWire(signal.kind))
+                    is RealtimeSignal.GameMove -> if (signal.gameId == game.id) {
+                        peerReport = Soldier(signal.x, signal.y, signal.vx, signal.vy, onGround = signal.f and FLAG_GROUND != 0, flying = signal.f and FLAG_FLYING != 0)
+                        peerReportMs = nowMs()
+                        _state.update { it.copy(peerAim = signal.aim, peerWeapon = if (signal.f and FLAG_RIFLE != 0) Weapon.RIFLE else Weapon.PISTOL) }
+                    }
+                    is RealtimeSignal.GameFire -> if (signal.gameId == game.id) {
+                        val now = nowMs()
+                        val bullet = Bullet(signal.seq, mine = false, weapon = Weapon.fromWire(signal.weapon), from = Vec(signal.x, signal.y), angle = signal.angle, startMs = now)
+                        _state.update {
+                            if (it.bullets.any { b -> !b.mine && b.seq == signal.seq }) it
+                            else it.copy(bullets = (it.bullets + bullet).takeLast(MAX_BULLETS), peerLastShotMs = now, peerAim = signal.angle)
+                        }
+                    }
                     is RealtimeSignal.GameHit -> if (signal.gameId == game.id) {
-                        val ice = ArrowKind.fromWire(signal.kind) == ArrowKind.ICE
-                        _state.update { it.copy(myHp = signal.hp, myLives = signal.lives ?: it.myLives, frozenUntilMs = if (ice) nowMs() + ArrowKind.FREEZE_MS else it.frozenUntilMs) }
+                        if (signal.target == "you") setMine(signal.hp, signal.lives) else setPeer(signal.hp, signal.lives)
                     }
                     else -> Unit
                 }
@@ -283,36 +377,22 @@ class DuelController(
         }
     }
 
-    private fun peerShot(n: Int, vx: Double, vy: Double, kind: ArrowKind) {
-        val s = _state.value
-        val field = s.field ?: return
-        if (s.arrows.any { !it.mine && it.seq == n }) return
+    /** This user's health and lives from the server; a lost life puts the soldier down for a moment. */
+    private fun setMine(hp: Int, lives: Int) {
         val now = nowMs()
-        val flight = Arrow.fly(field, s.mySide.other, Vec(vx, vy), kind = kind)
-        _state.update {
-            it.copy(
-                arrows = (it.arrows + LiveArrow(n, s.mySide.other, flight, now, mine = false, kind = kind)).takeLast(MAX_ARROWS),
-                peerArrows = (it.peerArrows - 1).coerceAtLeast(0),
-            )
-        }
-        if (flight.end is FlightEnd.Hit || flight.end is FlightEnd.Blast) {
-            scope.launch {
-                delay((flight.duration * 1000).toLong())
-                landed(flight, kind)
-            }
+        _state.update { s ->
+            val lost = lives < s.myLives && lives > 0 && s.phase != DuelPhase.OVER
+            if (lost) respawnPending = true
+            s.copy(myHp = hp, myLives = lives, myDownUntilMs = if (lost) now + RESPAWN_MS else s.myDownUntilMs)
         }
     }
 
-    /** Marks where a landed arrow struck (for the ragdoll and effects); returns the part to claim, if any. */
-    private fun landed(flight: Flight, kind: ArrowKind): HitPart? {
-        val (side, part, at) = when (val end = flight.end) {
-            is FlightEnd.Hit -> Triple(end.side, end.part, end.at)
-            is FlightEnd.Blast -> Triple(end.side, HitPart.SPLASH, end.at)
-            else -> return null
+    private fun setPeer(hp: Int, lives: Int) {
+        val now = nowMs()
+        _state.update { s ->
+            val lost = lives < s.peerLives && lives > 0 && s.phase != DuelPhase.OVER
+            s.copy(peerHp = hp, peerLives = lives, peerDownUntilMs = if (lost) now + RESPAWN_MS else s.peerDownUntilMs)
         }
-        val push = flight.headingAt(flight.duration)
-        _state.update { it.copy(hits = (it.hits + HitMark(side, part, at, push, nowMs(), kind)).takeLast(MAX_HITS)) }
-        return part
     }
 
     private fun watch(connectionId: String) {
@@ -345,10 +425,18 @@ class DuelController(
 
     private fun apply(game: GameInfo) {
         val now = nowMs()
+        val before = _state.value
+        val fresh = before.game?.id != game.id
+        if (fresh) {
+            peerReport = null
+            respawnPending = false
+            seq = 0
+        }
         _state.update { s ->
             // A new game on the same connection (after the last one ended) starts clean.
-            val fresh = s.game?.id != game.id
-            val field = if (fresh || s.field == null) Field.fromSeed(game.seed) else s.field
+            val base = if (fresh) DuelState(phase = s.phase) else s
+            val arena = if (fresh || s.arena == null) Arena.fromSeed(game.seed) else s.arena
+            val mySide = if (game.invitedByYou) Side.LEFT else Side.RIGHT
             val phase = when (game.status) {
                 GameStatus.INVITED -> if (game.invitedByYou) DuelPhase.WAITING_FOR_PEER else DuelPhase.INVITED
                 GameStatus.PLAYING -> when (s.phase) {
@@ -360,23 +448,33 @@ class DuelController(
             }
             // The countdown runs here from when this phone first saw the game start, so it never ends before the
             // server's (which started first); no clocks need to agree.
-            val countdownEnds = if (phase == DuelPhase.COUNTDOWN && s.phase != DuelPhase.COUNTDOWN) now + COUNTDOWN_MS else s.countdownEndsAtMs
-            s.copy(
+            val starting = phase == DuelPhase.COUNTDOWN && (fresh || s.phase != DuelPhase.COUNTDOWN)
+            val countdownEnds = if (starting) now + COUNTDOWN_MS else base.countdownEndsAtMs
+            val spawnMe = arena.spawn(mySide)
+            val spawnPeer = arena.spawn(mySide.other)
+            val placed = fresh || base.game?.status == GameStatus.INVITED && game.status == GameStatus.PLAYING
+            // A life lost while a signal was missed still puts the soldier down.
+            val myLost = !fresh && game.yourLives < s.myLives && game.yourLives > 0 && game.status == GameStatus.PLAYING
+            val peerLost = !fresh && game.peerLives < s.peerLives && game.peerLives > 0 && game.status == GameStatus.PLAYING
+            if (myLost) respawnPending = true
+            base.copy(
                 phase = phase,
                 game = game,
-                field = field,
-                mySide = if (game.invitedByYou) Side.LEFT else Side.RIGHT,
+                arena = arena,
+                mySide = mySide,
                 myHp = game.yourHp,
                 peerHp = game.peerHp,
                 myLives = game.yourLives,
                 peerLives = game.peerLives,
-                // The server's count, but never more than this phone has seen shot (a shot may be on its way).
-                myArrows = if (fresh || shotsInFlight == 0) game.yourArrows else minOf(s.myArrows, game.yourArrows),
-                peerArrows = if (fresh) game.peerArrows else minOf(s.peerArrows, game.peerArrows),
                 peerUsername = game.peerUsername,
-                arrows = if (fresh) emptyList() else s.arrows,
-                hits = if (fresh) emptyList() else s.hits,
+                me = if (placed) Soldier(spawnMe.x, spawnMe.y, onGround = true) else base.me,
+                myAim = if (placed) (if (mySide == Side.LEFT) 0.0 else PI) else base.myAim,
+                peer = if (placed) Soldier(spawnPeer.x, spawnPeer.y, onGround = true) else base.peer,
+                peerAim = if (placed) (if (mySide == Side.LEFT) PI else 0.0) else base.peerAim,
+                myDownUntilMs = if (myLost) now + RESPAWN_MS else base.myDownUntilMs,
+                peerDownUntilMs = if (peerLost) now + RESPAWN_MS else base.peerDownUntilMs,
                 countdownEndsAtMs = countdownEnds,
+                roundEndsAtMs = if (starting) countdownEnds + ROUND_MS else base.roundEndsAtMs,
                 youWon = game.youWon,
                 endReason = game.endReason,
             )
@@ -395,16 +493,30 @@ class DuelController(
     }
 
     companion object {
-        /** A little longer than the server's minimum gap between shots (900 ms). */
-        const val RELOAD_MS = 1_100L
         const val COUNTDOWN_MS = 3_200L
-        const val PREVIEW_S = 0.3
-        const val MIN_PULL = 0.12
-        const val MAX_ARROWS = 24
-        const val MAX_HITS = 12
-        const val KEEP_LANDED_MS = 6_000L
-        const val KEEP_HIT_MS = 2_500L
+        /** The server's GAME.roundMs. */
+        const val ROUND_MS = 6 * 60_000L
+        /** A little longer than the server's GAME.respawnMs (2.5 s). */
+        const val RESPAWN_MS = 2_600L
+        /** The left stick pushed up this far flies. */
+        const val FLY_STICK = 0.45
+        /** The right stick turns the gun from this far, and fires from [FIRE_STICK]. */
+        const val AIM_STICK = 0.2
+        const val FIRE_STICK = 0.55
+        const val SEND_EVERY_MS = 66L
+        const val MAX_BULLETS = 48
+        const val MAX_IMPACTS = 24
+        const val KEEP_IMPACT_MS = 900L
+        const val MAX_AHEAD_S = 0.25
+        const val SNAP_M = 4.0
+        const val EASE = 14.0
         const val POLL_MS = 2_000L
         const val SIGNALLED_POLL_MS = 10_000L
+        const val FLAG_FLYING = 1
+        const val FLAG_RIFLE = 2
+        const val FLAG_GROUND = 4
+
+        private fun round2(v: Double) = Math.round(v * 100) / 100.0
+        private fun round4(v: Double) = Math.round(v * 10_000) / 10_000.0
     }
 }

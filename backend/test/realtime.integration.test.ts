@@ -11,7 +11,8 @@ import { ChatService } from "../src/chat/service.js";
 import { ConnectionService } from "../src/connections/service.js";
 import { PrismaDatabase } from "../src/db/database.js";
 import { RealtimeHub } from "../src/realtime/hub.js";
-import { WS_CLOSE } from "../src/routes/realtime.js";
+import { WS_CLOSE, WS_MAX_FRAMES_PER_SECOND } from "../src/routes/realtime.js";
+import { GAME, GameService, prismaPairs } from "../src/games/service.js";
 import { resetDatabase, TEST_DB_URL, testConfig } from "./helpers.js";
 
 const media: MediaGateway = {
@@ -50,6 +51,9 @@ describe.skipIf(!TEST_DB_URL)("realtime signals over /api/v1/ws (PostgreSQL)", (
   let database: PrismaDatabase;
   let auth: AuthService;
   let hub: RealtimeHub;
+  let games: GameService;
+  /** How far the game clock runs ahead of the real one (to skip the countdown). */
+  let ahead = 0;
   let app: FastifyInstance;
   let base: string;
   let ip = 0;
@@ -68,6 +72,8 @@ describe.skipIf(!TEST_DB_URL)("realtime signals over /api/v1/ws (PostgreSQL)", (
     await app?.close();
     await resetDatabase(database.prisma);
     hub = new RealtimeHub();
+    ahead = 0;
+    games = new GameService(prismaPairs(database.prisma), hub, null, () => Date.now() + ahead);
     app = buildApp({
       config,
       database: { checkReadiness: database.checkReadiness.bind(database), close: async () => {} },
@@ -77,6 +83,7 @@ describe.skipIf(!TEST_DB_URL)("realtime signals over /api/v1/ws (PostgreSQL)", (
       chat: new ChatService(database.prisma, undefined, null, hub),
       media,
       realtime: { hub, recheckMs: 100 },
+      games,
       logger: false,
     });
     await app.listen({ host: "127.0.0.1", port: 0 });
@@ -212,8 +219,38 @@ describe.skipIf(!TEST_DB_URL)("realtime signals over /api/v1/ws (PostgreSQL)", (
   it("closes a socket that floods the server", async () => {
     const alice = await login("alice");
     const a = await connect(bearer(alice));
-    for (let i = 0; i < 25; i++) a.ws.send("x");
+    for (let i = 0; i < WS_MAX_FRAMES_PER_SECOND + 5; i++) a.ws.send("x");
     await a.waitFor(() => a.closed !== null, "close after flood");
     expect(a.closed).toBe(WS_CLOSE.policy);
+  });
+
+  it("passes Arrow Duel frames to the other player, and the server's hit result to both", async () => {
+    const { alice, bob, connectionId } = await pair();
+    const [a, b] = [await connect(bearer(alice)), await connect(bearer(bob))];
+    const game = (await req(alice, "POST", `/connections/${connectionId}/game`, {})).json();
+    expect(game).toMatchObject({ state: "invited", yourLives: GAME.livesPerPlayer, endsAt: null });
+    expect((await req(bob, "POST", `/games/${game.id}/accept`, {})).json()).toMatchObject({ state: "playing" });
+    const send = (c: Client, type: string, data: object) => c.ws.send(JSON.stringify({ type, data: { gameId: game.id, ...data } }));
+
+    send(a, "game.move", { x: 12.5, y: 3, vx: 4, vy: 0, aim: 0.25, f: 1 });
+    await b.waitFor(() => b.frames.some((f) => f.type === "game.move"), "game.move for bob");
+    expect(b.frames.find((f) => f.type === "game.move")!.data).toEqual({ gameId: game.id, x: 12.5, y: 3, vx: 4, vy: 0, aim: 0.25, f: 1 });
+    expect(a.frames.some((f) => f.type === "game.move")).toBe(false);
+
+    // Frames that do not fit are dropped without closing the socket.
+    a.ws.send("not json");
+    send(a, "game.fire", { seq: 1, x: 12, y: 3, angle: 0, weapon: "bazooka" });
+    send(a, "game.move", { x: "far", y: 3, vx: 0, vy: 0, aim: 0, f: 0 });
+    ahead = GAME.countdownMs;
+    send(a, "game.fire", { seq: 1, x: 12, y: 3, angle: 0, weapon: "pistol" });
+    await b.waitFor(() => b.frames.some((f) => f.type === "game.fire"), "game.fire for bob");
+    expect(b.frames.filter((f) => f.type === "game.fire").map((f) => f.data)).toEqual([{ gameId: game.id, seq: 1, x: 12, y: 3, angle: 0, weapon: "pistol" }]);
+    send(a, "game.hit", { seq: 1, part: "body" });
+    await a.waitFor(() => a.frames.some((f) => f.type === "game.hit"), "game.hit for alice");
+    await b.waitFor(() => b.frames.some((f) => f.type === "game.hit"), "game.hit for bob");
+    expect(a.frames.find((f) => f.type === "game.hit")!.data).toMatchObject({ target: "peer", hp: 82, part: "body" });
+    expect(b.frames.find((f) => f.type === "game.hit")!.data).toMatchObject({ target: "you", hp: 82, lives: GAME.livesPerPlayer });
+    expect(a.closed).toBeNull();
+    expect((await req(bob, "GET", `/connections/${connectionId}/game`)).json().game).toMatchObject({ yourHp: 82 });
   });
 });
