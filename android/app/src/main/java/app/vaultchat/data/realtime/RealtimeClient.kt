@@ -4,6 +4,7 @@ import app.vaultchat.data.auth.AuthorizedCaller
 import app.vaultchat.data.network.ApiClient
 import app.vaultchat.data.network.ApiErrorBody
 import app.vaultchat.data.network.ApiResult
+import app.vaultchat.domain.game.GameLink
 import app.vaultchat.domain.realtime.RealtimeSignal
 import app.vaultchat.domain.realtime.RealtimeSignals
 import kotlinx.coroutines.currentCoroutineContext
@@ -19,6 +20,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -38,14 +40,14 @@ data class SignalFrame(val type: String, val data: JsonObject = JsonObject(empty
  * The app's live connection to GET /api/v1/ws. The token goes in the Authorization header, never
  * the URL. Reconnects with backoff (1, 2, 4 … 30 s); an expired token is refreshed through the shared
  * [AuthorizedCaller]; a revoked session stops it. Run only while the app is in front: in the
- * background, calls arrive by push instead.
+ * background, calls arrive by push instead. Besides pongs, the app sends only Jet Duel's game frames on it.
  */
 class RealtimeClient(
     baseUrl: String,
     http: OkHttpClient,
     private val caller: AuthorizedCaller,
     private val json: Json = ApiClient.defaultJson,
-) : RealtimeSignals {
+) : RealtimeSignals, GameLink {
     private val url = baseUrl.toHttpUrl().resolve("api/v1/ws")!!
     private val client = http.newBuilder().readTimeout(0, TimeUnit.SECONDS).pingInterval(30, TimeUnit.SECONDS).build()
 
@@ -53,6 +55,24 @@ class RealtimeClient(
     override val signals: SharedFlow<RealtimeSignal> = _signals.asSharedFlow()
     private val _connected = MutableStateFlow(false)
     override val connected: StateFlow<Boolean> = _connected.asStateFlow()
+
+    /** The open socket, for the game frames this app sends (Jet Duel, docs/14 §10). */
+    @Volatile private var open: WebSocket? = null
+
+    /** Sends one game frame; false while not connected (the frame is dropped: the next one carries on). */
+    override fun send(type: String, data: Map<String, Any>): Boolean {
+        val socket = open ?: return false
+        val body = JsonObject(
+            data.mapValues { (_, v) ->
+                when (v) {
+                    is Number -> JsonPrimitive(v)
+                    is Boolean -> JsonPrimitive(v)
+                    else -> JsonPrimitive(v.toString())
+                }
+            },
+        )
+        return socket.send(json.encodeToString(SignalFrame.serializer(), SignalFrame(type, body)))
+    }
 
     /** Runs until cancelled or the session ends. */
     suspend fun run() {
@@ -72,6 +92,7 @@ class RealtimeClient(
         val opened = AtomicBoolean(false)
         fun finish(result: ApiResult<Unit>) {
             _connected.value = false
+            open = null
             if (done.compareAndSet(false, true)) cont.resume(result)
         }
         val socket = client.newWebSocket(
@@ -79,6 +100,7 @@ class RealtimeClient(
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     opened.set(true)
+                    open = webSocket
                     _connected.value = true
                 }
 
@@ -98,6 +120,7 @@ class RealtimeClient(
             },
         )
         cont.invokeOnCancellation {
+            open = null
             socket.cancel()
             _connected.value = false
         }
@@ -115,19 +138,31 @@ class RealtimeClient(
             "notes.changed" -> field("noteId")?.let { RealtimeSignal.NotesChanged(it) }
             "game.changed" -> field("connectionId")?.let { RealtimeSignal.GameChanged(it) }
             "treat.changed" -> field("connectionId")?.let { RealtimeSignal.TreatChanged(it) }
-            "game.shot" -> {
+            "game.move" -> {
+                val id = field("gameId")
+                val n = listOf("x", "y", "vx", "vy", "aim").map { name -> field(name)?.toDoubleOrNull()?.takeIf { it.isFinite() } }
+                val f = field("f")?.toIntOrNull()
+                if (id != null && f != null && n.all { it != null }) RealtimeSignal.GameMove(id, n[0]!!, n[1]!!, n[2]!!, n[3]!!, n[4]!!, f) else null
+            }
+            "game.fire" -> {
                 val id = field("gameId")
                 val seq = field("seq")?.toIntOrNull()
-                val vx = field("vx")?.toDoubleOrNull()
-                val vy = field("vy")?.toDoubleOrNull()
-                if (id != null && seq != null && vx != null && vy != null && vx.isFinite() && vy.isFinite()) RealtimeSignal.GameShot(id, seq, vx, vy, field("kind") ?: "normal") else null
+                val n = listOf("x", "y", "angle").map { name -> field(name)?.toDoubleOrNull()?.takeIf { it.isFinite() } }
+                val weapon = field("weapon")
+                if (id != null && seq != null && weapon != null && n.all { it != null }) RealtimeSignal.GameFire(id, seq, n[0]!!, n[1]!!, n[2]!!, weapon) else null
             }
             "game.hit" -> {
                 val id = field("gameId")
                 val seq = field("seq")?.toIntOrNull()
                 val hp = field("hp")?.toIntOrNull()
+                val lives = field("lives")?.toIntOrNull()
                 val part = field("part")
-                if (id != null && seq != null && hp != null && part != null) RealtimeSignal.GameHit(id, seq, part, hp, field("kind") ?: "normal", field("lives")?.toIntOrNull()) else null
+                val target = field("target")
+                if (id != null && seq != null && hp != null && lives != null && part != null && target != null) {
+                    RealtimeSignal.GameHit(id, seq, part, hp, lives, field("weapon") ?: "pistol", target)
+                } else {
+                    null
+                }
             }
             else -> null
         }

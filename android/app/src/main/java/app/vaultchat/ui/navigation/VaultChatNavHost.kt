@@ -537,7 +537,7 @@ fun VaultChatNavHost(container: AppContainer) {
             val route = entry.toRoute<GameRoute>()
             val viewModel: GameViewModel = viewModel(
                 factory = viewModelFactory {
-                    initializer { GameViewModel(container.gameApi, container.realtime, route.connectionId, route.invite) }
+                    initializer { GameViewModel(container.gameApi, container.realtime, container.realtime, route.connectionId, route.invite) }
                 },
             )
             GameScreen(

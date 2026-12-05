@@ -4,12 +4,10 @@ import app.vaultchat.data.auth.AuthorizedCaller
 import app.vaultchat.data.auth.EmptyBody
 import app.vaultchat.data.network.ApiResult
 import app.vaultchat.data.network.HttpJson
-import app.vaultchat.domain.game.ArrowKind
 import app.vaultchat.domain.game.GameInfo
 import app.vaultchat.domain.game.GameRepository
 import app.vaultchat.domain.game.GameResult
 import app.vaultchat.domain.game.GameStatus
-import app.vaultchat.domain.game.HitPart
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -24,13 +22,12 @@ data class GameDto(
     /** A server from before lives (owner 2026-12-04) sends none: one life, as it was then. */
     val yourLives: Int = 1,
     val peerLives: Int = 1,
-    val yourArrows: Int = GameInfo.ARROWS,
-    val peerArrows: Int = GameInfo.ARROWS,
     val peerUsername: String,
     val winner: String? = null,
     val endReason: String? = null,
     val treat: String? = null,
     val startsAt: String? = null,
+    val endsAt: String? = null,
 )
 
 @Serializable
@@ -39,13 +36,7 @@ data class CurrentGameDto(val game: GameDto? = null)
 @Serializable
 data class GamesDto(val games: List<GameDto>)
 
-@Serializable
-data class ShotDto(val seq: Int, val vx: Double, val vy: Double, val kind: String)
-
-@Serializable
-data class HitDto(val seq: Int, val part: String)
-
-/** Arrow Duel over the API (D-33, docs/14 §13). */
+/** Jet Duel (Arrow Duel, D-33) over the API, docs/14 §13: invites and results; play itself goes over the socket. */
 class GameApi(private val http: HttpJson, private val caller: AuthorizedCaller) : GameRepository {
     /** Offered or running games on any connection (checked when the app opens, to show an invite). */
     suspend fun mine(): GameResult<List<GameInfo>> =
@@ -62,12 +53,6 @@ class GameApi(private val http: HttpJson, private val caller: AuthorizedCaller) 
 
     override suspend fun leave(gameId: String): GameResult<GameInfo> =
         caller.call { http.post("api/v1/games/$gameId/leave", EmptyBody(), EmptyBody.serializer(), GameDto.serializer(), it) }.map { it.toInfo() }
-
-    override suspend fun shot(gameId: String, seq: Int, vx: Double, vy: Double, kind: ArrowKind): GameResult<Unit> =
-        caller.call { http.post<ShotDto, Unit>("api/v1/games/$gameId/shots", ShotDto(seq, vx, vy, kind.wire), ShotDto.serializer(), null, it) }.map { }
-
-    override suspend fun hit(gameId: String, seq: Int, part: HitPart): GameResult<GameInfo> =
-        caller.call { http.post("api/v1/games/$gameId/hits", HitDto(seq, part.wire), HitDto.serializer(), GameDto.serializer(), it) }.map { it.toInfo() }
 }
 
 private fun GameDto.toInfo() = GameInfo(
@@ -85,8 +70,6 @@ private fun GameDto.toInfo() = GameInfo(
     peerUsername = peerUsername,
     yourLives = yourLives,
     peerLives = peerLives,
-    yourArrows = yourArrows,
-    peerArrows = peerArrows,
     youWon = when (winner) {
         "you" -> true
         "peer" -> false
