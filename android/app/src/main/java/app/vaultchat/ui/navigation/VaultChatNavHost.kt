@@ -65,8 +65,11 @@ import app.vaultchat.ui.call.MiniCall
 import app.vaultchat.ui.call.TalkDialog
 import app.vaultchat.ui.chat.ChatScreen
 import app.vaultchat.ui.game.GameInviteWatcher
+import app.vaultchat.ui.game.arrow.ArrowGameScreen
+import app.vaultchat.ui.game.arrow.ArrowGameViewModel
 import app.vaultchat.ui.treat.TreatsScreen
 import app.vaultchat.ui.treat.TreatsViewModel
+import app.vaultchat.domain.game.GameKind
 import app.vaultchat.domain.treat.TreatCounts
 import app.vaultchat.domain.treat.TreatResult
 import app.vaultchat.ui.game.GameScreen
@@ -165,11 +168,11 @@ data object MapRoute
 data class SnapViewerRoute(val ids: String)
 
 /**
- * Arrow Duel with the person on [connectionId] (D-33): [invite] sends an invite (from the chat menu), [accept] takes
- * theirs (from the invite dialog).
+ * A game with the person on [connectionId] (D-33): [kind] "arrow" (Arrow Duel) or "jet" (Jet Duel); [invite] sends an
+ * invite (from the chat menu), [accept] takes theirs (from the invite dialog).
  */
 @Serializable
-data class GameRoute(val connectionId: String, val peerUsername: String, val invite: Boolean, val accept: Boolean = false)
+data class GameRoute(val connectionId: String, val peerUsername: String, val invite: Boolean, val accept: Boolean = false, val kind: String = "jet")
 
 /** The Party/Date/Gift buckets with the person on [connectionId] (D-34). */
 @Serializable
@@ -321,10 +324,10 @@ fun VaultChatNavHost(container: AppContainer) {
         container.wakeForCall.value = true
         navController.navigate(CallRoute(video = call.kind == CallKind.VIDEO, peerUsername = call.peerUsername, callId = call.id))
     }
-    // An Arrow Duel invite (D-33): asked on the chat screens only, never over the notes, a call or a game.
+    // A game invite (D-33, Arrow Duel or Jet Duel): asked on the chat screens only, never over the notes, a call or a game.
     val onGameScreen = backStack?.destination?.route?.contains("GameRoute") == true
     GameInviteWatcher(container.gameApi, container.realtime, enabled = inChats && !onGameScreen && !locationBlocked) { game ->
-        navController.navigate(GameRoute(game.connectionId, game.peerUsername, invite = false, accept = true))
+        navController.navigate(GameRoute(game.connectionId, game.peerUsername, invite = false, accept = true, kind = game.kind.wire))
     }
     // Stop keeping the screen awake once the call screen is gone. Not before it was shown: a call opened
     // from the notification sets the wake first and reaches the call screen a moment later.
@@ -518,7 +521,7 @@ fun VaultChatNavHost(container: AppContainer) {
                 realUsername = route.username.ifEmpty { route.peerUsername },
                 nickname = route.nickname,
                 onSetNickname = { name -> container.profileApi.setNickname(route.connectionId, name) is ApiResult.Ok },
-                onGame = { navController.navigate(GameRoute(route.connectionId, route.peerUsername, invite = true)) },
+                onGame = { kind -> navController.navigate(GameRoute(route.connectionId, route.peerUsername, invite = true, kind = kind.wire)) },
                 treats = treatCounts,
                 onTreats = { navController.navigate(TreatsRoute(route.connectionId, route.peerUsername)) },
             )
@@ -535,22 +538,27 @@ fun VaultChatNavHost(container: AppContainer) {
             popExitTransition = { sinkOut() },
         ) { entry ->
             val route = entry.toRoute<GameRoute>()
-            val viewModel: GameViewModel = viewModel(
-                factory = viewModelFactory {
-                    initializer { GameViewModel(container.gameApi, container.realtime, container.realtime, route.connectionId, route.invite) }
-                },
-            )
-            GameScreen(
-                viewModel,
-                peerName = route.peerUsername,
-                acceptOnOpen = route.accept,
-                onClose = { navController.popBackStack() },
-                onBuckets = {
-                    navController.navigate(TreatsRoute(route.connectionId, route.peerUsername)) {
-                        popUpTo<GameRoute> { inclusive = true }
-                    }
-                },
-            )
+            val onClose: () -> Unit = { navController.popBackStack() }
+            val onBuckets: () -> Unit = {
+                navController.navigate(TreatsRoute(route.connectionId, route.peerUsername)) {
+                    popUpTo<GameRoute> { inclusive = true }
+                }
+            }
+            if (GameKind.fromWire(route.kind) == GameKind.ARROW) {
+                val viewModel: ArrowGameViewModel = viewModel(
+                    factory = viewModelFactory {
+                        initializer { ArrowGameViewModel(container.gameApi, container.realtime, route.connectionId, route.invite) }
+                    },
+                )
+                ArrowGameScreen(viewModel, peerName = route.peerUsername, acceptOnOpen = route.accept, onClose = onClose, onBuckets = onBuckets)
+            } else {
+                val viewModel: GameViewModel = viewModel(
+                    factory = viewModelFactory {
+                        initializer { GameViewModel(container.gameApi, container.realtime, container.realtime, route.connectionId, route.invite) }
+                    },
+                )
+                GameScreen(viewModel, peerName = route.peerUsername, acceptOnOpen = route.accept, onClose = onClose, onBuckets = onBuckets)
+            }
         }
         composable<CallRoute>(
             enterTransition = { riseIn() },

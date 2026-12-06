@@ -16,55 +16,6 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.random.Random
 
-enum class GameStatus { INVITED, PLAYING, OVER }
-
-/** A game as the server describes it to this user (docs/14 §13). */
-data class GameInfo(
-    val id: String,
-    val connectionId: String,
-    val status: GameStatus,
-    val invitedByYou: Boolean,
-    val seed: Int,
-    val yourHp: Int,
-    val peerHp: Int,
-    val peerUsername: String,
-    /** Lives each has left (10 at the start, owner 2026-12-04); health at 0 costs one and refills. */
-    val yourLives: Int = LIVES,
-    val peerLives: Int = LIVES,
-    /** True: you won; false: they won; null: running, or ended without a winner (a draw too). */
-    val youWon: Boolean?,
-    /** "won", "time", "left", "declined", "cancelled", "expired", "idle", or null. */
-    val endReason: String?,
-    /** What the loser owes the winner (D-34): "party", "date", "gift" or "empty"; null otherwise. */
-    val treat: String? = null,
-) {
-    companion object {
-        /** Lives per player per game (the server's GAME.livesPerPlayer). */
-        const val LIVES = 10
-    }
-}
-
-sealed interface GameResult<out T> {
-    data class Ok<T>(val value: T) : GameResult<T>
-    /** [code]: the API error code, null for no connection. */
-    data class Failed(val code: String?) : GameResult<Nothing>
-}
-
-/** The server side of the game (backend/src/routes/games.ts): inviting, accepting and leaving. */
-interface GameRepository {
-    suspend fun current(connectionId: String): GameResult<GameInfo?>
-    suspend fun invite(connectionId: String): GameResult<GameInfo>
-    suspend fun accept(gameId: String): GameResult<GameInfo>
-    suspend fun leave(gameId: String): GameResult<GameInfo>
-}
-
-/** Sends this phone's game frames over the live connection (docs/14 §10); false when it is not connected. */
-fun interface GameLink {
-    fun send(type: String, data: Map<String, Any>): Boolean
-}
-
-enum class DuelPhase { LOADING, WAITING_FOR_PEER, INVITED, COUNTDOWN, PLAYING, OVER, FAILED }
-
 /** The two sticks as the screen reads them: x to the right, y upwards, each -1..1. */
 data class Sticks(
     val moveX: Double = 0.0,
@@ -159,8 +110,10 @@ class DuelController(
         scope.launch {
             val existing = (repo.current(connectionId) as? GameResult.Ok)?.value
             val game = when {
+                // The other game (Arrow Duel) is running on this chat: one game at a time.
+                existing != null && existing.status != GameStatus.OVER && existing.kind != GameKind.JET -> return@launch fail()
                 existing != null && existing.status != GameStatus.OVER -> existing
-                invite -> when (val r = repo.invite(connectionId)) {
+                invite -> when (val r = repo.invite(connectionId, GameKind.JET)) {
                     is GameResult.Ok -> r.value
                     is GameResult.Failed -> return@launch fail()
                 }
@@ -190,7 +143,7 @@ class DuelController(
         val s = _state.value
         if (s.phase != DuelPhase.OVER && s.phase != DuelPhase.FAILED) return
         scope.launch {
-            when (val r = repo.invite(id)) {
+            when (val r = repo.invite(id, GameKind.JET)) {
                 is GameResult.Ok -> apply(r.value)
                 // They invited first: join theirs.
                 is GameResult.Failed -> refresh()
@@ -415,6 +368,8 @@ class DuelController(
         val id = connectionId ?: return
         val r = repo.current(id) as? GameResult.Ok ?: return
         val game = r.value
+        // An Arrow Duel on the same chat is not shown here.
+        if (game != null && game.kind != GameKind.JET) return
         if (game != null) {
             apply(game)
         } else if (_state.value.game != null) {

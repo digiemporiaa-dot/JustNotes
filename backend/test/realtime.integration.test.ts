@@ -253,4 +253,23 @@ describe.skipIf(!TEST_DB_URL)("realtime signals over /api/v1/ws (PostgreSQL)", (
     expect(a.closed).toBeNull();
     expect((await req(bob, "GET", `/connections/${connectionId}/game`)).json().game).toMatchObject({ yourHp: 82 });
   });
+
+  it("plays Arrow Duel over HTTP: the shot reaches the other phone, the hit comes back to the archer who was hit", async () => {
+    const { alice, bob, connectionId } = await pair();
+    const b = await connect(bearer(bob));
+    const game = (await req(alice, "POST", `/connections/${connectionId}/game`, { kind: "arrow" })).json();
+    expect(game).toMatchObject({ kind: "arrow", yourArrows: 100, endsAt: null });
+    await req(bob, "POST", `/games/${game.id}/accept`, {});
+    ahead = GAME.countdownMs;
+    expect((await req(alice, "POST", `/games/${game.id}/shots`, { seq: 1, vx: 12, vy: 6, kind: "fire" })).statusCode).toBe(204);
+    await b.waitFor(() => b.frames.some((f) => f.type === "game.shot"), "game.shot for bob");
+    expect(b.frames.find((f) => f.type === "game.shot")!.data).toEqual({ gameId: game.id, seq: 1, vx: 12, vy: 6, kind: "fire" });
+    const after = (await req(alice, "POST", `/games/${game.id}/hits`, { seq: 1, part: "body" })).json();
+    expect(after).toMatchObject({ peerHp: 74, yourArrows: 99 });
+    await b.waitFor(() => b.frames.some((f) => f.type === "game.hit"), "game.hit for bob");
+    expect(b.frames.find((f) => f.type === "game.hit")!.data).toMatchObject({ target: "you", hp: 74, kind: "fire" });
+    // Gun frames do nothing in an Arrow Duel.
+    b.ws.send(JSON.stringify({ type: "game.move", data: { gameId: game.id, x: 1, y: 1, vx: 0, vy: 0, aim: 0, f: 0 } }));
+    expect((await req(alice, "GET", `/connections/${connectionId}/game`)).json().game).toMatchObject({ kind: "arrow", state: "playing" });
+  });
 });
