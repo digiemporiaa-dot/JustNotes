@@ -106,7 +106,7 @@ export async function gameRoutes(app: FastifyInstance, opts: GameRouteOptions) {
     async (request) => games.leave(authOf(request).user.id, request.params.id),
   );
 
-  app.post<{ Params: { id: string }; Body: { seq: number; vx: number; vy: number; kind?: ArrowKind } }>(
+  app.post<{ Params: { id: string }; Body: { seq: number; vx: number; vy: number; kind?: ArrowKind; x?: number; y?: number } }>(
     "/games/:id/shots",
     {
       onRequest: user,
@@ -124,6 +124,9 @@ export async function gameRoutes(app: FastifyInstance, opts: GameRouteOptions) {
             vx: { type: "number", minimum: -60, maximum: 60 },
             vy: { type: "number", minimum: -60, maximum: 60 },
             kind: { type: "string", enum: Object.keys(ARROWS) },
+            // Where the arrow left the bow (archers move since 2026-12-06); both or neither.
+            x: { type: "number", minimum: -10, maximum: 60 },
+            y: { type: "number", minimum: -10, maximum: 30 },
           },
         },
         response: { 204: { type: "null" } },
@@ -135,7 +138,7 @@ export async function gameRoutes(app: FastifyInstance, opts: GameRouteOptions) {
     },
   );
 
-  app.post<{ Params: { id: string }; Body: { seq: number; part: ArrowPart } }>(
+  app.post<{ Params: { id: string }; Body: { seq: number; part: ArrowPart; by?: "peer" } }>(
     "/games/:id/hits",
     {
       onRequest: user,
@@ -150,6 +153,8 @@ export async function gameRoutes(app: FastifyInstance, opts: GameRouteOptions) {
           properties: {
             seq: { type: "integer", minimum: 1, maximum: 1_000_000 },
             part: { type: "string", enum: ["head", "body", "legs", "splash", "miss"] },
+            // "peer": the caller was the target of the other archer's arrow [seq] (since 2026-12-06).
+            by: { type: "string", enum: ["peer"] },
           },
         },
         response: { 200: gameSchema },

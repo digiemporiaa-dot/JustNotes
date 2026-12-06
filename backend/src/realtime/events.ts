@@ -21,8 +21,8 @@ export type RealtimeEvent =
    * Arrow Duel: the other archer's shot, to the opponent only. The game signals carry values instead of IDs: a game
    * needs them within a fraction of a second, and they are numbers only (no text, nothing stored).
    */
-  | { type: "game.shot"; gameId: string; seq: number; vx: number; vy: number; kind: string }
-  /** Jet Duel: the other player's movement and aim, to the opponent only. */
+  | { type: "game.shot"; gameId: string; seq: number; vx: number; vy: number; kind: string; x?: number; y?: number }
+  /** The other player's movement and aim, to the opponent only (Jet Duel; Arrow Duel since 2026-12-06). */
   | { type: "game.move"; gameId: string; x: number; y: number; vx: number; vy: number; aim: number; f: number }
   /** Jet Duel: the other player fired a [weapon] from (x, y) at [angle] radians. */
   | { type: "game.fire"; gameId: string; seq: number; x: number; y: number; angle: number; weapon: string }

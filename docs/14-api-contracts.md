@@ -344,13 +344,13 @@ Envelope: `{ "type": string, "data": object }`
 | S→C | `call.changed` | `{ callId }` | Incoming call or status change: `GET /calls/current` now |
 | S→C | `connection.changed` | `{ requestId }` | Pairing request made, answered or withdrawn (sent to both people): re-read requests now |
 | S→C | `game.changed` | `{ connectionId }` | Arrow Duel or Jet Duel invited, accepted or ended (both people): `GET /connections/{id}/game` now |
-| S→C | `game.shot` | `{ gameId, seq, vx, vy, kind }` | Arrow Duel: the other archer shot (`POST /games/{id}/shots`): fly it here |
-| C→S | `game.move` | `{ gameId, x, y, vx, vy, aim, f }` | Jet Duel: this player's place (metres), speed, aim (radians) and flags, about 15 a second; relayed as is |
+| S→C | `game.shot` | `{ gameId, seq, vx, vy, kind, x?, y? }` | Arrow Duel: the other archer shot (`POST /games/{id}/shots`) from (`x`, `y`): fly it here |
+| C→S | `game.move` | `{ gameId, x, y, vx, vy, aim, f }` | Jet Duel, and Arrow Duel since 2026-12-06 (`aim` 0, `f` flying 1 / on the ground 4): this player's place (metres), speed, aim (radians) and flags, about 15 a second; relayed as is |
 | S→C | `game.move` | the same | The other player's place: draw them there (game signals carry values, all numbers) |
 | C→S | `game.fire` | `{ gameId, seq, x, y, angle, weapon: pistol \| rifle }` | Jet Duel: a shot left this player's gun |
 | S→C | `game.fire` | the same | The other player fired: fly the bullet here |
 | C→S | `game.hit` | `{ gameId, seq, part: head \| body \| legs }` | Jet Duel: this player's bullet `seq` struck the other player |
-| S→C | `game.hit` | `{ gameId, seq, part, hp, lives, weapon, kind, target: you \| peer }` | Jet Duel: to both, who was hit, with what is left (a lost life refills `hp`), `kind` `normal`. Arrow Duel: only to the archer hit (`target` `you`, `weapon` `bow`, `kind` the arrow; ice freezes the bow 2 s) |
+| S→C | `game.hit` | `{ gameId, seq, part, hp, lives, weapon, kind, target: you \| peer }` | Jet Duel: to both, who was hit, with what is left (a lost life refills `hp`), `kind` `normal`. Arrow Duel: to both too (`weapon` `bow`, `kind` the arrow; ice freezes the bow 2 s) |
 | S→C | `treat.changed` | `{ connectionId }` | Party/Date/Gift buckets changed (D-34): `GET /connections/{id}/treats` now |
 
 Signals are best effort. Polling stays as the fallback: the chat polls every 2 s without a socket and
@@ -430,17 +430,24 @@ jetpack shooter on a big map with a pistol and a rifle, 2026-12-05). One game at
   ends the game `won`.
 - A running game with no movement, shot or hit for 2 minutes ends `idle`.
 
-**Arrow Duel** (over REST; `409` for a Jet Duel):
+**Arrow Duel** (shots and hits over REST, `409` for a Jet Duel; since 2026-12-06 the archers' places over the
+WebSocket):
 
-- `POST /games/{id}/shots` `{ seq: 1..1e6, vx, vy: −60..60, kind?: normal | fire | ice | lightning | axe | bomb }` → `204`,
-  and `game.shot` to the other person. `409` before the start, for a `seq` not above the last, or with no arrows left
+- Archers move (owner 2026-12-06): each walks up to 3 m either way from its pillar and rises up to 4.5 m on a jetpack
+  with 1.6 s of fuel, to dodge. Its phone sends `game.move` (§10) about 15 times a second while it moves; the server
+  refuses places off the 40 × 16 m field (a few metres to spare) and relays the rest to the other phone.
+- `POST /games/{id}/shots` `{ seq: 1..1e6, vx, vy: −60..60, kind?: normal | fire | ice | lightning | axe | bomb, x?, y? }`
+  → `204`, and `game.shot` (with `x`, `y` when given) to the other person. `x`, `y` (both or neither, on the field):
+  where the arrow left the bow; an app from before 2026-12-06 sends none (its archer never moves). `409` before the start, for a `seq` not above the last, or with no arrows left
   (100 each, owner 2026-12-04); `429` within 600 ms of the last shot, while frozen by ice, or before the special arrow's
   own wait is over (fire 6 s, ice 8 s, lightning 6 s, axe 9 s, bomb 10 s; the freeze and the waits less 1.5 s for
   network delays). The app takes back a refused shot. 90/min.
-- `POST /games/{id}/hits` `{ seq, part: head | body | legs | splash | miss }` → game: the shooter's phone reports how
-  its arrow ended; each shot once (`409` otherwise), `splash` only for a bomb. Damage head 34, body 20, legs 12 times
+- `POST /games/{id}/hits` `{ seq, part: head | body | legs | splash | miss, by?: "peer" }` → game: how arrow `seq`
+  ended. With `by: "peer"` (since 2026-12-06) the caller is the archer the other person's arrow flew at: its phone
+  checks the arrow against where its archer really was, so a dodge counts. Without `by` (an app from before) the
+  shooter tells about its own arrow. Each arrow once, whoever tells first (`409` otherwise), `splash` only for a bomb. Damage head 34, body 20, legs 12 times
   the arrow's factor (fire 1.3, lightning 0.9, axe 1.6, bomb 1.2), splash 16; an ice hit freezes the target's bow 2 s.
-  The target gets `game.hit`. When both have shot all 100 and every arrow is reported (or 9 s after the last shot), it
+  Both get `game.hit` (`target` `you` / `peer`). When both have shot all 100 and every arrow is reported (or 9 s after the last shot), it
   ends `arrows`: more lives win, then more health; equal is a draw. 90/min.
 
 **Jet Duel** (over the WebSocket, §10; frames for an Arrow Duel are dropped):

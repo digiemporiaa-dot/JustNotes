@@ -614,6 +614,30 @@ the deployed system.
     `ArrowDuelTest` (11) and `JetDuelTest` (9): 20 tests pass locally (kotlinc 2.1 + JUnit, outside Gradle).
   - Status: **CI build/tests; needs a backend redeploy** (no migration) **and two phones to play each game.**
 
+- **Arrow Duel: walk and jetpack to dodge (owner 2026-12-06, "jetpack and joystick dedo aage piche krne ke liye
+  thora saa hila kr player ko arrow se bacha le").**
+  - **Backend:** `games/service.ts`: `move` (the `game.move` frame) now also for Arrow Duel, inside a 40 × 16 m field;
+    `arrowShot` takes `x`, `y` (where the arrow left the bow) and passes them on in `game.shot`; `arrowHit` takes
+    `by: "peer"` (the archer the arrow flew at tells how it ended; the shooter's own claim, from an app of before, still
+    works, each arrow counts once) and sends `game.hit` to both. Tests: `arrowgames.test.ts` (places relayed and kept
+    on the field, shot start, the target telling hit and miss, first teller wins); 184 backend tests pass locally with
+    typecheck and lint. Still nothing stored.
+  - **App, rules:** `domain/game/arrow/ArrowPhysics.kt`: `ArcherMove` (walk 3.2 m/s within 3 m of the start, jetpack
+    with 1.6 s of fuel that refills on the ground in 1.4 s, at most 4.5 m above the start, pillars are walls and
+    floors; fixed 1/120 s steps); an arrow's path now meets only rock and ground (`Arrow.fly` from any start) and
+    `Arrow.strike` checks it, bit by bit as it flies, against where an archer is at that moment. `ArrowDuel.kt`:
+    `steer` and `tick` move this archer, send its place about 15 times a second, ease the other archer to its
+    reports, shoot from where the archer is, and tell the server how each of the other person's arrows ended for this
+    archer (struck, burst close by, or missed); down for 1.6 s after a lost life. `ArrowDuelTest`: 14 tests (walls,
+    jetpack, fuel, same result at any frame rate, place sent, shot start, a dodge tells a miss); with `JetDuelTest`
+    23 tests pass locally (kotlinc 2.1 + JUnit, outside Gradle).
+  - **App, screen:** a stick in the bottom-left corner (push sideways to walk, up to fly; the fuel shown as a ring
+    around it), a second finger anywhere else draws the bow as before; archers walk with a stride, tuck their legs in
+    the air, and wear a small jetpack with a flame while it fires (`DuelDrawing.kt`, `Archer.kt`). Checked by rendering
+    the real drawing code to PNG on a plain JVM; CI builds it for Android.
+  - Status: **CI build/tests; needs a backend redeploy** (no migration) **and two phones to judge the feel over real
+    networks.** Not cheat-proof (each phone reports its own place and whether it was struck).
+
 ## Party, Date and Gift buckets (owner 2026-12-04, D-34)
 
 - **Backend:** migration `20261204130000_duel_treats` (docs/13), `src/treats/service.ts`, `src/routes/treats.ts`

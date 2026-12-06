@@ -111,9 +111,10 @@ class ArcherBody(val side: Side) {
     }
 
     /**
-     * Where the joints are: standing with the bow along [aim] (a direction) drawn by [draw] (0..1), or fallen.
+     * Where the joints are: standing with the bow along [aim] (a direction) drawn by [draw] (0..1), or fallen. [stride]
+     * (0..1) swings the legs while it walks; [airborne] tucks them up while it flies or falls (owner 2026-12-06).
      */
-    fun pose(feet: Vec, aim: Vec, draw: Double, timeS: Double): Array<Vec> {
+    fun pose(feet: Vec, aim: Vec, draw: Double, timeS: Double, stride: Double = 0.0, airborne: Boolean = false): Array<Vec> {
         points?.let { return it.copyOf() }
         val d = facing
         val breathe = 0.012 * sin(timeS * 2.2 + if (side == Side.LEFT) 0.0 else 1.3)
@@ -136,14 +137,28 @@ class ArcherBody(val side: Side) {
         val pull = 0.42 - 0.5 * draw
         val backHand = Vec(shoulder.x + u.x * pull, shoulder.y + u.y * pull)
         val backElbow = Vec(shoulder.x + u.x * (pull * 0.4) + n.x * 0.16, shoulder.y + u.y * (pull * 0.4) + n.y * 0.16 - 0.06)
+        // Legs: a walk cycle from how far the feet have come, or bent back in the air.
+        val phase = feet.x * 3.4
+        val swing = 0.2 * stride * sin(phase)
+        val lift = 0.12 * stride
+        val (frontKnee, frontFoot, backKnee, backFoot) = if (airborne) {
+            listOf(Vec(feet.x + d * 0.16, feet.y + 0.5), Vec(feet.x - d * 0.02, feet.y + 0.12), Vec(feet.x - d * 0.04, feet.y + 0.5), Vec(feet.x - d * 0.26, feet.y + 0.16))
+        } else {
+            listOf(
+                Vec(feet.x + d * (0.12 + swing * 0.5), feet.y + 0.48),
+                Vec(feet.x + d * (0.22 + swing), feet.y + lift * maxOf(0.0, sin(phase))),
+                Vec(feet.x - d * (0.1 + swing * 0.5), feet.y + 0.48),
+                Vec(feet.x - d * (0.2 + swing), feet.y + lift * maxOf(0.0, -sin(phase))),
+            )
+        }
         return arrayOf(
             head,
             neck,
             hip,
-            Vec(feet.x + d * 0.12, feet.y + 0.48),
-            Vec(feet.x + d * 0.22, feet.y),
-            Vec(feet.x - d * 0.1, feet.y + 0.48),
-            Vec(feet.x - d * 0.2, feet.y),
+            frontKnee,
+            frontFoot,
+            backKnee,
+            backFoot,
             bowElbow,
             bowHand,
             backElbow,

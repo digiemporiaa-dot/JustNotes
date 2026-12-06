@@ -89,7 +89,11 @@ describe("Arrow Duel", () => {
     const first = await fire();
     const after = await games.arrowHit("a", id, { seq: first, part: "head" });
     expect(after.peerHp).toBe(100 - ARROW_GAME.damage.head);
-    expect(sent.at(-1)).toEqual({ to: ["b"], event: { type: "game.hit", gameId: id, seq: first, part: "head", hp: 100 - ARROW_GAME.damage.head, lives: 10, kind: "normal", weapon: "bow", target: "you" } });
+    const told = { type: "game.hit", gameId: id, seq: first, part: "head", hp: 100 - ARROW_GAME.damage.head, lives: 10, kind: "normal", weapon: "bow" };
+    expect(sent.slice(-2)).toEqual([
+      { to: ["b"], event: { ...told, target: "you" } },
+      { to: ["a"], event: { ...told, target: "peer" } },
+    ]);
     expect(await code(games.arrowHit("a", id, { seq: first, part: "head" }))).toBe("CONFLICT");
     // A hit needs a shot of one's own.
     expect(await code(games.arrowHit("b", id, { seq: first, part: "head" }))).toBe("CONFLICT");
@@ -187,7 +191,8 @@ describe("Arrow Duel", () => {
   it("keeps the two games apart: no gun frames in Arrow Duel, no arrows in Jet Duel", async () => {
     const p = await playing();
     expect(() => p.games.fire("a", p.id, { seq: 1, x: 10, y: 4, angle: 0, weapon: "pistol" })).toThrow();
-    expect(() => p.games.move("a", p.id, { x: 10, y: 4, vx: 0, vy: 0, aim: 0, f: 0 })).toThrow();
+    // Archers move since 2026-12-06, but only on Arrow Duel's smaller field.
+    expect(() => p.games.move("a", p.id, { x: 60, y: 4, vx: 0, vy: 0, aim: 0, f: 0 })).toThrow();
     const s = setup();
     const jet = await s.games.invite("a", CONN, "jet");
     await s.games.accept("b", jet.id);
@@ -220,5 +225,40 @@ describe("Arrow Duel", () => {
     const p = await playing();
     p.advance(GAME.idleMs);
     expect(await p.games.current("b", CONN)).toMatchObject({ state: "over", endReason: "idle", winner: null });
+  });
+
+  it("archers move (owner 2026-12-06): places are relayed, shots carry where they left the bow", async () => {
+    const { games, sent, id } = await playing();
+    games.move("a", id, { x: 7.5, y: 3, vx: 2, vy: 4, aim: 0, f: 1 });
+    expect(sent.at(-1)).toEqual({ to: ["b"], event: { type: "game.move", gameId: id, x: 7.5, y: 3, vx: 2, vy: 4, aim: 0, f: 1 } });
+    expect(() => games.move("a", id, { x: 7.5, y: 30, vx: 0, vy: 0, aim: 0, f: 0 })).toThrow();
+    await games.arrowShot("a", id, { seq: 1, vx: 10, vy: 5, x: 8, y: 4.5 });
+    expect(sent.at(-1)).toEqual({ to: ["b"], event: { type: "game.shot", gameId: id, seq: 1, vx: 10, vy: 5, kind: "normal", x: 8, y: 4.5 } });
+    // Both or neither, and on the field.
+    expect(await code(games.arrowShot("a", id, { seq: 2, vx: 10, vy: 5, x: 8 }))).toBe("VALIDATION_FAILED");
+    expect(await code(games.arrowShot("a", id, { seq: 2, vx: 10, vy: 5, x: 80, y: 1 }))).toBe("VALIDATION_FAILED");
+  });
+
+  it("the archer an arrow flies at tells how it ended; each arrow counts once, whoever tells first", async () => {
+    const { games, sent, advance, id } = await playing();
+    await games.arrowShot("a", id, { seq: 1, vx: 10, vy: 5, kind: "fire" });
+    advance(ARROW_GAME.minShotGapMs);
+    // b was struck: b's own health drops, both phones hear it.
+    const view = await games.arrowHit("b", id, { seq: 1, part: "body", by: "peer" });
+    const hp = 100 - arrowDamage("fire", "body");
+    expect(view).toMatchObject({ yourHp: hp, peerHp: 100 });
+    expect(sent.slice(-2).map((e) => [e.to, e.event])).toEqual([
+      [["b"], expect.objectContaining({ type: "game.hit", seq: 1, hp, target: "you", kind: "fire" })],
+      [["a"], expect.objectContaining({ type: "game.hit", seq: 1, hp, target: "peer" })],
+    ]);
+    // The shooter (an app from before) telling the same arrow is too late.
+    expect(await code(games.arrowHit("a", id, { seq: 1, part: "head" }))).toBe("CONFLICT");
+    // Nobody can tell about an arrow of their own as "by peer".
+    await games.arrowShot("b", id, { seq: 1, vx: -10, vy: 5 });
+    expect(await code(games.arrowHit("b", id, { seq: 1, part: "head", by: "peer" }))).toBe("CONFLICT");
+    // A dodged arrow: a miss, no damage.
+    await games.arrowShot("a", id, { seq: 2, vx: 10, vy: 5 });
+    const dodged = await games.arrowHit("b", id, { seq: 2, part: "miss", by: "peer" });
+    expect(dodged.yourHp).toBe(hp);
   });
 });

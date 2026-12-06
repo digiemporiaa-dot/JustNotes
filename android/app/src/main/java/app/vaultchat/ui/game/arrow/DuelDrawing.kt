@@ -71,6 +71,8 @@ object DuelColors {
     val Pants = Color(0xFF41385C)
     val Boot = Color(0xFF6E4024)
     val Leather = Color(0xFF8A5A2B)
+    /** The jetpack (owner 2026-12-06). */
+    val Metal = Color(0xFF8C9BB0)
     val Gold = Color(0xFFFFD25E)
     val Shaft = Color(0xFFD9A066)
     val Steel = Color(0xFFD5DCE6)
@@ -421,6 +423,8 @@ fun DrawScope.drawArcher(
     timeS: Double = 0.0,
     flinch: Double = 0.0,
     nocked: ArrowKind? = null,
+    /** The jetpack is firing (owner 2026-12-06): a flame under it. */
+    jet: Boolean = false,
 ) {
     fun p(i: Int) = view.at(pose[i])
     val hip = p(ArcherBody.HIP)
@@ -449,6 +453,26 @@ fun DrawScope.drawArcher(
         tube(listOf(hip, p(knee), p(foot)), view.m(0.25), tone)
         val f = p(foot)
         tube(listOf(Offset(f.x - lookX * view.m(0.04), f.y - view.m(0.03)), Offset(f.x + lookX * view.m(0.11), f.y - view.m(0.02))), view.m(0.22), tone.shade(0.8f))
+    }
+
+    // The jetpack (owner 2026-12-06): a small round tank on the lower back, a nozzle, and a flame while it fires.
+    val packTop = at(neck, -0.36, -0.18)
+    val packEnd = at(neck, -0.4, -0.66)
+    tube(listOf(packTop, packEnd), view.m(0.26), DuelColors.Metal)
+    tube(listOf(at(packTop, 0.04, -0.04), at(packEnd, 0.04, 0.06)), view.m(0.08), DuelColors.Metal.shade(1.35f))
+    val nozzle = at(packEnd, 0.0, -0.1)
+    tube(listOf(at(packEnd, 0.0, -0.02), nozzle), view.m(0.14), DuelColors.Metal.shade(0.6f))
+    if (jet && !fallen) {
+        val flicker = (0.75 + 0.25 * sin(timeS * 47.0)).toFloat()
+        val tip = nozzle + up.scaled(-view.m(1.05) * flicker)
+        val flame = Path().apply {
+            moveTo(nozzle.x - view.m(0.14), nozzle.y)
+            quadraticTo(tip.x - view.m(0.08), (nozzle.y + tip.y) / 2, tip.x, tip.y)
+            quadraticTo(tip.x + view.m(0.1), (nozzle.y + tip.y) / 2, nozzle.x + view.m(0.14), nozzle.y)
+            close()
+        }
+        drawPath(flame, Brush.verticalGradient(listOf(Color(0xFFFFF3B0), Color(0xFFFF9F1C), Color(0x00FF5A1F)), startY = nozzle.y, endY = tip.y))
+        drawCircle(Color(0xCCFFF3B0), view.m(0.09), nozzle)
     }
 
     // The quiver on the back, its arrows showing.
