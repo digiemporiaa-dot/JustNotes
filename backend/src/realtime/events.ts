@@ -18,18 +18,20 @@ export type RealtimeEvent =
   /** Party/Date/Gift buckets (D-34): something was owed, a photo sent, approved or rejected on this connection. */
   | { type: "treat.changed"; connectionId: string }
   /**
-   * Arrow Duel (a jetpack gun duel since 2026-12-05): the other player's movement and aim, to the opponent only. The
-   * game signals carry values instead of IDs: a game needs them within a fraction of a second, and they are numbers
-   * only (no text, nothing stored).
+   * Arrow Duel: the other archer's shot, to the opponent only. The game signals carry values instead of IDs: a game
+   * needs them within a fraction of a second, and they are numbers only (no text, nothing stored).
    */
+  | { type: "game.shot"; gameId: string; seq: number; vx: number; vy: number; kind: string }
+  /** Jet Duel: the other player's movement and aim, to the opponent only. */
   | { type: "game.move"; gameId: string; x: number; y: number; vx: number; vy: number; aim: number; f: number }
-  /** Arrow Duel: the other player fired a [weapon] from (x, y) at [angle] radians. */
+  /** Jet Duel: the other player fired a [weapon] from (x, y) at [angle] radians. */
   | { type: "game.fire"; gameId: string; seq: number; x: number; y: number; angle: number; weapon: string }
   /**
-   * Arrow Duel: shot [seq] hit [target] ("you": this user was hit; "peer": this user's shot hit the other person) in
-   * [part]; [hp] and [lives] are what the hit player has left.
+   * Shot [seq] hit [target] ("you": this user was hit; "peer": this user's shot hit the other person) in [part]; [hp]
+   * and [lives] are what the hit player has left. Arrow Duel: to the hit archer only, with the arrow [kind] and
+   * [weapon] "bow". Jet Duel: to both, with the gun as [weapon] ([kind] "normal").
    */
-  | { type: "game.hit"; gameId: string; seq: number; part: string; hp: number; lives: number; weapon: string; target: "you" | "peer" };
+  | { type: "game.hit"; gameId: string; seq: number; part: string; hp: number; lives: number; weapon: string; kind: string; target: "you" | "peer" };
 
 export interface EventPublisher {
   /** Best effort and immediate: users without an open socket simply miss it (they poll or get a push). */

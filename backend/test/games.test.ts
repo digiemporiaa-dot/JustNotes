@@ -33,7 +33,7 @@ async function code(p: Promise<unknown> | (() => unknown)): Promise<string> {
 
 async function playing() {
   const s = setup();
-  const invite = await s.games.invite("a", CONN);
+  const invite = await s.games.invite("a", CONN, "jet");
   await s.games.accept("b", invite.id);
   s.advance(GAME.countdownMs);
   return { ...s, id: invite.id };
@@ -42,7 +42,7 @@ async function playing() {
 describe("Arrow Duel games", () => {
   it("invites the other person and tells both phones", async () => {
     const { games, sent } = setup();
-    const view = await games.invite("a", CONN);
+    const view = await games.invite("a", CONN, "jet");
     expect(view).toMatchObject({ state: "invited", invitedByYou: true, yourHp: 100, peerHp: 100, yourLives: 10, peerLives: 10, peerUsername: "bob", winner: null });
     expect(sent.at(-1)).toEqual({ to: ["a", "b"], event: { type: "game.changed", connectionId: CONN } });
     expect(games.mine("b").map((g) => g.id)).toEqual([view.id]);
@@ -53,7 +53,7 @@ describe("Arrow Duel games", () => {
   it("refuses strangers and a second game while one runs", async () => {
     const { games } = setup();
     expect(await code(games.invite("c", CONN))).toBe("NOT_FOUND");
-    const view = await games.invite("a", CONN);
+    const view = await games.invite("a", CONN, "jet");
     expect(await code(games.invite("b", CONN))).toBe("CONFLICT");
     expect(await code(games.accept("c", view.id))).toBe("NOT_FOUND");
     // Only the invited person accepts.
@@ -63,7 +63,7 @@ describe("Arrow Duel games", () => {
 
   it("relays movement and shots to the opponent only, after the countdown, no faster than each gun allows", async () => {
     const { games, sent, advance } = setup();
-    const { id } = await games.invite("a", CONN);
+    const { id } = await games.invite("a", CONN, "jet");
     const at = { x: 10, y: 4, angle: 0.3 };
     expect(await code(() => games.fire("a", id, { seq: 1, ...at, weapon: "pistol" }))).toBe("CONFLICT");
     await games.accept("b", id);
@@ -100,7 +100,7 @@ describe("Arrow Duel games", () => {
     const after = games.hit("a", id, { seq: first, part: "head" });
     const hp = 100 - WEAPONS.pistol.damage.head;
     expect(after.peerHp).toBe(hp);
-    const hit = { type: "game.hit", gameId: id, seq: first, part: "head", hp, lives: 10, weapon: "pistol" };
+    const hit = { type: "game.hit", gameId: id, seq: first, part: "head", hp, lives: 10, weapon: "pistol", kind: "normal" };
     expect(sent.slice(-2)).toEqual([
       { to: ["b"], event: { ...hit, target: "you" } },
       { to: ["a"], event: { ...hit, target: "peer" } },
@@ -181,7 +181,7 @@ describe("Arrow Duel games", () => {
     expect(await left.games.leave("b", left.id)).toMatchObject({ state: "over", winner: "peer", endReason: "left" });
 
     const s = setup();
-    const declined = await s.games.invite("a", CONN);
+    const declined = await s.games.invite("a", CONN, "jet");
     expect(await s.games.leave("b", declined.id)).toMatchObject({ state: "over", winner: null, endReason: "declined" });
     // A finished game makes room for a new invite.
     const again = await s.games.invite("b", CONN);
@@ -190,7 +190,7 @@ describe("Arrow Duel games", () => {
 
   it("ends unanswered invites and quiet games, then forgets them", async () => {
     const s = setup();
-    await s.games.invite("a", CONN);
+    await s.games.invite("a", CONN, "jet");
     s.advance(GAME.inviteTtlMs);
     expect(await s.games.current("a", CONN)).toMatchObject({ state: "over", endReason: "expired" });
     s.advance(GAME.keepOverMs);
