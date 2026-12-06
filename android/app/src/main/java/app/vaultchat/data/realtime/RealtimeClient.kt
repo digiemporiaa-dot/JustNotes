@@ -151,15 +151,23 @@ class RealtimeClient(
                 val weapon = field("weapon")
                 if (id != null && seq != null && weapon != null && n.all { it != null }) RealtimeSignal.GameFire(id, seq, n[0]!!, n[1]!!, n[2]!!, weapon) else null
             }
+            "game.shot" -> {
+                val id = field("gameId")
+                val seq = field("seq")?.toIntOrNull()
+                val vx = field("vx")?.toDoubleOrNull()
+                val vy = field("vy")?.toDoubleOrNull()
+                if (id != null && seq != null && vx != null && vy != null && vx.isFinite() && vy.isFinite()) RealtimeSignal.GameShot(id, seq, vx, vy, field("kind") ?: "normal") else null
+            }
             "game.hit" -> {
                 val id = field("gameId")
                 val seq = field("seq")?.toIntOrNull()
                 val hp = field("hp")?.toIntOrNull()
                 val lives = field("lives")?.toIntOrNull()
                 val part = field("part")
-                val target = field("target")
-                if (id != null && seq != null && hp != null && lives != null && part != null && target != null) {
-                    RealtimeSignal.GameHit(id, seq, part, hp, lives, field("weapon") ?: "pistol", target)
+                // Arrow Duel hits only ever reach the archer who was hit.
+                val target = field("target") ?: "you"
+                if (id != null && seq != null && hp != null && lives != null && part != null) {
+                    RealtimeSignal.GameHit(id, seq, part, hp, lives, field("weapon") ?: "pistol", target, field("kind") ?: "normal")
                 } else {
                     null
                 }

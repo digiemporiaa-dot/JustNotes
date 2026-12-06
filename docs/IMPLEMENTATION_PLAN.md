@@ -516,7 +516,7 @@ the deployed system.
   ≈6 s, or while the phone is severely hot; phones with little memory (Android Go or under 3 GB) send at most 540p.
 - Status: **CI build/tests only; needs a two-phone call on a weak network to confirm.**
 
-## Arrow Duel (owner 2026-12-04, D-33)
+## Arrow Duel and Jet Duel (owner 2026-12-04 to 2026-12-06, D-33)
 
 - **Backend:** `backend/src/games/service.ts` (in memory only: no table, nothing in backups) and
   `backend/src/routes/games.ts` (docs/14 §13); WebSocket `game.changed`, `game.shot`, `game.hit`; push `t: "game"`.
@@ -594,6 +594,25 @@ the deployed system.
     JVM; CI builds it for Android. Shown as "Jet Duel".
   - Status: **CI build/tests; needs two phones to judge feel and lag over real networks; needs a backend redeploy**
     (no migration). Not cheat-proof against a modified app (each phone reports its own place and hits).
+
+- **Two games: Arrow Duel back next to Jet Duel (owner 2026-12-06, "vo arrow wala game bhi vapis lga do and gun wala
+  bhi dono alag game rahenge. Ab Total 2 game rakhenge").** Arrow Duel as it was on 2026-12-04 (v1022: 10 lives,
+  100 arrows, special arrows, dusk look, empty draw) and Jet Duel (v1023) are separate games; one game at a time per pair.
+  - **Backend:** `games/service.ts` holds both (`kind: "arrow" | "jet"`, `GAME` shared and jet, `ARROW_GAME` and
+    `ARROWS` for archery); `POST /connections/{id}/game` takes `{ kind }` (none: `jet`, what the v1023 app sends);
+    `/games/{id}/shots` and `/hits` are back for Arrow Duel (`409` for a Jet Duel; Jet Duel frames for an Arrow Duel are
+    dropped); `game.shot` is back; `game.hit` carries `kind` and `target` for both (docs/14 §10, §13). Both draw for the
+    buckets. Tests: `test/arrowgames.test.ts` (the archery tests, a won Arrow Duel draws, the two games kept apart), the
+    WebSocket integration test also plays an Arrow Duel shot and hit; 182 backend tests pass locally with typecheck and
+    lint. Still nothing stored.
+  - **App:** shared types in `domain/game/Game.kt` (`GameKind`, `GameInfo` with `kind` and arrows,
+    `GameRepository.invite(connectionId, kind)`); archery restored under `domain/game/arrow/` (`ArrowPhysics.kt`,
+    `ArrowDuel.kt` with `ArrowGameRepository` adding shot and hit) and `ui/game/arrow/` (`ArrowGameScreen.kt`,
+    `DuelDrawing.kt`, `Archer.kt`); each controller leaves the other game alone (fails to open while the other kind is
+    running, ignores it when polling); `GameApi` sends the kind and Arrow Duel's shots and hits; the chat ⋮ menu has
+    "Play Arrow Duel" and "Play Jet Duel"; the invite dialog names the game; `GameRoute.kind` picks the screen.
+    `ArrowDuelTest` (11) and `JetDuelTest` (9): 20 tests pass locally (kotlinc 2.1 + JUnit, outside Gradle).
+  - Status: **CI build/tests; needs a backend redeploy** (no migration) **and two phones to play each game.**
 
 ## Party, Date and Gift buckets (owner 2026-12-04, D-34)
 

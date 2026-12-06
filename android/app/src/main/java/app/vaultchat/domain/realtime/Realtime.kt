@@ -19,7 +19,7 @@ sealed interface RealtimeSignal {
     data class ConnectionChanged(val requestId: String) : RealtimeSignal
     /** A note this user can see was written, changed, deleted or got a line (live notes, owner 2026-11-26). */
     data class NotesChanged(val noteId: String) : RealtimeSignal
-    /** Arrow Duel (D-33): a game on this connection was offered, accepted, declined, left or finished. */
+    /** A game (Arrow Duel or Jet Duel, D-33) on this connection was offered, accepted, declined, left or finished. */
     data class GameChanged(val connectionId: String) : RealtimeSignal
 
     /** Party/Date/Gift buckets (D-34) on this connection changed: re-read them. */
@@ -28,11 +28,23 @@ sealed interface RealtimeSignal {
     data class GameMove(val gameId: String, val x: Double, val y: Double, val vx: Double, val vy: Double, val aim: Double, val f: Int) : RealtimeSignal
     /** Jet Duel: the other player fired a [weapon] from ([x], [y]) at [angle] radians. */
     data class GameFire(val gameId: String, val seq: Int, val x: Double, val y: Double, val angle: Double, val weapon: String) : RealtimeSignal
+    /** Arrow Duel: the other archer shot arrow [seq] with launch velocity ([vx], [vy]); [kind] is the arrow. */
+    data class GameShot(val gameId: String, val seq: Int, val vx: Double, val vy: Double, val kind: String = "normal") : RealtimeSignal
     /**
-     * Jet Duel: shot [seq] hit [target] ("you": this user; "peer": the other person, by this user's shot) in [part];
-     * [hp] and [lives] are what the hit player has left.
+     * Shot [seq] hit [target] ("you": this user; "peer": the other person, by this user's shot) in [part]; [hp] and
+     * [lives] are what the hit player has left. Jet Duel tells both phones ([weapon] "pistol" or "rifle"); Arrow Duel
+     * tells only the one hit ([weapon] "bow", [kind] the arrow, an ice arrow freezes the bow).
      */
-    data class GameHit(val gameId: String, val seq: Int, val part: String, val hp: Int, val lives: Int, val weapon: String, val target: String) : RealtimeSignal
+    data class GameHit(
+        val gameId: String,
+        val seq: Int,
+        val part: String,
+        val hp: Int,
+        val lives: Int,
+        val weapon: String,
+        val target: String,
+        val kind: String = "normal",
+    ) : RealtimeSignal
 }
 
 interface RealtimeSignals {

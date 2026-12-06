@@ -34,7 +34,7 @@ decisions there are either recorded as decided or still open; never decide an op
   the gallery before sending; since 2026-11-21 (owner) a photo or a video of at most 30 s may also be picked from the
   gallery and sent as a snap under the same rules, and any snap may be marked view once (no replay). Do not add saving
   received snaps, media kept in the chat, videos longer than 30 s or keeping snaps without the owner.
-- Arrow Duel (D-33, 2026-12-04) is a live game between two paired people, held only in the server's memory; do not
+- Arrow Duel and Jet Duel (D-33, 2026-12-04; two separate games since 2026-12-06) are live games between two paired people, held only in the server's memory; do not
   store games, add group games or games with strangers without the owner. The Party/Date/Gift buckets (D-34) are the
   one place photos are kept: a camera-only celebration photo, kept for good once the winner approves it (in the database
   and backups), deleted when rejected. Do not add gallery photos, other kept media or showing them beyond the pair

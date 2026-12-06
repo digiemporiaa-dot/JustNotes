@@ -6,6 +6,7 @@ import app.vaultchat.domain.game.DuelController
 import app.vaultchat.domain.game.DuelPhase
 import app.vaultchat.domain.game.GameInfo
 import app.vaultchat.domain.game.GameLink
+import app.vaultchat.domain.game.GameKind
 import app.vaultchat.domain.game.GameRepository
 import app.vaultchat.domain.game.GameResult
 import app.vaultchat.domain.game.GameStatus
@@ -110,8 +111,15 @@ class JetDuelTest {
 
     private class FakeRepo(var game: GameInfo) : GameRepository {
         var left = false
-        override suspend fun current(connectionId: String) = GameResult.Ok(game)
-        override suspend fun invite(connectionId: String) = GameResult.Ok(game)
+        val invites = mutableListOf<GameKind>()
+        /** No game on the chat yet (the next invite makes [game]). */
+        var empty = false
+        override suspend fun current(connectionId: String): GameResult<GameInfo?> = GameResult.Ok(if (empty) null else game)
+        override suspend fun invite(connectionId: String, kind: GameKind): GameResult<GameInfo> {
+            invites += kind
+            empty = false
+            return GameResult.Ok(game)
+        }
         override suspend fun accept(gameId: String): GameResult<GameInfo> {
             game = game.copy(status = GameStatus.PLAYING)
             return GameResult.Ok(game)
@@ -286,5 +294,26 @@ class JetDuelTest {
         runCurrent()
         assertEquals(DuelPhase.WAITING_FOR_PEER, duel.state.value.phase)
         assertFalse(duel.state.value.myDown(testScheduler.currentTime))
+    }
+
+    @Test
+    fun `a Jet Duel invite says jet, and a running Arrow Duel on the chat is not shown here`() = runTest {
+        val busy = FakeRepo(base.copy(kind = GameKind.ARROW, status = GameStatus.PLAYING))
+        val blocked = duel(busy)
+        blocked.start("c1", invite = true)
+        runCurrent()
+        assertEquals(DuelPhase.FAILED, blocked.state.value.phase)
+        assertTrue(busy.invites.isEmpty())
+
+        val repo = FakeRepo(base).apply { empty = true }
+        val duel = duel(repo)
+        duel.start("c1", invite = true)
+        runCurrent()
+        assertEquals(listOf(GameKind.JET), repo.invites)
+        assertEquals(DuelPhase.WAITING_FOR_PEER, duel.state.value.phase)
+        // An Arrow Duel offered later on the same chat is left to the Arrow Duel screen.
+        repo.game = base.copy(id = "g2", kind = GameKind.ARROW, invitedByYou = false)
+        advanceTimeBy(DuelController.SIGNALLED_POLL_MS + 10)
+        assertEquals("g1", duel.state.value.game?.id)
     }
 }

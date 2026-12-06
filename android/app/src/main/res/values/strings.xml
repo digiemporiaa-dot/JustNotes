@@ -484,9 +484,9 @@
     <string name="treat_gift">Gift</string>
     <string name="treat_badge_description">%1$s: %2$d of %3$d done</string>
     <string name="treat_title">Buckets with %1$s</string>
-    <string name="treat_rules">Whoever loses a Jet Duel owes the winner a party, a date or a gift, picked at random. Take a celebration photo when it is done; once the winner approves it, it counts.</string>
+    <string name="treat_rules">Whoever loses an Arrow Duel or a Jet Duel owes the winner a party, a date or a gift, picked at random. Take a celebration photo when it is done; once the winner approves it, it counts.</string>
     <string name="treat_done_label">done</string>
-    <string name="treat_empty">Nothing in the buckets yet. Play Jet Duel from the chat menu.</string>
+    <string name="treat_empty">Nothing in the buckets yet. Play Arrow Duel or Jet Duel from the chat menu.</string>
     <string name="treat_load_failed">The buckets could not be loaded. Check the connection.</string>
     <string name="treat_you_owe">You owe %1$s a %2$s</string>
     <string name="treat_owes_you">%1$s owes you a %2$s</string>
@@ -511,4 +511,21 @@
     <string name="game_treat_won">%1$s owes you a %2$s!</string>
     <string name="game_treat_lost">You owe %1$s a %2$s.</string>
     <string name="game_open_buckets">Buckets</string>
+    <!-- Arrow Duel (back next to Jet Duel, owner 2026-12-06); the shared game_ strings above serve both games. -->
+    <string name="arrow_duel_menu">Play Arrow Duel</string>
+    <string name="arrow_duel_title">Arrow Duel</string>
+    <string name="arrow_duel_invited">%1$s challenges you to Arrow Duel.</string>
+    <string name="arrow_duel_how_to">Drag back to draw the bow, let go to shoot. 10 lives and 100 arrows each.</string>
+    <string name="arrow_duel_by_health">All arrows shot, equal lives. Health left: you %1$d, them %2$d.</string>
+    <string name="arrow_duel_by_lives">All arrows shot. Lives left: you %1$d, them %2$d.</string>
+    <string name="game_arrows_left">%1$d arrows</string>
+    <string name="game_wind">Wind</string>
+    <string name="game_out_of_arrows">Out of arrows. The last ones are landing…</string>
+    <string name="game_arrow_normal">Arrow</string>
+    <string name="game_arrow_fire">Fire</string>
+    <string name="game_arrow_ice">Ice</string>
+    <string name="game_arrow_lightning">Lightning</string>
+    <string name="game_arrow_axe">Axe</string>
+    <string name="game_arrow_bomb">Bomb</string>
+    <string name="game_life_lost">−1 life</string>
 </resources>

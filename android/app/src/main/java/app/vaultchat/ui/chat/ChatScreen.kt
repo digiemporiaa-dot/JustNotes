@@ -1,5 +1,6 @@
 package app.vaultchat.ui.chat
 
+import app.vaultchat.domain.game.GameKind
 import app.vaultchat.domain.treat.TreatCounts
 import app.vaultchat.ui.treat.TreatBadges
 import androidx.compose.material.icons.filled.MoreVert
@@ -200,7 +201,7 @@ fun ChatScreen(
     /** Saves a nickname (null removes it); true when the server took it. */
     onSetNickname: suspend (String?) -> Boolean = { false },
     /** Arrow Duel (D-33): invites this person to a game. */
-    onGame: () -> Unit = {},
+    onGame: (GameKind) -> Unit = {},
     /** Party/Date/Gift buckets with this person (D-34), and opening them. */
     treats: TreatCounts = TreatCounts(),
     onTreats: () -> Unit = {},
@@ -642,7 +643,7 @@ private fun ChatHeader(
     onTalk: () -> Unit,
     onDisappearing: () -> Unit,
     onNickname: () -> Unit,
-    onGame: () -> Unit,
+    onGame: (GameKind) -> Unit,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 4.dp),
@@ -695,10 +696,16 @@ private fun ChatHeader(
                     leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
                     onClick = { menu = false; onNickname() },
                 )
+                // The two games side by side (owner 2026-12-06).
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.arrow_duel_menu)) },
+                    leadingIcon = { Icon(AppIcons.Game, contentDescription = null) },
+                    onClick = { menu = false; onGame(GameKind.ARROW) },
+                )
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.game_menu)) },
                     leadingIcon = { Icon(AppIcons.Game, contentDescription = null) },
-                    onClick = { menu = false; onGame() },
+                    onClick = { menu = false; onGame(GameKind.JET) },
                 )
             }
         }
