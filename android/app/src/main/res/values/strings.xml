@@ -515,7 +515,7 @@
     <string name="arrow_duel_menu">Play Arrow Duel</string>
     <string name="arrow_duel_title">Arrow Duel</string>
     <string name="arrow_duel_invited">%1$s challenges you to Arrow Duel.</string>
-    <string name="arrow_duel_how_to">Drag back to draw the bow, let go to shoot. 10 lives and 100 arrows each.</string>
+    <string name="arrow_duel_how_to">Bottom-left stick: walk, push up to fly with the jetpack and dodge. Drag elsewhere to draw the bow, let go to shoot. 10 lives and 100 arrows each.</string>
     <string name="arrow_duel_by_health">All arrows shot, equal lives. Health left: you %1$d, them %2$d.</string>
     <string name="arrow_duel_by_lives">All arrows shot. Lives left: you %1$d, them %2$d.</string>
     <string name="game_arrows_left">%1$d arrows</string>

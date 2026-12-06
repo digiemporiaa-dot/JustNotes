@@ -8,6 +8,9 @@ import app.vaultchat.domain.game.arrow.Field
 import app.vaultchat.domain.game.arrow.FlightEnd
 import app.vaultchat.domain.game.GameInfo
 import app.vaultchat.domain.game.GameKind
+import app.vaultchat.domain.game.GameLink
+import app.vaultchat.domain.game.arrow.ArcherMove
+import app.vaultchat.domain.game.arrow.Mover
 import app.vaultchat.domain.game.arrow.ArrowGameRepository
 import app.vaultchat.domain.game.GameResult
 import app.vaultchat.domain.game.GameStatus
@@ -33,14 +36,20 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ArrowDuelTest {
+    /** Where a flight from the archer on [shooter] first meets the other archer standing at its start, if it does. */
+    private fun strikes(field: Field, shooter: Side, px: Double, py: Double, kind: ArrowKind = ArrowKind.NORMAL): Pair<Int, HitPart>? {
+        val flight = Arrow.fly(field, shooter, Arrow.launch(px, py, kind), kind = kind)
+        return Arrow.strike(field, flight, 0, flight.points.size - 1, field.feet(shooter.other))
+    }
+
     /** A pull (bow drawn) that strikes the other archer on [field], found by trying draws in small steps. */
     private fun hittingPull(field: Field, shooter: Side, part: HitPart? = null): Pair<Double, Double> {
         val dir = if (shooter == Side.LEFT) -1.0 else 1.0
         for (i in 10..100) for (j in -60..100) {
             val px = dir * i / 100.0
             val py = -j / 100.0
-            val end = Arrow.fly(field, shooter, Arrow.launch(px, py)).end
-            if (end is FlightEnd.Hit && (part == null || end.part == part)) return px to py
+            val hit = strikes(field, shooter, px, py)
+            if (hit != null && (part == null || hit.second == part)) return px to py
         }
         error("no hitting shot on this field")
     }
@@ -57,26 +66,35 @@ class ArrowDuelTest {
     }
 
     @Test
-    fun `the same launch flies the same way twice, and only the other archer can be hit`() {
+    fun `the same launch flies the same way twice, and strikes the other archer only where it stands`() {
         val field = Field.fromSeed(99)
         val (px, py) = hittingPull(field, Side.LEFT)
         val a = Arrow.fly(field, Side.LEFT, Arrow.launch(px, py))
         val b = Arrow.fly(field, Side.LEFT, Arrow.launch(px, py))
         assertEquals(a.points, b.points)
         assertEquals(a.end, b.end)
-        assertEquals(Side.RIGHT, (a.end as FlightEnd.Hit).side)
-        // Straight down in front of oneself: into the rock, never one's own legs.
+        val feet = field.feet(Side.RIGHT)
+        val (index, _) = Arrow.strike(field, a, 0, a.points.size - 1, feet)!!
+        // Checked bit by bit as it flies: not before it gets there.
+        assertNull(Arrow.strike(field, a, 0, index - 1, feet))
+        assertNotNull(Arrow.strike(field, a, index - 1, index, feet))
+        // The archer stepped 2 m back: the same arrow misses.
+        assertNull(Arrow.strike(field, a, 0, a.points.size - 1, Vec(feet.x + 2.0, feet.y)))
+        // Straight down in front of oneself: into the rock.
         assertTrue(Arrow.fly(field, Side.LEFT, Arrow.launch(0.0, 0.5)).end is FlightEnd.Stuck)
+        // A cut flight ends where it struck.
+        assertEquals(index + 1, a.cut(index, FlightEnd.Gone).points.size)
     }
 
     @Test
     fun `hit parts follow the archer's shape`() {
         val field = Field(Vec(6.0, 2.0), Vec(34.0, 1.0), emptyList(), 0.0)
-        assertEquals(HitPart.HEAD, field.partAt(Side.LEFT, Vec(6.0, 2.0 + Field.HEAD_Y)))
-        assertEquals(HitPart.BODY, field.partAt(Side.LEFT, Vec(6.1, 3.3)))
-        assertEquals(HitPart.LEGS, field.partAt(Side.LEFT, Vec(5.9, 2.5)))
-        assertNull(field.partAt(Side.LEFT, Vec(7.0, 3.0)))
-        assertNull(field.partAt(Side.RIGHT, Vec(6.0, 3.0)))
+        val left = field.feet(Side.LEFT)
+        assertEquals(HitPart.HEAD, field.partAt(left, Vec(6.0, 2.0 + Field.HEAD_Y)))
+        assertEquals(HitPart.BODY, field.partAt(left, Vec(6.1, 3.3)))
+        assertEquals(HitPart.LEGS, field.partAt(left, Vec(5.9, 2.5)))
+        assertNull(field.partAt(left, Vec(7.0, 3.0)))
+        assertNull(field.partAt(field.feet(Side.RIGHT), Vec(6.0, 3.0)))
     }
 
     @Test
@@ -93,7 +111,9 @@ class ArrowDuelTest {
     private class FakeRepo(var game: GameInfo) : ArrowGameRepository {
         val invites = mutableListOf<GameKind>()
         val shots = mutableListOf<Triple<Int, Double, Double>>()
-        val hits = mutableListOf<Pair<Int, HitPart>>()
+        /** What this phone told about the other person's arrows. */
+        val struck = mutableListOf<Pair<Int, HitPart>>()
+        val froms = mutableListOf<Vec>()
         var left = false
         /** No game on the chat yet (the next invite makes [game]). */
         var empty = false
@@ -114,16 +134,17 @@ class ArrowDuelTest {
         }
         val kinds = mutableListOf<ArrowKind>()
         var refuseShots = false
-        override suspend fun shot(gameId: String, seq: Int, vx: Double, vy: Double, kind: ArrowKind): GameResult<Unit> {
+        override suspend fun shot(gameId: String, seq: Int, vx: Double, vy: Double, kind: ArrowKind, from: Vec): GameResult<Unit> {
             if (refuseShots) return GameResult.Failed("RATE_LIMITED")
             kinds += kind
             shots += Triple(seq, vx, vy)
+            froms += from
             game = game.copy(yourArrows = game.yourArrows - 1)
             return GameResult.Ok(Unit)
         }
-        override suspend fun hit(gameId: String, seq: Int, part: HitPart): GameResult<GameInfo> {
-            hits += seq to part
-            game = game.copy(peerHp = (game.peerHp - (kinds.getOrNull(seq - 1) ?: ArrowKind.NORMAL).damage(part)).coerceAtLeast(0))
+        override suspend fun struck(gameId: String, seq: Int, part: HitPart): GameResult<GameInfo> {
+            struck += seq to part
+            game = game.copy(yourHp = (game.yourHp - part.damage).coerceAtLeast(0))
             return GameResult.Ok(game)
         }
     }
@@ -138,11 +159,30 @@ class ArrowDuelTest {
         peerUsername = "bob", yourArrows = GameInfo.ARROWS, peerArrows = GameInfo.ARROWS, youWon = null, endReason = null,
         kind = GameKind.ARROW)
 
-    private fun TestScope.duel(repo: FakeRepo, signals: FakeSignals = FakeSignals()) =
-        DuelController(repo, signals, backgroundScope, nowMs = { testScheduler.currentTime })
+    private class FakeLink : GameLink {
+        val sent = mutableListOf<Pair<String, Map<String, Any>>>()
+        override fun send(type: String, data: Map<String, Any>): Boolean {
+            sent += type to data
+            return true
+        }
+    }
+
+    private fun TestScope.duel(repo: FakeRepo, signals: FakeSignals = FakeSignals(), link: FakeLink = FakeLink()) =
+        DuelController(repo, signals, link, backgroundScope, nowMs = { testScheduler.currentTime })
+
+    /** Runs frames of 1/60 s for [ms]. */
+    private fun TestScope.play(duel: DuelController, ms: Long) {
+        var t = 0L
+        while (t < ms) {
+            advanceTimeBy(16)
+            duel.tick()
+            t += 16
+        }
+        runCurrent()
+    }
 
     @Test
-    fun `invite, wait, count down, then shoot, and a hit is claimed when the arrow lands`() = runTest {
+    fun `invite, wait, count down, then shoot from where the archer is, and the other phone tells the hit`() = runTest {
         val repo = FakeRepo(base)
         val signals = FakeSignals()
         val duel = duel(repo, signals)
@@ -168,11 +208,17 @@ class ArrowDuelTest {
         assertFalse(duel.shoot(px, py))
         runCurrent()
         assertEquals(1, repo.shots.size)
+        assertEquals(field.launchPoint(Side.LEFT), repo.froms.single())
         val flight = duel.state.value.arrows.single().flight
-        advanceTimeBy((flight.duration * 1000).toLong() + 10)
-        assertEquals(listOf(1 to HitPart.BODY), repo.hits)
-        assertEquals(100 - HitPart.BODY.damage, duel.state.value.peerHp)
+        play(duel, (flight.duration * 1000).toLong() + 20)
+        // Shown striking the other archer here; the health is what the other phone told the server.
+        assertTrue(repo.struck.isEmpty())
         assertEquals(Side.RIGHT, duel.state.value.hits.single().side)
+        assertEquals(100, duel.state.value.peerHp)
+        signals.flow.emit(RealtimeSignal.GameHit("g1", 1, "body", 80, 10, "bow", "peer"))
+        runCurrent()
+        assertEquals(80, duel.state.value.peerHp)
+        assertEquals(100, duel.state.value.myHp)
 
         advanceTimeBy(DuelController.RELOAD_MS)
         assertTrue(duel.shoot(px, py))
@@ -210,16 +256,14 @@ class ArrowDuelTest {
         for (i in 10..100) for (j in 0..100) {
             val p = -i / 100.0 to -j / 100.0
             val bomb = Arrow.fly(flat, Side.LEFT, Arrow.launch(p.first, p.second, ArrowKind.BOMB), kind = ArrowKind.BOMB)
-            if (bomb.end is FlightEnd.Blast) {
-                found = true
-                assertEquals(Side.RIGHT, (bomb.end as FlightEnd.Blast).side)
-            }
+            if (bomb.end is FlightEnd.Stuck && Arrow.blasts(bomb.points.last(), flat.feet(Side.RIGHT))) found = true
         }
         assertTrue(found)
+        assertFalse(Arrow.blasts(Vec(30.0, 0.0), flat.feet(Side.RIGHT)))
     }
 
     @Test
-    fun `the other person's shot is flown here too, and their hit sets this phone's health`() = runTest {
+    fun `the other person's shot is flown here too, this phone tells the server where it struck, and the server's health is shown`() = runTest {
         val repo = FakeRepo(base.copy(status = GameStatus.PLAYING, invitedByYou = false))
         val signals = FakeSignals()
         val duel = duel(repo, signals)
@@ -238,12 +282,10 @@ class ArrowDuelTest {
         signals.flow.emit(RealtimeSignal.GameShot("g1", 1, v.x, v.y))
         runCurrent()
         assertEquals(1, duel.state.value.arrows.size)
-        advanceTimeBy((arrow.flight.duration * 1000).toLong() + 10)
+        play(duel, (arrow.flight.duration * 1000).toLong() + 20)
         assertEquals(HitPart.HEAD, duel.state.value.hits.single().part)
-        // A hit on the other archer is told to the shooter as "peer" (Jet Duel style): not this phone's health.
-        signals.flow.emit(RealtimeSignal.GameHit("g1", 1, "head", 50, 10, "bow", "peer"))
-        runCurrent()
-        assertEquals(100, duel.state.value.myHp)
+        assertEquals(listOf(1 to HitPart.HEAD), repo.struck)
+        assertEquals(100 - HitPart.HEAD.damage, duel.state.value.myHp)
         signals.flow.emit(RealtimeSignal.GameHit("g1", 1, "head", 66, 10, "bow", "you"))
         runCurrent()
         assertEquals(66, duel.state.value.myHp)
@@ -278,7 +320,7 @@ class ArrowDuelTest {
     }
 
     @Test
-    fun `every arrow each, misses are told to the server, and Play again invites anew`() = runTest {
+    fun `every arrow each, the shooter tells nothing, and Play again invites anew`() = runTest {
         val repo = FakeRepo(base.copy(status = GameStatus.PLAYING))
         val duel = duel(repo)
         duel.start("c1", invite = true)
@@ -292,9 +334,9 @@ class ArrowDuelTest {
         }
         assertEquals(0, duel.state.value.myArrows)
         assertFalse(duel.shoot(0.0, 1.0))
-        advanceTimeBy(Arrow.MAX_TIME.toLong() * 1000)
-        assertEquals(GameInfo.ARROWS, repo.hits.size)
-        assertTrue(repo.hits.all { it.second == HitPart.MISS })
+        play(duel, Arrow.MAX_TIME.toLong() * 1000)
+        // How they ended is the other phone's to tell.
+        assertTrue(repo.struck.isEmpty())
 
         repo.game = repo.game.copy(status = GameStatus.OVER, endReason = "arrows", youWon = null)
         advanceTimeBy(DuelController.SIGNALLED_POLL_MS)
@@ -321,7 +363,7 @@ class ArrowDuelTest {
         assertEquals(GameInfo.ARROWS, duel.state.value.myArrows)
         assertTrue(duel.state.value.arrows.isEmpty())
         assertEquals(0L, duel.cooldownLeftMs(ArrowKind.FIRE))
-        assertTrue(repo.hits.isEmpty())
+        assertTrue(repo.struck.isEmpty())
 
         // The server says 12 left: with nothing in flight, that is what is shown.
         repo.refuseShots = false
@@ -346,5 +388,106 @@ class ArrowDuelTest {
         runCurrent()
         assertEquals(listOf(GameKind.ARROW), free.invites)
         assertEquals(DuelPhase.WAITING_FOR_PEER, fresh.state.value.phase)
+    }
+
+    @Test
+    fun `an archer walks a few metres, cannot walk through rock, and rises on its jetpack until the fuel runs out`() {
+        // The left archer on a 2 m pillar from 4.4 to 7.6; ground elsewhere.
+        val field = Field(Vec(6.0, 2.0), Vec(34.0, 0.0), listOf(Rock(4.4, 7.6, 2.0), Rock(32.4, 35.6, 0.0)), 0.0)
+        var m = Mover(field.feet(Side.LEFT))
+        // Off the pillar's edge to the right: falls to the ground and stops at the edge of its zone.
+        m = ArcherMove.step(field, Side.LEFT, m, 1.0, false, 2.0)
+        assertEquals(6.0 + ArcherMove.ZONE_HALF, m.feet.x, 1e-9)
+        assertEquals(0.0, m.feet.y, 1e-9)
+        assertTrue(m.onGround)
+        // Back to the left: the pillar is a wall.
+        m = ArcherMove.step(field, Side.LEFT, m, -1.0, false, 2.0)
+        assertEquals(7.6 + ArcherMove.HALF_W, m.feet.x, 1e-9)
+        assertEquals(0.0, m.feet.y, 1e-9)
+        // The jetpack lifts it over the wall onto the pillar.
+        m = ArcherMove.step(field, Side.LEFT, m, 0.0, true, 0.8)
+        assertTrue(m.feet.y > 2.0)
+        assertTrue(m.flying)
+        assertTrue(m.fuel < 1.0)
+        m = ArcherMove.step(field, Side.LEFT, m, -1.0, false, 1.0)
+        assertEquals(2.0, m.feet.y, 1e-9)
+        assertTrue(m.onGround)
+        // Never higher than a few metres over its start, and only while there is fuel.
+        m = ArcherMove.step(field, Side.LEFT, m, 0.0, true, ArcherMove.FUEL_S + 0.05)
+        assertTrue(m.feet.y <= field.ceiling(Side.LEFT) + 1e-9)
+        assertEquals(0.0, m.fuel, 1e-9)
+        assertFalse(m.flying)
+        // Down again, the fuel fills back up.
+        m = ArcherMove.step(field, Side.LEFT, m, 0.0, false, 4.0)
+        assertTrue(m.onGround)
+        assertEquals(1.0, m.fuel, 1e-9)
+        // The same steps give the same place at any frame rate.
+        val a = ArcherMove.step(field, Side.LEFT, Mover(field.feet(Side.LEFT)), 1.0, true, 0.5)
+        var b = Mover(field.feet(Side.LEFT))
+        repeat(30) { b = ArcherMove.step(field, Side.LEFT, b, 1.0, true, 0.5 / 30) }
+        assertEquals(a.feet.x, b.feet.x, 1e-6)
+        assertEquals(a.feet.y, b.feet.y, 1e-6)
+    }
+
+    @Test
+    fun `the stick moves this archer, its place goes to the other phone, and the other archer is drawn where it says`() = runTest {
+        val repo = FakeRepo(base.copy(status = GameStatus.PLAYING))
+        val signals = FakeSignals()
+        val link = FakeLink()
+        val duel = duel(repo, signals, link)
+        duel.start("c1", invite = true)
+        runCurrent()
+        val field = duel.state.value.field!!
+        assertEquals(field.feet(Side.LEFT), duel.state.value.me.feet)
+        // Not during the countdown.
+        duel.steer(1.0, false)
+        play(duel, 500)
+        assertEquals(field.feet(Side.LEFT), duel.state.value.me.feet)
+        play(duel, DuelController.COUNTDOWN_MS)
+        play(duel, 400)
+        val moved = duel.state.value.me.feet
+        assertTrue(moved.x > field.feet(Side.LEFT).x)
+        val places = link.sent.filter { it.first == "game.move" }.map { it.second }
+        // About 15 a second while it moves.
+        assertTrue(places.size in 6..20)
+        assertEquals(moved.x, places.last()["x"] as Double, 0.3)
+        // Shots leave from where it now is.
+        assertTrue(duel.shoot(-0.8, -0.3))
+        runCurrent()
+        assertEquals(field.launchPoint(Side.LEFT, duel.state.value.me.feet), repo.froms.last())
+        // The other archer is drawn where its phone says.
+        val there = Vec(field.feet(Side.RIGHT).x - 2.0, field.feet(Side.RIGHT).y)
+        signals.flow.emit(RealtimeSignal.GameMove("g1", there.x, there.y, 0.0, 0.0, 0.0, DuelController.FLAG_GROUND))
+        runCurrent()
+        play(duel, 600)
+        assertEquals(there.x, duel.state.value.peerFeet.x, 0.01)
+        // Down after losing a life: the stick does nothing for a moment.
+        signals.flow.emit(RealtimeSignal.GameHit("g1", 9, "head", 100, 9, "bow", "you"))
+        runCurrent()
+        val downAt = duel.state.value.me.feet
+        play(duel, 500)
+        assertEquals(downAt.x, duel.state.value.me.feet.x, 1e-9)
+    }
+
+    @Test
+    fun `stepping aside dodges an arrow that would have struck, and the phone says it missed`() = runTest {
+        val repo = FakeRepo(base.copy(status = GameStatus.PLAYING, invitedByYou = false))
+        val signals = FakeSignals()
+        val duel = duel(repo, signals)
+        duel.start("c1", invite = false)
+        runCurrent()
+        play(duel, DuelController.COUNTDOWN_MS + 50)
+        val field = duel.state.value.field!!
+        val (px, py) = hittingPull(field, Side.LEFT, HitPart.HEAD)
+        val v = Arrow.launch(px, py)
+        signals.flow.emit(RealtimeSignal.GameShot("g1", 1, v.x, v.y, "normal", field.launchPoint(Side.LEFT).x, field.launchPoint(Side.LEFT).y))
+        runCurrent()
+        // Walk away from it (to the right: away from the left archer) at once.
+        duel.steer(1.0, false)
+        val flight = duel.state.value.arrows.single().flight
+        play(duel, (flight.duration * 1000).toLong() + 100)
+        assertEquals(listOf(1 to HitPart.MISS), repo.struck)
+        assertTrue(duel.state.value.hits.isEmpty())
+        assertEquals(100, duel.state.value.myHp)
     }
 }

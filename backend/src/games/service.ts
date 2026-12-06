@@ -10,7 +10,9 @@ import { TREAT_KINDS, type TreatKind } from "../treats/service.js";
  * rahenge"):
  *
  * - **Arrow Duel** (owner 2026-12-04): archery. Each shot goes to the other phone over HTTP + a signal; each archer has
- *   10 lives and 100 arrows; when every arrow has landed, more lives win, then more health.
+ *   10 lives and 100 arrows; when every arrow has landed, more lives win, then more health. Since 2026-12-06 (owner)
+ *   the archers can walk a little and rise on a jetpack to dodge: their place goes to the other phone as WebSocket
+ *   frames, and the phone of the archer an arrow flies at says whether it struck (it knows where it really stood).
  * - **Jet Duel** (owner 2026-12-05): a jetpack shooter with a pistol and a rifle on a big map. Movement, shots and hits
  *   travel as WebSocket frames (docs/14 §10); a player who loses a life is down for a moment; after 6 minutes more
  *   lives win, then more health.
@@ -65,6 +67,9 @@ export const ARROW_GAME = {
   lastArrowMs: 9_000,
   /** Shots remembered per player for hit claims. */
   openShots: 16,
+  /** The field in metres (the app's domain/game/arrow/ArrowPhysics.kt Field.WIDTH); places outside it are refused. */
+  fieldWidth: 40,
+  fieldHeight: 16,
   /** Damage of a bomb arrow that lands near the archer without striking them. */
   splashDamage: 16,
   /** An ice arrow's hit freezes the struck archer's bow this long. */
@@ -327,10 +332,15 @@ export class GameService {
     return this.view(game, userId);
   }
 
-  /** Where a player is, how fast they move and where they aim: passed to the other phone at once. */
+  /**
+   * Where a player is, how fast they move and where they aim: passed to the other phone at once. Both games: a Jet Duel
+   * soldier, or an Arrow Duel archer walking and rising on its jetpack (owner 2026-12-06).
+   */
   move(userId: string, gameId: string, move: Move): void {
-    const game = this.running(userId, gameId, "jet");
-    if (!onMap(move.x, move.y) || !finite(move.vx, move.vy, move.aim) || Math.hypot(move.vx, move.vy) > 60) {
+    const game = this.find(userId, gameId);
+    if (game.state !== "playing" || game.startsAt === null) throw appError(409, "CONFLICT");
+    const inside = game.kind === "jet" ? onMap(move.x, move.y) : onField(move.x, move.y);
+    if (!inside || !finite(move.vx, move.vy, move.aim) || Math.hypot(move.vx, move.vy) > 60) {
       throw appError(400, "VALIDATION_FAILED");
     }
     game.lastActivity = this.now();
@@ -407,8 +417,17 @@ export class GameService {
   }
 
   /** Arrow Duel: an arrow left this phone's bow; passed to the other phone at once. */
-  async arrowShot(userId: string, gameId: string, shot: { seq: number; vx: number; vy: number; kind?: ArrowKind }): Promise<void> {
+  async arrowShot(
+    userId: string,
+    gameId: string,
+    shot: { seq: number; vx: number; vy: number; kind?: ArrowKind; x?: number; y?: number },
+  ): Promise<void> {
     const kind = shot.kind ?? "normal";
+    // Where the arrow left the bow (the archer may have moved, owner 2026-12-06); an app from before sends none.
+    const from = shot.x !== undefined && shot.y !== undefined ? { x: shot.x, y: shot.y } : null;
+    if ((shot.x === undefined) !== (shot.y === undefined) || (from && !onField(from.x, from.y))) {
+      throw appError(400, "VALIDATION_FAILED", [{ path: "/x", rule: "range" }]);
+    }
     const game = this.find(userId, gameId);
     const now = this.now();
     if (game.kind !== "arrow" || game.state !== "playing" || game.startsAt === null || now < game.startsAt) throw appError(409, "CONFLICT");
@@ -425,7 +444,7 @@ export class GameService {
     me.openArrows.push({ seq: shot.seq, kind });
     if (me.openArrows.length > ARROW_GAME.openShots) me.openArrows.shift();
     game.lastActivity = now;
-    this.events?.publish([this.other(game, userId)], { type: "game.shot", gameId: game.id, seq: shot.seq, vx: shot.vx, vy: shot.vy, kind });
+    this.events?.publish([this.other(game, userId)], { type: "game.shot", gameId: game.id, seq: shot.seq, vx: shot.vx, vy: shot.vy, kind, ...(from ?? {}) });
     if (Object.values(game.players).every((p) => p.arrows === 0)) {
       game.finishAt = now + ARROW_GAME.lastArrowMs;
       // On the server, end it on time even if a phone never reports its last arrow (tests sweep by calling in).
@@ -434,25 +453,28 @@ export class GameService {
   }
 
   /**
-   * Arrow Duel: the shooter's phone says its arrow [seq] hit the other person in [part]. Each shot counts once; the
-   * damage and the health points are the server's.
+   * Arrow Duel: how arrow [seq] ended. Told by the phone of the archer it flew at ([by] "peer": "the other archer's
+   * arrow struck me, or missed me"; since 2026-12-06, when archers can dodge, that phone knows where it really stood),
+   * or, by an app from before, by the shooter's phone (no [by]). Each arrow counts once, whoever tells first; the damage
+   * and the health points are the server's.
    */
-  async arrowHit(userId: string, gameId: string, claim: { seq: number; part: ArrowPart }): Promise<GameView> {
+  async arrowHit(userId: string, gameId: string, claim: { seq: number; part: ArrowPart; by?: "peer" }): Promise<GameView> {
     const game = this.find(userId, gameId);
     if (game.kind !== "arrow") throw appError(409, "CONFLICT");
     if (game.state !== "playing") return this.view(game, userId);
-    const me = game.players[userId]!;
-    const index = me.openArrows.findIndex((s) => s.seq === claim.seq);
+    const shooterId = claim.by === "peer" ? this.other(game, userId) : userId;
+    const shooter = game.players[shooterId]!;
+    const index = shooter.openArrows.findIndex((s) => s.seq === claim.seq);
     if (index < 0) throw appError(409, "CONFLICT");
-    const { kind } = me.openArrows[index]!;
+    const { kind } = shooter.openArrows[index]!;
     // Only a bomb arrow hurts without striking.
     if (claim.part === "splash" && kind !== "bomb") throw appError(409, "CONFLICT");
-    me.openArrows.splice(index, 1);
+    shooter.openArrows.splice(index, 1);
     if (claim.part === "miss") {
       this.finishIfDone(game);
       return this.view(game, userId);
     }
-    const targetId = this.other(game, userId);
+    const targetId = this.other(game, shooterId);
     const target = game.players[targetId]!;
     const now = this.now();
     target.hp = Math.max(0, target.hp - arrowDamage(kind, claim.part));
@@ -463,8 +485,10 @@ export class GameService {
     }
     if (kind === "ice") target.frozenUntil = now + ARROW_GAME.freezeMs;
     game.lastActivity = now;
-    this.events?.publish([targetId], { type: "game.hit", gameId: game.id, seq: claim.seq, part: claim.part, hp: target.hp, lives: target.lives, kind, weapon: "bow", target: "you" });
-    if (target.lives === 0) this.end(game, userId, "won");
+    const hit = { type: "game.hit" as const, gameId: game.id, seq: claim.seq, part: claim.part, hp: target.hp, lives: target.lives, kind, weapon: "bow" };
+    this.events?.publish([targetId], { ...hit, target: "you" });
+    this.events?.publish([shooterId], { ...hit, target: "peer" });
+    if (target.lives === 0) this.end(game, shooterId, "won");
     else this.finishIfDone(game);
     return this.view(game, userId);
   }
@@ -599,6 +623,11 @@ function finite(...values: number[]): boolean {
 /** Inside the map, with a few metres to spare (a jetpack may rise a little above the top). */
 function onMap(x: number, y: number): boolean {
   return finite(x, y) && x >= -4 && x <= GAME.mapWidth + 4 && y >= -4 && y <= GAME.mapHeight + 8;
+}
+
+/** Inside Arrow Duel's field, with room for a jetpack and a little to spare. */
+function onField(x: number, y: number): boolean {
+  return finite(x, y) && x >= -4 && x <= ARROW_GAME.fieldWidth + 4 && y >= -4 && y <= ARROW_GAME.fieldHeight + 4;
 }
 
 /** The pair lookup from the database: the connection must include [userId]. */

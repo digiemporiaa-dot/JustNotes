@@ -156,7 +156,13 @@ class RealtimeClient(
                 val seq = field("seq")?.toIntOrNull()
                 val vx = field("vx")?.toDoubleOrNull()
                 val vy = field("vy")?.toDoubleOrNull()
-                if (id != null && seq != null && vx != null && vy != null && vx.isFinite() && vy.isFinite()) RealtimeSignal.GameShot(id, seq, vx, vy, field("kind") ?: "normal") else null
+                val x = field("x")?.toDoubleOrNull()?.takeIf { it.isFinite() }
+                val y = field("y")?.toDoubleOrNull()?.takeIf { it.isFinite() }
+                if (id != null && seq != null && vx != null && vy != null && vx.isFinite() && vy.isFinite()) {
+                    RealtimeSignal.GameShot(id, seq, vx, vy, field("kind") ?: "normal", x?.takeIf { y != null }, y?.takeIf { x != null })
+                } else {
+                    null
+                }
             }
             "game.hit" -> {
                 val id = field("gameId")

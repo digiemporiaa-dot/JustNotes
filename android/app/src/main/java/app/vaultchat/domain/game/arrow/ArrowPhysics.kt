@@ -10,6 +10,11 @@ import kotlin.math.sqrt
  * shot from its two numbers alone.
  *
  * World units are metres; x grows to the right, y upwards; the ground line is y = 0. The inviter stands on the left.
+ *
+ * Since 2026-12-06 (owner: "jetpack and joystick … thora saa hila kr player ko arrow se bacha le") each archer can walk
+ * a few metres either way from its pillar and rise on a small jetpack ([ArcherMove]). An arrow's path therefore only
+ * meets the rocks and the ground ([Arrow.fly]); whether it strikes an archer is checked as it flies, against where that
+ * archer is at that moment ([Arrow.strike]).
  */
 data class Vec(val x: Double, val y: Double)
 
@@ -70,19 +75,18 @@ data class Rock(val left: Double, val right: Double, val top: Double) {
     fun contains(p: Vec): Boolean = p.x in left..right && p.y <= top
 }
 
-/** The field of one game: where the two archers stand, the rocks and the wind. */
+/** The field of one game: where the two archers start (on their pillars), the rocks and the wind. */
 data class Field(val leftFeet: Vec, val rightFeet: Vec, val rocks: List<Rock>, val wind: Double) {
+    /** Where the archer on [side] starts: the middle of its pillar's top. */
     fun feet(side: Side): Vec = if (side == Side.LEFT) leftFeet else rightFeet
 
-    /** Where an arrow leaves the bow: in front of the archer's shoulder. */
-    fun launchPoint(side: Side): Vec {
-        val f = feet(side)
-        return Vec(if (side == Side.LEFT) f.x + 0.45 else f.x - 0.45, f.y + 1.55)
-    }
+    /** Where an arrow leaves the bow of the archer on [side] standing at [feet]: in front of its shoulder. */
+    fun launchPoint(side: Side, feet: Vec = feet(side)): Vec =
+        Vec(if (side == Side.LEFT) feet.x + 0.45 else feet.x - 0.45, feet.y + 1.55)
 
-    /** Which part of the archer on [side] the point [p] is in, if any. */
-    fun partAt(side: Side, p: Vec): HitPart? {
-        val f = feet(side)
+    /** Which part of an archer standing at [feet] the point [p] is in, if any. */
+    fun partAt(feet: Vec, p: Vec): HitPart? {
+        val f = feet
         val dx = p.x - f.x
         val dy = p.y - f.y
         val hx = dx
@@ -93,6 +97,24 @@ data class Field(val leftFeet: Vec, val rightFeet: Vec, val rocks: List<Rock>, v
             abs(dx) <= LEGS_HALF_W && dy >= 0.0 && dy <= LEGS_TOP -> HitPart.LEGS
             else -> null
         }
+    }
+
+    /** How far the archer on [side] may walk: a few metres either way from where it starts. */
+    fun zone(side: Side): ClosedFloatingPointRange<Double> {
+        val home = feet(side).x
+        return maxOf(0.6, home - ArcherMove.ZONE_HALF)..minOf(WIDTH - 0.6, home + ArcherMove.ZONE_HALF)
+    }
+
+    /** The highest the archer on [side] may rise. */
+    fun ceiling(side: Side): Double = feet(side).y + ArcherMove.RISE
+
+    /** The top of what an archer at [x] would stand on, from rocks whose top is at most [below]; else the ground. */
+    fun standOn(x: Double, below: Double): Double {
+        var top = 0.0
+        for (r in rocks) {
+            if (x + ArcherMove.HALF_W > r.left && x - ArcherMove.HALF_W < r.right && r.top <= below + 1e-6 && r.top > top) top = r.top
+        }
+        return top
     }
 
     companion object {
@@ -156,6 +178,9 @@ sealed interface FlightEnd {
 
 /** One arrow's whole flight: positions every [Arrow.DT] seconds and how it ended. */
 class Flight(val points: List<Vec>, val end: FlightEnd) {
+    /** The same flight ended early at point [index] (it struck an archer there). */
+    fun cut(index: Int, end: FlightEnd): Flight = Flight(points.subList(0, index.coerceIn(0, points.size - 1) + 1).toList(), end)
+
     /** Seconds from release to the end. */
     val duration: Double get() = (points.size - 1) * Arrow.DT
 
@@ -197,12 +222,11 @@ object Arrow {
     const val BLAST_RADIUS = 1.8
 
     /**
-     * Flies an arrow shot by the archer on [shooter] with launch velocity [v] across [field] for at most [maxTime]
-     * seconds. It can hit only the other archer.
+     * Flies an arrow with launch velocity [v] from [from] across [field] for at most [maxTime] seconds, until it sticks in
+     * rock or the ground or leaves the field. Archers are not in it: they move, so [strike] checks them as it flies.
      */
-    fun fly(field: Field, shooter: Side, v: Vec, maxTime: Double = MAX_TIME, kind: ArrowKind = ArrowKind.NORMAL): Flight {
-        val target = shooter.other
-        var p = field.launchPoint(shooter)
+    fun fly(field: Field, from: Vec, v: Vec, maxTime: Double = MAX_TIME, kind: ArrowKind = ArrowKind.NORMAL): Flight {
+        var p = from
         var vx = v.x
         var vy = v.y
         val points = ArrayList<Vec>((maxTime / DT).toInt() + 2)
@@ -215,18 +239,120 @@ object Arrow {
             vy -= ay * DT
             p = Vec(p.x + vx * DT, p.y + vy * DT)
             points += p
-            field.partAt(target, p)?.let { return Flight(points, FlightEnd.Hit(target, it, p)) }
-            if (p.y <= -1.0 || field.rocks.any { it.contains(p) }) {
-                if (kind == ArrowKind.BOMB) {
-                    val f = field.feet(target)
-                    val dx = p.x - f.x
-                    val dy = p.y - (f.y + 1.0)
-                    if (dx * dx + dy * dy <= BLAST_RADIUS * BLAST_RADIUS) return Flight(points, FlightEnd.Blast(target, p))
-                }
-                return Flight(points, FlightEnd.Stuck(p))
-            }
+            if (p.y <= -1.0 || field.rocks.any { it.contains(p) }) return Flight(points, FlightEnd.Stuck(p))
             if (p.x < -6.0 || p.x > Field.WIDTH + 6.0) return Flight(points, FlightEnd.Gone)
         }
         return Flight(points, FlightEnd.Gone)
+    }
+
+    /** The flight of a shot by the archer on [shooter] standing at its start (an older phone's shot, and tests). */
+    fun fly(field: Field, shooter: Side, v: Vec, maxTime: Double = MAX_TIME, kind: ArrowKind = ArrowKind.NORMAL): Flight =
+        fly(field, field.launchPoint(shooter), v, maxTime, kind)
+
+    /**
+     * The first point of [flight] after [after] up to [upTo] (indices) that is in an archer standing at [feet]: its index
+     * and the part struck; null when none is.
+     */
+    fun strike(field: Field, flight: Flight, after: Int, upTo: Int, feet: Vec): Pair<Int, HitPart>? {
+        val last = upTo.coerceAtMost(flight.points.size - 1)
+        for (i in (after + 1).coerceAtLeast(1)..last) {
+            field.partAt(feet, flight.points[i])?.let { return i to it }
+        }
+        return null
+    }
+
+    /** A bomb that landed at [at] is close enough to hurt an archer standing at [feet]. */
+    fun blasts(at: Vec, feet: Vec): Boolean {
+        val dx = at.x - feet.x
+        val dy = at.y - (feet.y + 1.0)
+        return dx * dx + dy * dy <= BLAST_RADIUS * BLAST_RADIUS
+    }
+}
+
+/**
+ * Where an archer is and how it moves (owner 2026-12-06): walking with the stick, rising while the stick is pushed up
+ * and the jetpack has fuel, falling otherwise; it stands on its pillar or the ground and cannot walk through rock.
+ * Fixed steps, so every phone moves its own archer the same way at any frame rate.
+ */
+data class Mover(
+    /** Where its feet are. */
+    val feet: Vec,
+    val vx: Double = 0.0,
+    val vy: Double = 0.0,
+    val onGround: Boolean = true,
+    /** The jetpack is firing. */
+    val flying: Boolean = false,
+    /** Jetpack fuel, 0..1. */
+    val fuel: Double = 1.0,
+)
+
+object ArcherMove {
+    /** Metres either way from the start an archer may walk. */
+    const val ZONE_HALF = 3.0
+    /** Metres above the start an archer may rise. */
+    const val RISE = 4.5
+    /** Half the archer's width, for walls and standing. */
+    const val HALF_W = 0.3
+    const val WALK_SPEED = 3.2
+    const val GRAVITY = 18.0
+    /** Upward push of the jetpack (more than [GRAVITY]). */
+    const val THRUST = 32.0
+    const val MAX_UP = 5.0
+    const val MAX_FALL = 14.0
+    /** Seconds of jetpack from full. */
+    const val FUEL_S = 1.6
+    /** Seconds to refill an empty jetpack while standing. */
+    const val REFUEL_S = 1.4
+    const val STEP = 1.0 / 120
+    /** Fuel needed to light an idle jetpack. */
+    const val MIN_START = 0.15
+
+    /**
+     * Moves [m] of the archer on [side] on by [dt] seconds: [walk] -1..1 along the world's x, [up] fires the jetpack.
+     */
+    fun step(field: Field, side: Side, m: Mover, walk: Double, up: Boolean, dt: Double): Mover {
+        var s = m
+        var left = dt
+        while (left > 1e-9) {
+            val h = minOf(STEP, left)
+            left -= h
+            s = stepOnce(field, side, s, walk.coerceIn(-1.0, 1.0), up, h)
+        }
+        return s
+    }
+
+    private fun stepOnce(field: Field, side: Side, m: Mover, walk: Double, up: Boolean, h: Double): Mover {
+        // An empty jetpack needs a little fuel back before it lifts again (no flicker while the stick is held up).
+        val flying = up && m.fuel > 0.0 && (m.flying || m.fuel >= MIN_START)
+        var fuel = if (flying) m.fuel - h / FUEL_S else if (m.onGround) m.fuel + h / REFUEL_S else m.fuel
+        fuel = fuel.coerceIn(0.0, 1.0)
+        val vx = walk * WALK_SPEED
+        var vy = m.vy + (if (flying) THRUST - GRAVITY else -GRAVITY) * h
+        vy = vy.coerceIn(-MAX_FALL, MAX_UP)
+        val y0 = m.feet.y
+        // Across first: rock higher than the feet is a wall.
+        val zone = field.zone(side)
+        var x = (m.feet.x + vx * h).coerceIn(zone.start, zone.endInclusive)
+        for (r in field.rocks) {
+            if (r.top <= y0 + 1e-6) continue
+            if (x + HALF_W > r.left && x - HALF_W < r.right) {
+                x = if (m.feet.x <= (r.left + r.right) / 2) r.left - HALF_W else r.right + HALF_W
+            }
+        }
+        // Then up or down: land on whatever is under the feet.
+        var y = y0 + vy * h
+        var onGround = false
+        val floor = field.standOn(x, y0)
+        if (y <= floor) {
+            y = floor
+            if (vy < 0) vy = 0.0
+            onGround = true
+        }
+        val ceiling = field.ceiling(side)
+        if (y >= ceiling) {
+            y = ceiling
+            if (vy > 0) vy = 0.0
+        }
+        return Mover(Vec(x, y), vx, vy, onGround, flying, fuel)
     }
 }

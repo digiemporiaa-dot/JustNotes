@@ -547,7 +547,7 @@ fun VaultChatNavHost(container: AppContainer) {
             if (GameKind.fromWire(route.kind) == GameKind.ARROW) {
                 val viewModel: ArrowGameViewModel = viewModel(
                     factory = viewModelFactory {
-                        initializer { ArrowGameViewModel(container.gameApi, container.realtime, route.connectionId, route.invite) }
+                        initializer { ArrowGameViewModel(container.gameApi, container.realtime, container.realtime, route.connectionId, route.invite) }
                     },
                 )
                 ArrowGameScreen(viewModel, peerName = route.peerUsername, acceptOnOpen = route.accept, onClose = onClose, onBuckets = onBuckets)

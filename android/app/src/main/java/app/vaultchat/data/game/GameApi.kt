@@ -11,6 +11,7 @@ import app.vaultchat.domain.game.GameStatus
 import app.vaultchat.domain.game.arrow.ArrowGameRepository
 import app.vaultchat.domain.game.arrow.ArrowKind
 import app.vaultchat.domain.game.arrow.HitPart
+import app.vaultchat.domain.game.arrow.Vec
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -41,10 +42,10 @@ data class GameDto(
 data class InviteDto(val kind: String)
 
 @Serializable
-data class ShotDto(val seq: Int, val vx: Double, val vy: Double, val kind: String)
+data class ShotDto(val seq: Int, val vx: Double, val vy: Double, val kind: String, val x: Double, val y: Double)
 
 @Serializable
-data class HitDto(val seq: Int, val part: String)
+data class HitDto(val seq: Int, val part: String, val by: String)
 
 @Serializable
 data class CurrentGameDto(val game: GameDto? = null)
@@ -73,11 +74,13 @@ class GameApi(private val http: HttpJson, private val caller: AuthorizedCaller) 
     override suspend fun leave(gameId: String): GameResult<GameInfo> =
         caller.call { http.post("api/v1/games/$gameId/leave", EmptyBody(), EmptyBody.serializer(), GameDto.serializer(), it) }.map { it.toInfo() }
 
-    override suspend fun shot(gameId: String, seq: Int, vx: Double, vy: Double, kind: ArrowKind): GameResult<Unit> =
-        caller.call { http.post<ShotDto, Unit>("api/v1/games/$gameId/shots", ShotDto(seq, vx, vy, kind.wire), ShotDto.serializer(), null, it) }.map { }
+    override suspend fun shot(gameId: String, seq: Int, vx: Double, vy: Double, kind: ArrowKind, from: Vec): GameResult<Unit> =
+        caller.call {
+            http.post<ShotDto, Unit>("api/v1/games/$gameId/shots", ShotDto(seq, vx, vy, kind.wire, from.x, from.y), ShotDto.serializer(), null, it)
+        }.map { }
 
-    override suspend fun hit(gameId: String, seq: Int, part: HitPart): GameResult<GameInfo> =
-        caller.call { http.post("api/v1/games/$gameId/hits", HitDto(seq, part.wire), HitDto.serializer(), GameDto.serializer(), it) }.map { it.toInfo() }
+    override suspend fun struck(gameId: String, seq: Int, part: HitPart): GameResult<GameInfo> =
+        caller.call { http.post("api/v1/games/$gameId/hits", HitDto(seq, part.wire, by = "peer"), HitDto.serializer(), GameDto.serializer(), it) }.map { it.toInfo() }
 }
 
 private fun GameDto.toInfo() = GameInfo(

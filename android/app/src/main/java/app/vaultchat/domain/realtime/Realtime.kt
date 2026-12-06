@@ -28,8 +28,19 @@ sealed interface RealtimeSignal {
     data class GameMove(val gameId: String, val x: Double, val y: Double, val vx: Double, val vy: Double, val aim: Double, val f: Int) : RealtimeSignal
     /** Jet Duel: the other player fired a [weapon] from ([x], [y]) at [angle] radians. */
     data class GameFire(val gameId: String, val seq: Int, val x: Double, val y: Double, val angle: Double, val weapon: String) : RealtimeSignal
-    /** Arrow Duel: the other archer shot arrow [seq] with launch velocity ([vx], [vy]); [kind] is the arrow. */
-    data class GameShot(val gameId: String, val seq: Int, val vx: Double, val vy: Double, val kind: String = "normal") : RealtimeSignal
+    /**
+     * Arrow Duel: the other archer shot arrow [seq] with launch velocity ([vx], [vy]) from ([x], [y]) (null from an
+     * older phone, whose archer never moves); [kind] is the arrow.
+     */
+    data class GameShot(
+        val gameId: String,
+        val seq: Int,
+        val vx: Double,
+        val vy: Double,
+        val kind: String = "normal",
+        val x: Double? = null,
+        val y: Double? = null,
+    ) : RealtimeSignal
     /**
      * Shot [seq] hit [target] ("you": this user; "peer": the other person, by this user's shot) in [part]; [hp] and
      * [lives] are what the hit player has left. Jet Duel tells both phones ([weapon] "pistol" or "rifle"); Arrow Duel
