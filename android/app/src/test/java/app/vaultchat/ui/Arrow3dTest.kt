@@ -67,7 +67,7 @@ class Arrow3dTest {
                     val y = v[i * Shaders.STRIDE + 1]
                     val z = v[i * Shaders.STRIDE + 2]
                     val ny = v[i * Shaders.STRIDE + 4]
-                    val over = x >= rock.left - 0.1 && x <= rock.right + 0.1
+                    val over = x >= rock.left - 0.2 && x <= rock.right + 0.2
                     if (over && z > 0f && ny > 0.99f) top = maxOf(top, y)
                     // Nothing stands up where the archer walks (the battlements are at the back).
                     if (x > rock.left && x < rock.right && z > -0.6f && z < 0.6f) assertTrue("above the top (seed $seed)", y <= rock.top + 1e-4)

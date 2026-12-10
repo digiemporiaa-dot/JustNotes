@@ -646,6 +646,17 @@ the deployed system.
     smooth 3D shapes (light cloak for you, dark for the other person, teal/pink sash and shoulder pads), 3D arrows,
     axe and bomb with trails, sparks, a blast and an ice block. Original art made in code (no image or model files);
     the picture only set the mood. Stylised 3D figures, not photo-real people (that needs artist-made models).
+  - **The owner's asset designs (owner 2026-12-10, four pictures and an "Arrow Duel 3D Asset Studio" HTML file: "now use
+    these"):** the models were rebuilt in our own code after that file's shapes, sizes and colours (no file is loaded
+    at run time; the archers stay posable): castle watchtowers with jutting corner stones, a ledge, arrow slits under
+    lintels, corbels under an overhanging parapet and merlons on the back edge; standing iron torches (scrolled feet,
+    twisted pole, rings, caged basket of glowing coals) and a wall torch on a bracket (on the middle tower when it is
+    tall enough); the steel arrow (leather bindings, steel socket, flat broadhead, dark nock, grey feathers); the
+    recurve bow (gold trim for you, dark wood and dark iron for the other person); a leather quiver on each archer's
+    back; you in a white hood and tunic with a steel breastplate, pauldrons, knee guards and greaves, the other person
+    in dark cloth, dark leather and dark iron. The teal/pink sash is gone (white and dark tell the two apart). The
+    jetpack stays. Front merlons and the kneeling pose were left out: they would hide the archer or fight the game's
+    own walking pose.
   - **Same game:** the camera is placed (shifted lens, no tilt) so the game's plane shows exactly where the 2D view
     did, so touches, the aim line, reload ring, damage numbers, "−1 life" and the stick (still drawn by Compose on top)
     line up; rules, network and backend unchanged.

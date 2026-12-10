@@ -219,6 +219,11 @@ class Scene3d(val field: Field) {
 
     // ---- The archers -----------------------------------------------------------------------------------------------
 
+    /**
+     * One archer after the owner's archer models (2026-12-10): mine in a white hood and tunic with a steel breastplate,
+     * steel pauldrons, knee guards and greaves, a golden-trimmed recurve bow; the other in dark cloth and dark leather
+     * with dark iron and a dark bow. Both have a leather quiver on the back, leather bracers and gloves, and the jetpack.
+     */
     private fun archer(out: MutableList<Draw>, fx: Particles, a: ArcherLook, timeS: Float) {
         val pose = a.pose
         fun at(i: Int, z: Float) = V3(pose[i].x.toFloat(), pose[i].y.toFloat(), z)
@@ -229,41 +234,62 @@ class Scene3d(val field: Field) {
         val perp = V3(-up.y, up.x, 0f)
         val fwd = if ((at(ArcherBody.BOW_HAND, 0f) - head).dot(perp) >= 0f) perp else perp * -1f
         val zz = V3(0f, 0f, 1f)
-        val team = if (a.mine) ME else PEER
-        val cloak = if (a.mine) CLOAK_ME else CLOAK_PEER
-        val pants = if (a.mine) PANTS_ME else PANTS_PEER
+        val mine = a.mine
+        val cloth = if (mine) WHITE_CLOTH else DARK_CLOTH
+        val thigh = if (mine) DARK_LEATHER else DARK_CLOTH
+        val armour = if (mine) STEEL_ARMOUR else DARK_IRON
+        val leather = if (mine) LEATHER else DARK_LEATHER
+        val shinColor = if (mine) STEEL_ARMOUR else DARK_LEATHER
+        val shinMaterial = if (mine) Shaders.METAL else Shaders.PLAIN
 
-        // Legs, the far one first, with boots.
+        // Legs, the far one first: leather thighs, knee guards, greaves, boots.
         for ((knee, foot, z) in listOf(Triple(ArcherBody.BACK_KNEE, ArcherBody.BACK_FOOT, -0.11f), Triple(ArcherBody.FRONT_KNEE, ArcherBody.FRONT_FOOT, 0.11f))) {
             val h = hip + zz * z
             val k = at(knee, z)
             val f = at(foot, z)
-            limb(out, h, k, 0.115f, pants, Shaders.CLOTH, 0.85f)
-            limb(out, k, f + (k - f).unit() * 0.08f, 0.09f, pants, Shaders.CLOTH, 0.85f)
-            ellipsoid(out, k + fwd * 0.05f, fwd * 0.07f, up * 0.09f, zz * 0.08f, ARMOUR, Shaders.METAL, 0.35f)
+            limb(out, h, k, 0.115f, thigh, Shaders.CLOTH, 0.8f)
             val shin = (k - f).unit()
+            out += Draw(CYLINDER, Mat4.along(k, f + shin * 0.12f, 0.095f), shinColor, shinMaterial, 0.4f)
+            ball(out, k + fwd * 0.03f, 0.1f, armour, Shaders.METAL, 0.35f)
             val toe = V3(fwd.x, 0f, 0f).let { if (it.length() < 0.1f) V3(1f, 0f, 0f) else it.unit() }
-            ellipsoid(out, f + toe * 0.06f + V3(0f, 0.06f, 0f), toe * 0.16f, shin * 0.1f, zz * 0.085f, BOOT, Shaders.PLAIN, 0.6f)
+            ellipsoid(out, f + toe * 0.06f + V3(0f, 0.06f, 0f), toe * 0.17f, shin * 0.1f, zz * 0.085f, leather, Shaders.PLAIN, 0.6f)
         }
-        // Hips, belt, chest.
-        ellipsoid(out, hip + up * 0.05f, fwd * 0.17f, up * 0.15f, zz * 0.2f, pants, Shaders.CLOTH, 0.85f)
-        // A tunic flaring over the hips, the body, a cloak hanging down the back.
-        out += Draw(CONE, frame(hip - up * 0.32f, fwd * 0.24f, zz * 0.26f, up * 0.75f), cloak, Shaders.CLOTH, 0.85f)
-        ellipsoid(out, hip + up * 0.46f, fwd * 0.175f, up * 0.36f, zz * 0.22f, cloak, Shaders.CLOTH, 0.8f)
-        ellipsoid(out, hip + up * 0.38f - fwd * 0.17f, fwd * 0.07f, up * 0.5f, zz * 0.24f, cloak, Shaders.CLOTH, 0.9f)
-        // Belt and a sash in the player's colour; a leather strap across the chest.
-        out += Draw(CYLINDER, frame(hip + up * 0.1f, fwd * 0.185f, zz * 0.215f, up * 0.09f), LEATHER, Shaders.PLAIN, 0.5f)
-        out += Draw(CYLINDER, frame(hip + up * 0.19f, fwd * 0.18f, zz * 0.21f, up * 0.06f), team, Shaders.CLOTH, 0.7f)
-        limb(out, neck - up * 0.08f + fwd * 0.12f + zz * 0.17f, hip + up * 0.18f - fwd * 0.13f + zz * 0.17f, 0.025f, LEATHER, Shaders.PLAIN, 0.5f)
+        // A tunic flaring over the hips, the breastplate (or dark leather) over the chest.
+        ellipsoid(out, hip + up * 0.05f, fwd * 0.17f, up * 0.15f, zz * 0.2f, cloth, Shaders.CLOTH, 0.85f)
+        out += Draw(CONE, frame(hip - up * 0.34f, fwd * 0.25f, zz * 0.27f, up * 0.78f), cloth, Shaders.CLOTH, 0.85f)
+        if (mine) {
+            ellipsoid(out, hip + up * 0.46f, fwd * 0.18f, up * 0.36f, zz * 0.225f, STEEL_ARMOUR, Shaders.METAL, 0.32f)
+        } else {
+            ellipsoid(out, hip + up * 0.46f, fwd * 0.18f, up * 0.36f, zz * 0.225f, DARK_LEATHER, Shaders.PLAIN, 0.55f)
+        }
+        // Belt with a buckle; a strap across the chest.
+        out += Draw(CYLINDER, frame(hip + up * 0.1f, fwd * 0.19f, zz * 0.22f, up * 0.09f), if (mine) LEATHER else DARK_IRON, if (mine) Shaders.PLAIN else Shaders.METAL, 0.5f)
+        out += Draw(BOX, frame(hip + up * 0.145f + fwd * 0.19f, fwd * 0.04f, up * 0.08f, zz * 0.08f), if (mine) TRIM_GOLD else DARK_IRON, Shaders.METAL, 0.3f)
+        limb(out, neck - up * 0.08f + fwd * 0.13f + zz * 0.18f, hip + up * 0.18f - fwd * 0.14f + zz * 0.18f, 0.028f, leather, Shaders.PLAIN, 0.5f)
+
+        // The quiver on the back, its arrows over the shoulder.
+        val qBase = hip + up * 0.12f - fwd * 0.22f - zz * 0.27f
+        val qTop = neck - up * 0.02f - fwd * 0.44f - zz * 0.27f
+        val qAxis = (qTop - qBase).unit()
+        out += Draw(CYLINDER, Mat4.along(qBase, qTop, 0.09f), leather, Shaders.PLAIN, 0.6f)
+        ball(out, qBase, 0.09f, leather, Shaders.PLAIN, 0.6f)
+        out += Draw(CYLINDER, Mat4.along(qTop - qAxis * 0.05f, qTop + qAxis * 0.01f, 0.1f), LEATHER, Shaders.PLAIN, 0.5f)
+        val qSide = qAxis.cross(zz).unit()
+        for (k in 0 until 4) {
+            val o = qSide * ((k - 1.5f) * 0.035f) + zz * (if (k % 2 == 0) 0.02f else -0.02f)
+            val tip = qTop + qAxis * 0.26f + o + qSide * ((k - 1.5f) * 0.012f)
+            out += Draw(CYLINDER, Mat4.along(qTop - qAxis * 0.05f + o, tip, 0.011f), WOOD, Shaders.PLAIN, 0.6f)
+            out += Draw(BOX, frame(tip - qAxis * 0.06f, qSide * 0.006f + zz * 0.05f, qAxis * 0.12f, qSide * 0.05f - zz * 0.006f), FEATHER, Shaders.CLOTH, 0.8f)
+        }
 
         // The jetpack on the back: two tanks and nozzles; a flame while it fires.
         val pack = neck - up * 0.36f - fwd * 0.25f
         for (side in floatArrayOf(-0.09f, 0.09f)) {
             val top = pack + up * 0.22f + zz * side
             val bottom = pack - up * 0.2f + zz * side
-            out += Draw(CYLINDER, Mat4.along(bottom, top, 0.085f), METAL, Shaders.METAL, 0.3f)
-            ball(out, top, 0.085f, METAL, Shaders.METAL, 0.3f)
-            ball(out, bottom, 0.085f, METAL, Shaders.METAL, 0.3f)
+            out += Draw(CYLINDER, Mat4.along(bottom, top, 0.085f), if (mine) METAL else DARK_IRON, Shaders.METAL, 0.3f)
+            ball(out, top, 0.085f, if (mine) METAL else DARK_IRON, Shaders.METAL, 0.3f)
+            ball(out, bottom, 0.085f, if (mine) METAL else DARK_IRON, Shaders.METAL, 0.3f)
             val nozzle = bottom - up * 0.17f
             out += Draw(CONE, Mat4.along(nozzle, bottom - up * 0.02f, 0.06f), DARK_METAL, Shaders.PLAIN, 0.35f)
             if (a.jet && !a.fallen) {
@@ -284,15 +310,15 @@ class Scene3d(val field: Field) {
 
         // Neck and head: the face in the shadow of a hood, with a scarf round the neck.
         limb(out, neck - up * 0.06f, neck + up * 0.14f, 0.075f, SKIN, Shaders.SKIN, 0.6f)
-        ellipsoid(out, neck + up * 0.02f, fwd * 0.13f, up * 0.08f, zz * 0.17f, cloak, Shaders.CLOTH, 0.85f)
+        ellipsoid(out, neck + up * 0.02f, fwd * 0.14f, up * 0.09f, zz * 0.18f, cloth, Shaders.CLOTH, 0.85f)
         ellipsoid(out, head, fwd * 0.22f, up * 0.255f, zz * 0.205f, SKIN, Shaders.SKIN, 0.6f)
         for (ez in floatArrayOf(-0.09f, 0.09f)) ball(out, head + fwd * 0.18f + up * 0.02f + zz * ez, 0.03f, EYE, Shaders.PLAIN, 0.15f)
         ball(out, head + fwd * 0.22f - up * 0.035f, 0.04f, SKIN, Shaders.SKIN, 0.6f)
-        // The hood: over the top and back of the head, open at the face, with a point behind.
-        ellipsoid(out, head - fwd * 0.08f + up * 0.04f, fwd * 0.27f, up * 0.31f, zz * 0.25f, cloak, Shaders.CLOTH, 0.85f)
-        out += Draw(CONE, Mat4.along(head - fwd * 0.12f + up * 0.12f, head - fwd * 0.42f + up * 0.02f, 0.13f), cloak, Shaders.CLOTH, 0.85f)
+        // The hood: over the top and back of the head, open at the face, with a peak behind.
+        ellipsoid(out, head - fwd * 0.08f + up * 0.04f, fwd * 0.27f, up * 0.31f, zz * 0.25f, cloth, Shaders.CLOTH, 0.85f)
+        out += Draw(CONE, Mat4.along(head - fwd * 0.12f + up * 0.12f, head - fwd * 0.44f + up * 0.0f, 0.14f), cloth, Shaders.CLOTH, 0.85f)
 
-        // Arms: the bow arm reaches out in front, the other draws the string to the cheek.
+        // Arms: pauldrons, cloth sleeves, leather bracers and gloves; the bow arm reaches out, the other draws.
         val zb = 0.25f
         val shoulder = neck - up * 0.09f
         val bowShoulder = shoulder + zz * 0.17f + fwd * 0.03f
@@ -302,28 +328,37 @@ class Scene3d(val field: Field) {
         val backElbow = at(ArcherBody.BACK_ELBOW, 0.08f)
         val backHand = at(ArcherBody.BACK_HAND, zb)
         for ((s, e, h) in listOf(Triple(drawShoulder, backElbow, backHand), Triple(bowShoulder, bowElbow, bowHand))) {
-            ellipsoid(out, s + up * 0.03f, fwd * 0.12f, up * 0.09f, zz * 0.11f, team, Shaders.METAL, 0.35f)
-            limb(out, s, e, 0.075f, cloak, Shaders.CLOTH, 0.8f)
-            limb(out, e, h, 0.06f, SKIN, Shaders.SKIN, 0.6f)
-            out += Draw(CYLINDER, Mat4.along(e + (h - e) * 0.35f, e + (h - e) * 0.8f, 0.068f), LEATHER, Shaders.PLAIN, 0.5f)
-            ball(out, h, 0.068f, SKIN, Shaders.SKIN, 0.6f)
+            ellipsoid(out, s + up * 0.04f, fwd * 0.135f, up * 0.1f, zz * 0.125f, armour, Shaders.METAL, 0.32f)
+            limb(out, s, e, 0.075f, cloth, Shaders.CLOTH, 0.8f)
+            limb(out, e, h, 0.058f, cloth, Shaders.CLOTH, 0.8f)
+            out += Draw(CYLINDER, Mat4.along(e + (h - e) * 0.2f, e + (h - e) * 0.92f, 0.07f), leather, Shaders.PLAIN, 0.5f)
+            ball(out, h, 0.07f, leather, Shaders.PLAIN, 0.55f)
         }
 
-        // The bow in the plane z = zb, across the aim; the string to the drawing hand while aiming.
+        // The recurve bow in the plane z = zb, across the aim: limbs bending out and their tips curling back, a leather
+        // grip, trim at the grip and the tips; the string to the drawing hand while aiming.
         val len = kotlin.math.sqrt(a.aim.x * a.aim.x + a.aim.y * a.aim.y)
         val u = if (len < 1e-6) V3(fwd.x, fwd.y, 0f) else V3((a.aim.x / len).toFloat(), (a.aim.y / len).toFloat(), 0f)
         var n = V3(-u.y, u.x, 0f)
         if (n.y < 0f) n = n * -1f
-        val bend = 0.16f + 0.14f * a.draw.toFloat()
-        fun bowAt(s: Float) = bowHand + n * (s * 0.74f) - u * (bend * s * s) + u * 0.02f
-        val steps = 12
+        val pull = 0.1f * a.draw.toFloat()
+        fun bowAt(s: Float): V3 {
+            val t = kotlin.math.abs(s)
+            return bowHand + n * (s * 0.74f) + u * (recurve(t) * 1.09f - pull * t * t + 0.02f)
+        }
+        val wood = if (mine) WOOD else DARK_WOOD
+        val trim = if (mine) TRIM_GOLD else DARK_IRON
+        val steps = 16
         for (i in 0 until steps) {
             val s0 = -1f + 2f * i / steps
             val s1 = -1f + 2f * (i + 1) / steps
-            val mid = (s0 + s1) / 2f
-            val r = 0.03f - 0.016f * kotlin.math.abs(mid)
-            val grip = kotlin.math.abs(mid) < 0.14f
-            out += Draw(CYLINDER, Mat4.along(bowAt(s0), bowAt(s1), r * (if (grip) 1.25f else 1f)), if (grip) LEATHER else WOOD, Shaders.PLAIN, 0.45f)
+            val mid = kotlin.math.abs((s0 + s1) / 2f)
+            out += Draw(CYLINDER, Mat4.along(bowAt(s0), bowAt(s1), 0.03f - 0.012f * mid), wood, Shaders.PLAIN, 0.45f)
+        }
+        out += Draw(CYLINDER, Mat4.along(bowAt(-0.12f), bowAt(0.12f), 0.04f), LEATHER, Shaders.PLAIN, 0.6f)
+        for (t in floatArrayOf(-0.96f, -0.21f, 0.21f, 0.96f)) {
+            val d = (bowAt(t + 0.03f) - bowAt(t - 0.03f)).unit()
+            out += Draw(CYLINDER, Mat4.along(bowAt(t) - d * 0.035f, bowAt(t) + d * 0.035f, if (kotlin.math.abs(t) > 0.5f) 0.028f else 0.038f), trim, Shaders.METAL, 0.28f)
         }
         val tipTop = bowAt(1f)
         val tipBottom = bowAt(-1f)
@@ -342,6 +377,17 @@ class Scene3d(val field: Field) {
             out += Draw(BOX, frame(c, V3(1.15f, 0f, 0f), V3(0f, 2.55f, 0f), V3(0f, 0f, 0.95f)), ICE_TINT, Shaders.ICE, 0.1f, alpha = 0.32f, shadow = false)
             fx.add(c + V3(0.45f, 1.05f, 0.5f), 0.25f, 1f, 1f, 1f, 0.6f + 0.3f * sin(timeS * 5f))
         }
+    }
+
+    /** The bow's profile (the owner's recurve, 2026-12-10): how far a limb stands out towards the target at [t] (0 the grip, 1 a tip), in metres. */
+    private fun recurve(t: Float): Float {
+        val ts = floatArrayOf(0f, 0.18f, 0.37f, 0.55f, 0.76f, 0.9f, 1f)
+        val vs = floatArrayOf(0f, 0.035f, 0.06f, 0.045f, -0.02f, -0.085f, -0.16f)
+        for (i in 1 until ts.size) if (t <= ts[i]) {
+            val f = (t - ts[i - 1]) / (ts[i] - ts[i - 1])
+            return vs[i - 1] + (vs[i] - vs[i - 1]) * f
+        }
+        return vs.last()
     }
 
     // ---- Arrows, trails, bursts ------------------------------------------------------------------------------------
@@ -389,16 +435,24 @@ class Scene3d(val field: Field) {
                 fx.add(fuse, 0.06f, 1f, 1f, 1f, 1f)
             }
             else -> {
+                // The owner's steel arrow (2026-12-10): a wooden shaft with leather bindings, a steel socket and a flat
+                // broadhead, a dark nock and three grey feathers. The special kinds glow at the head and the feathers.
                 val tail = tip - u * 0.85f
-                out += Draw(CYLINDER, Mat4.along(tail, tip - u * 0.06f, 0.014f), SHAFT, Shaders.PLAIN, 0.6f)
                 val glowing = kind != ArrowKind.NORMAL
-                val headColor = if (glowing) kindColor(kind) else STEEL
-                out += Draw(CONE, Mat4.along(tip - u * 0.1f, tip + u * 0.14f, 0.042f), headColor, if (glowing) Shaders.GLOW else Shaders.PLAIN, 0.2f)
-                val fletch = if (glowing) kindColor(kind) else FLETCH
+                out += Draw(CYLINDER, Mat4.along(tail, tip - u * 0.15f, 0.014f), WOOD_SHAFT, Shaders.PLAIN, 0.6f)
+                out += Draw(CYLINDER, Mat4.along(tip - u * 0.22f, tip - u * 0.175f, 0.018f), LEATHER, Shaders.PLAIN, 0.6f)
+                out += Draw(CYLINDER, Mat4.along(tail + u * 0.15f, tail + u * 0.195f, 0.018f), LEATHER, Shaders.PLAIN, 0.6f)
+                out += Draw(CONE, Mat4.along(tip - u * 0.17f, tip - u * 0.1f, 0.02f), BLADE, Shaders.METAL, 0.25f)
+                out += Draw(CYLINDER, Mat4.along(tip - u * 0.17f, tip - u * 0.12f, 0.019f), BLADE, Shaders.METAL, 0.25f)
+                val headColor = if (glowing) kindColor(kind) else BLADE
+                out += Draw(CONE, frame(tip - u * 0.14f, side * 0.048f, zz * 0.017f, u * 0.14f), headColor, if (glowing) Shaders.GLOW else Shaders.METAL, 0.2f, cull = false)
+                out += Draw(CYLINDER, Mat4.along(tail - u * 0.01f, tail + u * 0.03f, 0.017f), DARK_WOOD, Shaders.PLAIN, 0.6f)
+                val fletch = if (glowing) kindColor(kind) else FEATHER
                 for (k in 0 until 3) {
                     val ang = k * 2f * PI.toFloat() / 3f + 0.5f
                     val d = side * cos(ang) + zz * sin(ang)
-                    out += Draw(BOX, frame(tail + u * 0.13f + d * 0.05f, u * 0.24f, d * 0.075f, d.cross(u) * 0.006f), fletch, Shaders.CLOTH, 0.8f)
+                    out += Draw(BOX, frame(tail + u * 0.11f + d * 0.035f, u * 0.17f, d * 0.05f, d.cross(u) * 0.006f), fletch, Shaders.CLOTH, 0.8f)
+                    out += Draw(BOX, frame(tail + u * 0.07f + d * 0.055f, u * 0.08f, d * 0.03f, d.cross(u) * 0.006f), fletch, Shaders.CLOTH, 0.8f)
                 }
                 if (glowing) {
                     val c = kindColor(kind)
@@ -544,26 +598,27 @@ class Scene3d(val field: Field) {
         const val FOG = 0.0016f
 
         // Colours (screen colours; the shader turns them into light).
-        private val ME = floatArrayOf(0.13f, 0.72f, 0.68f)
-        private val PEER = floatArrayOf(0.92f, 0.28f, 0.52f)
-        private val CLOAK_ME = floatArrayOf(0.8f, 0.81f, 0.82f)
-        private val CLOAK_PEER = floatArrayOf(0.13f, 0.13f, 0.15f)
-        private val PANTS_ME = floatArrayOf(0.45f, 0.46f, 0.49f)
-        private val PANTS_PEER = floatArrayOf(0.12f, 0.12f, 0.14f)
-        private val ARMOUR = floatArrayOf(0.62f, 0.63f, 0.66f)
-        private val SKIN = floatArrayOf(0.9f, 0.7f, 0.57f)
+        // After the owner's asset studio (2026-12-10).
+        private val WHITE_CLOTH = floatArrayOf(0.84f, 0.86f, 0.88f)
+        private val DARK_CLOTH = floatArrayOf(0.15f, 0.16f, 0.18f)
+        private val STEEL_ARMOUR = floatArrayOf(0.55f, 0.59f, 0.65f)
+        private val DARK_IRON = floatArrayOf(0.22f, 0.23f, 0.26f)
+        private val DARK_LEATHER = floatArrayOf(0.16f, 0.13f, 0.11f)
+        private val TRIM_GOLD = floatArrayOf(0.85f, 0.65f, 0.29f)
+        private val DARK_WOOD = floatArrayOf(0.22f, 0.14f, 0.1f)
+        private val BLADE = floatArrayOf(0.74f, 0.79f, 0.84f)
+        private val FEATHER = floatArrayOf(0.72f, 0.75f, 0.78f)
+        private val WOOD_SHAFT = floatArrayOf(0.5f, 0.34f, 0.2f)
+        private val SKIN = floatArrayOf(0.84f, 0.63f, 0.5f)
         private val TORCH_LIGHT = floatArrayOf(2.6f, 1.25f, 0.4f)
         private val EYE = floatArrayOf(0.08f, 0.06f, 0.05f)
-        private val BOOT = floatArrayOf(0.3f, 0.2f, 0.13f)
-        private val LEATHER = floatArrayOf(0.5f, 0.32f, 0.18f)
-        private val WOOD = floatArrayOf(0.55f, 0.36f, 0.2f)
-        private val STRING = floatArrayOf(0.92f, 0.9f, 0.82f)
+        private val LEATHER = floatArrayOf(0.36f, 0.22f, 0.14f)
+        private val WOOD = floatArrayOf(0.5f, 0.32f, 0.17f)
+        private val STRING = floatArrayOf(0.84f, 0.8f, 0.72f)
         private val METAL = floatArrayOf(0.6f, 0.65f, 0.72f)
         private val DARK_METAL = floatArrayOf(0.3f, 0.32f, 0.36f)
-        private val SHAFT = floatArrayOf(0.86f, 0.72f, 0.5f)
         private val STEEL = floatArrayOf(0.78f, 0.8f, 0.84f)
         private val EDGE = floatArrayOf(0.95f, 0.96f, 0.98f)
-        private val FLETCH = floatArrayOf(0.91f, 0.31f, 0.36f)
         private val BOMB_SHELL = floatArrayOf(0.2f, 0.2f, 0.26f)
         private val BOLT = floatArrayOf(1f, 0.96f, 0.7f)
         private val FIREBALL = floatArrayOf(1f, 0.7f, 0.3f)
