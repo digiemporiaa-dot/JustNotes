@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
@@ -92,12 +94,19 @@ import app.vaultchat.domain.game.arrow.Side
 import app.vaultchat.domain.game.arrow.Vec
 import app.vaultchat.domain.realtime.RealtimeSignals
 import app.vaultchat.domain.treat.TreatKind
+import app.vaultchat.ui.game.arrow3d.ArcherLook
+import app.vaultchat.ui.game.arrow3d.DuelGlState
+import app.vaultchat.ui.game.arrow3d.DuelGlView
+import app.vaultchat.ui.game.arrow3d.Scene3d
+import app.vaultchat.ui.game.arrow3d.Snapshot3d
+import app.vaultchat.ui.game.arrow3d.supports3d
 import app.vaultchat.ui.treat.TreatStyle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.ceil
 
 /**
@@ -217,6 +226,22 @@ private fun DuelField(controller: DuelController, state: DuelState) {
     val lifeLostAtMs = remember(gameId) { mutableStateMapOf<Side, Long>() }
     val effects = rememberCoroutineScope()
     var lastHp by remember(gameId) { mutableStateOf(state.myHp) }
+    // The 3D view (owner 2026-12-10) where the phone can draw it; the 2D drawing while it loads, and where it cannot.
+    val context = LocalContext.current
+    var use3d by remember { mutableStateOf(supports3d(context)) }
+    val gl = remember(gameId) { DuelGlState() }
+    var sceneReady by remember(gameId) { mutableStateOf(false) }
+    DisposableEffect(gl) {
+        val main = Handler(Looper.getMainLooper())
+        gl.onFailed = { main.post { use3d = false } }
+        onDispose { gl.onFailed = null }
+    }
+    LaunchedEffect(gl, field, use3d) {
+        if (!use3d || gl.scene?.field == field) return@LaunchedEffect
+        gl.scene = withContext(Dispatchers.Default) { Scene3d(field) }
+        sceneReady = true
+    }
+    val three = use3d && sceneReady
 
     LaunchedEffect(gameId) {
         var last = 0L
@@ -270,101 +295,113 @@ private fun DuelField(controller: DuelController, state: DuelState) {
         }
     }
 
-    Canvas(
-        Modifier.fillMaxSize().pointerInput(gameId) {
-            // Two fingers at once: one on the stick (bottom-left corner) walks and flies, another draws the bow.
-            var stickId: PointerId? = null
-            var aimId: PointerId? = null
-            awaitPointerEventScope {
-                while (true) {
-                    val event = awaitPointerEvent()
-                    val base = stickBase(size.width.toFloat(), size.height.toFloat(), stickInset)
-                    val radius = stickRadius(size.width.toFloat(), size.height.toFloat())
-                    for (change in event.changes) {
-                        val pos = change.position
-                        val down = change.pressed && !change.previousPressed
-                        val up = !change.pressed && change.previousPressed
-                        when {
-                            down && stickId == null && (pos - base).getDistance() <= radius * 2f -> {
-                                stickId = change.id
-                                stick = stickVector(pos, base, radius)
-                            }
-                            down && aimId == null && change.id != stickId -> {
-                                aimId = change.id
-                                dragStart = pos
-                                dragNow = pos
-                            }
-                            change.id == stickId && change.pressed -> stick = stickVector(pos, base, radius)
-                            change.id == aimId && change.pressed -> dragNow = pos
-                            change.id == stickId && up -> {
-                                stickId = null
-                                stick = Offset.Zero
-                            }
-                            change.id == aimId && up -> {
-                                aimId = null
-                                val start = dragStart
-                                dragStart = null
-                                if (start != null) {
-                                    val view = DuelView.of(size.width.toFloat(), size.height.toFloat(), mirror = mySide == Side.RIGHT)
-                                    val (px, py) = view.pull(pos.x - start.x, pos.y - start.y)
-                                    if (controller.shoot(px, py)) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    Box(Modifier.fillMaxSize()) {
+        if (use3d) DuelGlView(gl, Modifier.fillMaxSize())
+        Canvas(
+            Modifier.fillMaxSize().pointerInput(gameId) {
+                // Two fingers at once: one on the stick (bottom-left corner) walks and flies, another draws the bow.
+                var stickId: PointerId? = null
+                var aimId: PointerId? = null
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val base = stickBase(size.width.toFloat(), size.height.toFloat(), stickInset)
+                        val radius = stickRadius(size.width.toFloat(), size.height.toFloat())
+                        for (change in event.changes) {
+                            val pos = change.position
+                            val down = change.pressed && !change.previousPressed
+                            val up = !change.pressed && change.previousPressed
+                            when {
+                                down && stickId == null && (pos - base).getDistance() <= radius * 2f -> {
+                                    stickId = change.id
+                                    stick = stickVector(pos, base, radius)
+                                }
+                                down && aimId == null && change.id != stickId -> {
+                                    aimId = change.id
+                                    dragStart = pos
+                                    dragNow = pos
+                                }
+                                change.id == stickId && change.pressed -> stick = stickVector(pos, base, radius)
+                                change.id == aimId && change.pressed -> dragNow = pos
+                                change.id == stickId && up -> {
+                                    stickId = null
+                                    stick = Offset.Zero
+                                }
+                                change.id == aimId && up -> {
+                                    aimId = null
+                                    val start = dragStart
+                                    dragStart = null
+                                    if (start != null) {
+                                        val view = DuelView.of(size.width.toFloat(), size.height.toFloat(), mirror = mySide == Side.RIGHT)
+                                        val (px, py) = view.pull(pos.x - start.x, pos.y - start.y)
+                                        if (controller.shoot(px, py)) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
                                 }
                             }
+                            change.consume()
                         }
-                        change.consume()
+                        // The stick in the world's directions: the screen is mirrored for the archer on the right.
+                        val walk = if (kotlin.math.abs(stick.x) < STICK_DEAD) 0.0 else stick.x.toDouble()
+                        controller.steer(if (mySide == Side.RIGHT) -walk else walk, stick.y < -STICK_JET)
                     }
-                    // The stick in the world's directions: the screen is mirrored for the archer on the right.
-                    val walk = if (kotlin.math.abs(stick.x) < STICK_DEAD) 0.0 else stick.x.toDouble()
-                    controller.steer(if (mySide == Side.RIGHT) -walk else walk, stick.y < -STICK_JET)
                 }
-            }
-        },
-    ) {
-        // Reading the frame time redraws this every frame.
-        if (frameNanos == -1L) return@Canvas
-        val now = controller.nowMs()
-        val timeS = now / 1000.0
-        val view = DuelView.of(size.width, size.height, mirror = mySide == Side.RIGHT)
-        drawScenery(view, field, timeS)
+            },
+        ) {
+            // Reading the frame time redraws this every frame.
+            if (frameNanos == -1L) return@Canvas
+            val now = controller.nowMs()
+            val timeS = now / 1000.0
+            val view = DuelView.of(size.width, size.height, mirror = mySide == Side.RIGHT)
+            if (!three) drawScenery(view, field, timeS)
+            val looks = ArrayList<ArcherLook>(2)
 
-        val start = dragStart
-        val pull = start?.let { view.pull(dragNow.x - it.x, dragNow.y - it.y) }
-        val power = pull?.let { (px, py) -> kotlin.math.sqrt(px * px + py * py).coerceAtMost(1.0) } ?: 0.0
-        for (side in Side.entries) {
-            val body = bodies.getValue(side)
-            val mine = side == mySide
-            val aim = when {
-                mine && pull != null && power >= DuelController.MIN_PULL -> Vec(-pull.first, -pull.second)
-                !mine -> state.arrows.lastOrNull { !it.mine }?.flight?.headingAt(0.0) ?: defaultAim(side)
-                else -> state.arrows.lastOrNull { it.mine }?.flight?.headingAt(0.0) ?: defaultAim(side)
-            }
-            val drawing = mine && pull != null && power >= DuelController.MIN_PULL
-            val feet = feetOf(side)
-            val airborne = feet.y > field.standOn(feet.x, feet.y) + 0.05
-            val walking = if (mine) kotlin.math.abs(state.me.vx) > 0.1 else peerWalking
-            val jet = if (mine) state.me.flying else state.peerFlying
-            val pose = body.pose(feet, aim, if (drawing) power else 0.0, timeS, stride = if (walking && !airborne) 1.0 else 0.0, airborne = airborne || jet)
-            val frozen = if (mine) now < state.frozenUntilMs else state.hits.any { it.side == side && it.kind == ArrowKind.ICE && now - it.atMs < ArrowKind.FREEZE_MS }
-            drawArcher(view, pose, aim, if (mine) DuelColors.Me else DuelColors.Peer, body.fallen, frozen, drawing, timeS, body.flinch, if (drawing) state.selected else null, jet = jet)
-            if (mine && state.phase == DuelPhase.PLAYING && !body.fallen) {
-                val reload = controller.reloadLeftMs()
-                if (reload > 0) {
-                    val iced = now < state.frozenUntilMs
-                    val total = if (iced) ArrowKind.FREEZE_MS else DuelController.RELOAD_MS
-                    drawReload(view, pose[ArcherBody.HEAD], (reload / total.toFloat()).coerceIn(0f, 1f), if (iced) DuelColors.of(ArrowKind.ICE) else Color.White)
+            val start = dragStart
+            val pull = start?.let { view.pull(dragNow.x - it.x, dragNow.y - it.y) }
+            val power = pull?.let { (px, py) -> kotlin.math.sqrt(px * px + py * py).coerceAtMost(1.0) } ?: 0.0
+            for (side in Side.entries) {
+                val body = bodies.getValue(side)
+                val mine = side == mySide
+                val aim = when {
+                    mine && pull != null && power >= DuelController.MIN_PULL -> Vec(-pull.first, -pull.second)
+                    !mine -> state.arrows.lastOrNull { !it.mine }?.flight?.headingAt(0.0) ?: defaultAim(side)
+                    else -> state.arrows.lastOrNull { it.mine }?.flight?.headingAt(0.0) ?: defaultAim(side)
+                }
+                val drawing = mine && pull != null && power >= DuelController.MIN_PULL
+                val feet = feetOf(side)
+                val airborne = feet.y > field.standOn(feet.x, feet.y) + 0.05
+                val walking = if (mine) kotlin.math.abs(state.me.vx) > 0.1 else peerWalking
+                val jet = if (mine) state.me.flying else state.peerFlying
+                val pose = body.pose(feet, aim, if (drawing) power else 0.0, timeS, stride = if (walking && !airborne) 1.0 else 0.0, airborne = airborne || jet)
+                val frozen = if (mine) now < state.frozenUntilMs else state.hits.any { it.side == side && it.kind == ArrowKind.ICE && now - it.atMs < ArrowKind.FREEZE_MS }
+                if (three) {
+                    looks += ArcherLook(side, pose, aim, mine, body.fallen, frozen, if (drawing) power else 0.0, if (drawing) state.selected else null, jet)
+                } else {
+                    drawArcher(view, pose, aim, if (mine) DuelColors.Me else DuelColors.Peer, body.fallen, frozen, drawing, timeS, body.flinch, if (drawing) state.selected else null, jet = jet)
+                }
+                if (mine && state.phase == DuelPhase.PLAYING && !body.fallen) {
+                    val reload = controller.reloadLeftMs()
+                    if (reload > 0) {
+                        val iced = now < state.frozenUntilMs
+                        val total = if (iced) ArrowKind.FREEZE_MS else DuelController.RELOAD_MS
+                        drawReload(view, pose[ArcherBody.HEAD], (reload / total.toFloat()).coerceIn(0f, 1f), if (iced) DuelColors.of(ArrowKind.ICE) else Color.White)
+                    }
                 }
             }
-        }
-        drawArrows(view, state.arrows, now)
-        for (hit in state.hits) drawHit(view, hit, now, text, headshot)
-        for ((side, at) in lifeLostAtMs) {
-            if (now - at < STAND_UP_MS + 600) drawLifeLost(view, feetOf(side), now - at, text, lifeLost)
-        }
-        if (state.phase == DuelPhase.PLAYING || state.phase == DuelPhase.COUNTDOWN) {
-            drawStick(stickBase(size.width, size.height, stickInset), stickRadius(size.width, size.height), stick, state.me.fuel.toFloat())
-        }
-        if (start != null && pull != null && state.phase == DuelPhase.PLAYING && power >= DuelController.MIN_PULL) {
-            drawAim(view, controller.preview(pull.first, pull.second), start, dragNow, power.toFloat(), DuelColors.of(state.selected))
+            if (three) {
+                gl.snapshot.set(Snapshot3d(now, mySide == Side.RIGHT, looks, state.arrows, state.hits))
+            } else {
+                drawArrows(view, state.arrows, now)
+            }
+            for (hit in state.hits) drawHit(view, hit, now, text, headshot, effects = !three)
+            for ((side, at) in lifeLostAtMs) {
+                if (now - at < STAND_UP_MS + 600) drawLifeLost(view, feetOf(side), now - at, text, lifeLost)
+            }
+            if (state.phase == DuelPhase.PLAYING || state.phase == DuelPhase.COUNTDOWN) {
+                drawStick(stickBase(size.width, size.height, stickInset), stickRadius(size.width, size.height), stick, state.me.fuel.toFloat())
+            }
+            if (start != null && pull != null && state.phase == DuelPhase.PLAYING && power >= DuelController.MIN_PULL) {
+                drawAim(view, controller.preview(pull.first, pull.second), start, dragNow, power.toFloat(), DuelColors.of(state.selected))
+            }
         }
     }
 }

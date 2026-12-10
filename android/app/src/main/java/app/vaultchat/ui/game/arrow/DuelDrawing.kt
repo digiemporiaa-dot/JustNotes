@@ -811,12 +811,17 @@ fun DrawScope.drawBurst(view: DuelView, at: Vec, progress: Double) {
     }
 }
 
-/** Stars where an arrow struck, the damage rising from it, and fire or ice lingering. */
-fun DrawScope.drawHit(view: DuelView, hit: HitMark, nowMs: Long, text: TextMeasurer, headshot: String) {
+/**
+ * Stars where an arrow struck, the damage rising from it, and fire or ice lingering. With [effects] false (the 3D view,
+ * which draws its own sparks) only the damage.
+ */
+fun DrawScope.drawHit(view: DuelView, hit: HitMark, nowMs: Long, text: TextMeasurer, headshot: String, effects: Boolean = true) {
     val t = (nowMs - hit.atMs) / 1000.0
     val color = DuelColors.of(hit.kind)
     val at = view.at(hit.at)
-    if (t < 0.5 && hit.part != HitPart.MISS) {
+    if (!effects) {
+        // Only the damage, below.
+    } else if (t < 0.5 && hit.part != HitPart.MISS) {
         val p = (t / 0.5).toFloat()
         drawCircle(Color.White.copy(alpha = (1f - p) * 0.8f), radius = view.m(0.25 + 0.5 * p), center = at, style = Stroke(view.m(0.1) * (1f - p)))
         for (k in 0 until 6) {
@@ -828,7 +833,7 @@ fun DrawScope.drawHit(view: DuelView, hit: HitMark, nowMs: Long, text: TextMeasu
         val p = (t / 0.35).toFloat()
         drawCircle(color.copy(alpha = 1f - p), radius = view.m(0.2 + 0.5 * p), center = at, style = Stroke(view.m(0.06)))
     }
-    if (hit.kind == ArrowKind.FIRE) {
+    if (effects && hit.kind == ArrowKind.FIRE) {
         for (k in 0 until 6) {
             val rise = ((t * 1.6 + k * 0.17) % 1.0)
             val x = hit.at.x + 0.12 * sin(k * 1.9 + t * 9)
@@ -836,7 +841,7 @@ fun DrawScope.drawHit(view: DuelView, hit: HitMark, nowMs: Long, text: TextMeasu
             drawCircle((if (k % 2 == 0) Color(0xFFFF7A1A) else Color(0xFFFFD34D)).copy(alpha = alpha), radius = view.m(0.13 * (1 - rise) + 0.03), center = view.at(Vec(x, hit.at.y + rise * 0.8)))
         }
     }
-    if (hit.kind == ArrowKind.ICE && t < 2.0) {
+    if (effects && hit.kind == ArrowKind.ICE && t < 2.0) {
         val a = (1 - t / 2.0).toFloat()
         for (k in 0 until 4) sparkle(view.at(Vec(hit.at.x + 0.3 * sin(k * 2.1 + t), hit.at.y + 0.25 * cos(k * 1.7 + t * 1.3))), view.m(0.12), Color.White.copy(alpha = a))
     }
