@@ -671,6 +671,17 @@ the deployed system.
     rendered in headless Chromium (WebGL2) to check the look; that caught a precision mismatch that would have failed
     on phones. CI builds it for Android.
   - Status: **CI build/tests; needs phones to judge smoothness and heat.** No backend change, no redeploy needed.
+  - **Zoom, bigger arrows and figures (owner 2026-12-10, after playing it: "arrow clear dikha camera screen zoom in zoom
+    out kr ske and arrow ke effects clear dikhe and character thore size mein bde ho and arrow bhi 30% bde ho"):**
+    two fingers away from the stick pinch the picture in (up to 3×) and out, and move it; a bow being drawn is let down,
+    not shot; a "1×" button on the right brings back the whole field. The zoom (`ui/game/arrow3d/Zoom.kt`) stretches the
+    finished picture, so the 3D camera, the 2D drawing, the overlays and the aim line move together (`Arrow3dTest`
+    checks the 3D camera against the 2D mapping when zoomed, both sides). Arrows (and the axe and bomb) are drawn 30 %
+    bigger in 3D and in the 2D fallback, grown back from the tip, which is where the rules have it; a lighter shaft, a
+    glint on the head and a longer white trail make them easier to see at night; the special arrows' trails, the
+    lightning, the hit flashes and sparks are bigger and brighter. The archers are drawn about 20 % fuller across (head
+    a little bigger); their height is unchanged because the rules' hit areas (head, body, legs) did not change, so a
+    hit still lands where it looks like it does. Not checked on a phone yet.
 
 ## Party, Date and Gift buckets (owner 2026-12-04, D-34)
 

@@ -104,7 +104,7 @@ class DuelRenderer(private val state: DuelGlState) : GLSurfaceView.Renderer {
             if (meshesFor !== scene) upload(scene)
             val vw = state.viewWidth.takeIf { it > 0 } ?: width
             val vh = state.viewHeight.takeIf { it > 0 } ?: height
-            val camera = Camera3d(vw.toFloat(), vh.toFloat(), snap.mirror)
+            val camera = Camera3d(vw.toFloat(), vh.toFloat(), snap.mirror, snap.zoom)
             val frame = scene.frame(snap, camera)
             draw(frame, lit, height.toFloat() / vh)
         } catch (e: RuntimeException) {

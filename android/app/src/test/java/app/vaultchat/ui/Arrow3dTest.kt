@@ -15,6 +15,7 @@ import app.vaultchat.ui.game.arrow3d.Mat4
 import app.vaultchat.ui.game.arrow3d.Scene3d
 import app.vaultchat.ui.game.arrow3d.Shaders
 import app.vaultchat.ui.game.arrow3d.Snapshot3d
+import app.vaultchat.ui.game.arrow3d.Zoom
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -43,6 +44,30 @@ class Arrow3dTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun `a pinch zoom moves the 3D picture exactly as it moves the 2D one`() {
+        val (w, h) = 2400f to 1080f
+        var zoom = Zoom.NONE.pinch(w, h, 600f, 700f, 650f, 640f, 2.2f)
+        assertTrue(zoom.zoomed)
+        zoom = zoom.pinch(w, h, 650f, 640f, 900f, 500f, 1.1f)
+        for (z in listOf(zoom, Zoom.NONE.pinch(w, h, 2300f, 100f, 2300f, 100f, 9f))) {
+            // Never beyond the unzoomed picture, never more than the most.
+            assertTrue(z.z <= Zoom.MAX && z.tx <= 0f && z.ty <= 0f && z.tx >= w * (1f - z.z) && z.ty >= h * (1f - z.z))
+            for (mirror in listOf(false, true)) {
+                val cam = Camera3d(w, h, mirror, z)
+                for ((x, y) in listOf(0.0 to 0.0, 5.5 to 3.0, 20.0 to 12.0, 33.3 to 7.7)) {
+                    val p = cam.screen(x.toFloat(), y.toFloat(), 0f)
+                    val q = flat(w, h, mirror, x, y)
+                    assertEquals(z.z * q.first + z.tx, p[0], 0.1f)
+                    assertEquals(z.z * q.second + z.ty, p[1], 0.1f)
+                }
+            }
+        }
+        // Pinching back in full returns to the whole field.
+        val back = zoom.pinch(w, h, 900f, 500f, 900f, 500f, 0.01f)
+        assertEquals(1f, back.z, 1e-6f)
     }
 
     @Test
