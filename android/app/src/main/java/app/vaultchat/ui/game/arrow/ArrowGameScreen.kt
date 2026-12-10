@@ -56,6 +56,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -99,6 +100,7 @@ import app.vaultchat.ui.game.arrow3d.DuelGlState
 import app.vaultchat.ui.game.arrow3d.DuelGlView
 import app.vaultchat.ui.game.arrow3d.Scene3d
 import app.vaultchat.ui.game.arrow3d.Snapshot3d
+import app.vaultchat.ui.game.arrow3d.Zoom
 import app.vaultchat.ui.game.arrow3d.supports3d
 import app.vaultchat.ui.treat.TreatStyle
 import kotlinx.coroutines.CoroutineScope
@@ -214,6 +216,8 @@ private fun DuelField(controller: DuelController, state: DuelState) {
     // The stick (owner 2026-12-06): -1..1 each way on the screen, y downwards.
     var stick by remember { mutableStateOf(Offset.Zero) }
     val stickInset = with(LocalDensity.current) { 28.dp.toPx() }
+    // Pinch to zoom (owner 2026-12-10): two fingers away from the stick stretch and move the picture.
+    var zoom by remember(gameId) { mutableStateOf(Zoom.NONE) }
     // Walking animation for the other archer: how far it moved since the last frame.
     val lastPeerX = remember(gameId) { doubleArrayOf(Double.NaN) }
     var peerWalking by remember(gameId) { mutableStateOf(false) }
@@ -300,13 +304,20 @@ private fun DuelField(controller: DuelController, state: DuelState) {
         Canvas(
             Modifier.fillMaxSize().pointerInput(gameId) {
                 // Two fingers at once: one on the stick (bottom-left corner) walks and flies, another draws the bow.
+                // Two fingers away from the stick pinch the picture instead (the drawn bow is let down, not shot).
                 var stickId: PointerId? = null
                 var aimId: PointerId? = null
+                val free = LinkedHashMap<PointerId, Offset>()
+                var pinching = false
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
-                        val base = stickBase(size.width.toFloat(), size.height.toFloat(), stickInset)
-                        val radius = stickRadius(size.width.toFloat(), size.height.toFloat())
+                        val w = size.width.toFloat()
+                        val h = size.height.toFloat()
+                        val base = stickBase(w, h, stickInset)
+                        val radius = stickRadius(w, h)
+                        // Where the free fingers were, for the pinch.
+                        val before = free.values.take(2)
                         for (change in event.changes) {
                             val pos = change.position
                             val down = change.pressed && !change.previousPressed
@@ -316,29 +327,51 @@ private fun DuelField(controller: DuelController, state: DuelState) {
                                     stickId = change.id
                                     stick = stickVector(pos, base, radius)
                                 }
-                                down && aimId == null && change.id != stickId -> {
-                                    aimId = change.id
-                                    dragStart = pos
-                                    dragNow = pos
+                                down && change.id != stickId -> {
+                                    free[change.id] = pos
+                                    if (free.size >= 2) {
+                                        pinching = true
+                                        aimId = null
+                                        dragStart = null
+                                    } else if (aimId == null && !pinching) {
+                                        aimId = change.id
+                                        dragStart = pos
+                                        dragNow = pos
+                                    }
                                 }
                                 change.id == stickId && change.pressed -> stick = stickVector(pos, base, radius)
-                                change.id == aimId && change.pressed -> dragNow = pos
                                 change.id == stickId && up -> {
                                     stickId = null
                                     stick = Offset.Zero
                                 }
-                                change.id == aimId && up -> {
-                                    aimId = null
-                                    val start = dragStart
-                                    dragStart = null
-                                    if (start != null) {
-                                        val view = DuelView.of(size.width.toFloat(), size.height.toFloat(), mirror = mySide == Side.RIGHT)
-                                        val (px, py) = view.pull(pos.x - start.x, pos.y - start.y)
-                                        if (controller.shoot(px, py)) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                change.pressed && change.id in free -> {
+                                    free[change.id] = pos
+                                    if (change.id == aimId) dragNow = pos
+                                }
+                                up && change.id in free -> {
+                                    free.remove(change.id)
+                                    if (free.isEmpty()) pinching = false
+                                    if (change.id == aimId) {
+                                        aimId = null
+                                        val start = dragStart
+                                        dragStart = null
+                                        if (start != null) {
+                                            val view = DuelView.of(w, h, mirror = mySide == Side.RIGHT)
+                                            val (px, py) = view.pull(pos.x - start.x, pos.y - start.y)
+                                            if (controller.shoot(px, py)) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
                                     }
                                 }
                             }
                             change.consume()
+                        }
+                        val after = free.values.take(2)
+                        if (pinching && before.size == 2 && after.size == 2) {
+                            val from = (before[0] + before[1]) / 2f
+                            val to = (after[0] + after[1]) / 2f
+                            val spread0 = (before[0] - before[1]).getDistance()
+                            val spread1 = (after[0] - after[1]).getDistance()
+                            if (spread0 > 1f) zoom = zoom.pinch(w, h, from.x, from.y, to.x, to.y, spread1 / spread0)
                         }
                         // The stick in the world's directions: the screen is mirrored for the archer on the right.
                         val walk = if (kotlin.math.abs(stick.x) < STICK_DEAD) 0.0 else stick.x.toDouble()
@@ -351,8 +384,14 @@ private fun DuelField(controller: DuelController, state: DuelState) {
             if (frameNanos == -1L) return@Canvas
             val now = controller.nowMs()
             val timeS = now / 1000.0
-            val view = DuelView.of(size.width, size.height, mirror = mySide == Side.RIGHT)
-            if (!three) drawScenery(view, field, timeS)
+            val view = DuelView.of(size.width, size.height, mirror = mySide == Side.RIGHT, zoom = zoom)
+            if (!three) {
+                val z = zoom
+                withTransform({
+                    translate(z.tx, z.ty)
+                    scale(z.z, z.z, Offset.Zero)
+                }) { drawScenery(DuelView.of(size.width, size.height, mirror = mySide == Side.RIGHT), field, timeS) }
+            }
             val looks = ArrayList<ArcherLook>(2)
 
             val start = dragStart
@@ -388,7 +427,7 @@ private fun DuelField(controller: DuelController, state: DuelState) {
                 }
             }
             if (three) {
-                gl.snapshot.set(Snapshot3d(now, mySide == Side.RIGHT, looks, state.arrows, state.hits))
+                gl.snapshot.set(Snapshot3d(now, mySide == Side.RIGHT, looks, state.arrows, state.hits, zoom))
             } else {
                 drawArrows(view, state.arrows, now)
             }
@@ -402,6 +441,16 @@ private fun DuelField(controller: DuelController, state: DuelState) {
             if (start != null && pull != null && state.phase == DuelPhase.PLAYING && power >= DuelController.MIN_PULL) {
                 drawAim(view, controller.preview(pull.first, pull.second), start, dragNow, power.toFloat(), DuelColors.of(state.selected))
             }
+        }
+        if (zoom.zoomed) {
+            // Back to the whole field.
+            Box(
+                Modifier.align(Alignment.CenterEnd).safeDrawingPadding().padding(end = 12.dp).size(44.dp)
+                    .clip(RoundedCornerShape(22.dp)).background(Color.Black.copy(alpha = 0.45f))
+                    .border(1.5.dp, Color.White.copy(alpha = 0.6f), RoundedCornerShape(22.dp))
+                    .clickable { zoom = Zoom.NONE },
+                contentAlignment = Alignment.Center,
+            ) { Text("1×", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp) }
         }
     }
 }

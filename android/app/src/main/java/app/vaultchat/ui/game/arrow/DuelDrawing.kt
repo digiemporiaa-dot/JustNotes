@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -25,6 +26,7 @@ import app.vaultchat.domain.game.arrow.HitMark
 import app.vaultchat.domain.game.arrow.HitPart
 import app.vaultchat.domain.game.arrow.LiveArrow
 import app.vaultchat.domain.game.arrow.Vec
+import app.vaultchat.ui.game.arrow3d.Zoom
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -124,10 +126,11 @@ class DuelView private constructor(
         const val MARGIN = 1.5
         val VISIBLE_W = (Field.WIDTH + 2 * MARGIN).toFloat()
 
-        /** The whole field across, with at least 15 m of sky above the ground. */
-        fun of(width: Float, height: Float, mirror: Boolean): DuelView {
+        /** The whole field across, with at least 15 m of sky above the ground; [zoom] stretches and moves that picture. */
+        fun of(width: Float, height: Float, mirror: Boolean, zoom: Zoom = Zoom.NONE): DuelView {
             val scale = min(width / VISIBLE_W, height * 0.84f / 15f)
-            return DuelView(width, height, mirror, scale, (width - VISIBLE_W * scale) / 2f, height * 0.84f)
+            val left = (width - VISIBLE_W * scale) / 2f
+            return DuelView(width, height, mirror, scale * zoom.z, zoom.z * left + zoom.tx, zoom.z * height * 0.84f + zoom.ty)
         }
 
         /** A small picture with the world's origin in the middle, about 1.2 m across (the arrow picker). */
@@ -673,7 +676,8 @@ fun DrawScope.drawArrows(view: DuelView, arrows: List<LiveArrow>, nowMs: Long) {
         }
         val (p, heading) = if (landed) restingPoint(flight) else flight.at(t) to flight.headingAt(t)
         if (!landed) drawTrail(view, arrow, t)
-        drawArrow(view, p, heading, arrow.kind, spin = t)
+        // 30 % bigger than at first (owner 2026-12-10), grown back from the tip.
+        scale(1.3f, view.at(p)) { drawArrow(view, p, heading, arrow.kind, spin = t) }
     }
 }
 
