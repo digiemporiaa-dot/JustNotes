@@ -638,6 +638,40 @@ the deployed system.
   - Status: **CI build/tests; needs a backend redeploy** (no migration) **and two phones to judge the feel over real
     networks.** Not cheat-proof (each phone reports its own place and whether it was struck).
 
+- **Arrow Duel in 3D, dark night look (owner 2026-12-10, "graphic Realistic 3D Graphic pr upgrade kro with 60 se 90
+  frame tak"; picked "Asli 3D engine"; then a mood picture: "dark jaise image hai same vese").**
+  - **What:** a real 3D view drawn with OpenGL ES 3.0 (`ui/game/arrow3d/`): a starry night sky, low misty mountains,
+    square towers of stone blocks over the rules' rocks with battlements on the back edge, burning torches with
+    flickering warm light, embers and smoke, moonlight with soft shadows (a 2048² shadow map), hooded archers built from
+    smooth 3D shapes (light cloak for you, dark for the other person, teal/pink sash and shoulder pads), 3D arrows,
+    axe and bomb with trails, sparks, a blast and an ice block. Original art made in code (no image or model files);
+    the picture only set the mood. Stylised 3D figures, not photo-real people (that needs artist-made models).
+  - **The owner's asset designs (owner 2026-12-10, four pictures and an "Arrow Duel 3D Asset Studio" HTML file: "now use
+    these"):** the models were rebuilt in our own code after that file's shapes, sizes and colours (no file is loaded
+    at run time; the archers stay posable): castle watchtowers with jutting corner stones, a ledge, arrow slits under
+    lintels, corbels under an overhanging parapet and merlons on the back edge; standing iron torches (scrolled feet,
+    twisted pole, rings, caged basket of glowing coals) and a wall torch on a bracket (on the middle tower when it is
+    tall enough); the steel arrow (leather bindings, steel socket, flat broadhead, dark nock, grey feathers); the
+    recurve bow (gold trim for you, dark wood and dark iron for the other person); a leather quiver on each archer's
+    back; you in a white hood and tunic with a steel breastplate, pauldrons, knee guards and greaves, the other person
+    in dark cloth, dark leather and dark iron. The teal/pink sash is gone (white and dark tell the two apart). The
+    jetpack stays. Front merlons and the kneeling pose were left out: they would hide the archer or fight the game's
+    own walking pose.
+  - **Same game:** the camera is placed (shifted lens, no tilt) so the game's plane shows exactly where the 2D view
+    did, so touches, the aim line, reload ring, damage numbers, "−1 life" and the stick (still drawn by Compose on top)
+    line up; rules, network and backend unchanged.
+  - **Frame rate:** draws continuously; asks the screen for its fastest mode up to 90 Hz (`preferredDisplayModeId`,
+    and `Surface.setFrameRate(90)` on Android 11+); draws about 1.7 million pixels and scales up, with 4× anti-aliasing
+    where offered. 60 Hz screens stay at 60. **Not measured on a real phone yet.**
+  - **Fallback:** phones without OpenGL ES 3.0, or where a GPU program fails to build, use the 2D drawing (also
+    shown for the moment the 3D scene takes to build).
+  - **Checked:** `Arrow3dTest` (camera matches the 2D view at four screen sizes, both sides; tower tops exactly at
+    the rocks' tops and nothing standing where the archer walks; a frame with every arrow kind builds; shapes face
+    outwards) passes locally with kotlinc + JUnit, with the 23 domain tests. The same meshes and GPU programs were
+    rendered in headless Chromium (WebGL2) to check the look; that caught a precision mismatch that would have failed
+    on phones. CI builds it for Android.
+  - Status: **CI build/tests; needs phones to judge smoothness and heat.** No backend change, no redeploy needed.
+
 ## Party, Date and Gift buckets (owner 2026-12-04, D-34)
 
 - **Backend:** migration `20261204130000_duel_treats` (docs/13), `src/treats/service.ts`, `src/routes/treats.ts`
