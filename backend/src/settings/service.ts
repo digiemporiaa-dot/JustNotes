@@ -4,12 +4,11 @@ import { AppError } from "../errors.js";
 
 /**
  * Admin-editable settings (docs/05-admin-console.md §5). Only these keys exist; anything else is
- * refused. The message lifetime may be shortened but never raised above the 24 h of decision D-02.
+ * refused. (`chat.unread_backstop_hours` was removed with the 24 h backstop, D-35; a stored row is ignored.)
  */
 export const SETTING_DEFS = {
   "call.max_video_quality": { kind: "enum", values: ["1080p", "720p", "540p", "360p"], label: "Highest video size the apps send in Auto (applies from the next call)" },
   "call.ring_timeout_seconds": { kind: "int", min: 20, max: 90, label: "How long an incoming call rings (seconds)" },
-  "chat.unread_backstop_hours": { kind: "int", min: 1, max: 24, label: "Longest a message can exist (hours; D-02 caps it at 24)" },
   "push.enabled": { kind: "bool", label: "Send push notifications (emergency off switch)" },
   "app.min_supported_version_code": { kind: "int", min: 1, max: 2_000_000_000, label: "Oldest app version allowed (older apps must update)" },
   "app.latest_version_code": { kind: "int", min: 0, max: 2_000_000_000, label: "Latest app version (0 = not announced)" },
@@ -20,7 +19,6 @@ export type SettingKey = keyof typeof SETTING_DEFS;
 export interface Settings {
   "call.max_video_quality": "1080p" | "720p" | "540p" | "360p";
   "call.ring_timeout_seconds": number;
-  "chat.unread_backstop_hours": number;
   "push.enabled": boolean;
   "app.min_supported_version_code": number;
   "app.latest_version_code": number;
@@ -35,7 +33,6 @@ export function defaultSettings(ringTimeoutSeconds: number): Settings {
     // 720p by default: at 1080p a phone encodes three copies and a call showed it CPU-limited (2026-11-03).
     "call.max_video_quality": "720p",
     "call.ring_timeout_seconds": ringTimeoutSeconds,
-    "chat.unread_backstop_hours": 24,
     "push.enabled": true,
     "app.min_supported_version_code": 1,
     "app.latest_version_code": 0,

@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { MediaGateway } from "../src/calls/media.js";
 import { CallService } from "../src/calls/service.js";
-import { ChatService } from "../src/chat/service.js";
 import { PrismaDatabase } from "../src/db/database.js";
 import { PushService, type PushPayload, type PushTransport } from "../src/push/service.js";
 import { defaultSettings, SettingsService, type Settings } from "../src/settings/service.js";
@@ -66,7 +65,7 @@ describe.skipIf(!TEST_DB_URL)("admin settings (PostgreSQL)", () => {
       ["call.max_video_quality", "4k"],
       ["call.ring_timeout_seconds", "5"],
       ["call.ring_timeout_seconds", "30; DROP TABLE users"],
-      ["chat.unread_backstop_hours", "48"], // D-02: never more than 24 h
+      ["chat.unread_backstop_hours", "1"], // removed with the 24 h backstop (D-35)
       ["push.enabled", "yes"],
       ["app.unknown", "1"],
     ]) {
@@ -106,17 +105,6 @@ describe.skipIf(!TEST_DB_URL)("admin settings (PostgreSQL)", () => {
     await calls.cancel(a.id, join.callId);
     await new Promise((r) => setTimeout(r, 50));
     expect(sent).toEqual([{ t: "call_end", id: join.callId }]);
-  });
-
-  it("the message lifetime can be shortened below 24 h", async () => {
-    const { a, conv } = await pair();
-    await database.prisma.message.create({
-      data: { conversationId: conv.id, seq: 1n, epoch: 0n, senderUserId: a.id, clientMessageId: randomUUID(), body: "two hours old", createdAt: new Date(Date.now() - 2 * 3600_000) },
-    });
-    const chat = new ChatService(database.prisma, undefined, null, null, settings);
-    expect((await chat.sweep()).backstopDeleted).toBe(0);
-    await settings.set("chat.unread_backstop_hours", "1", admin);
-    expect((await chat.sweep()).backstopDeleted).toBe(1);
   });
 
   it("refuses apps older than the minimum version with 426, and tells any app the latest version", async () => {

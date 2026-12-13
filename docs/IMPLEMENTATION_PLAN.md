@@ -695,6 +695,17 @@ the deployed system.
   the duel result card names what is owed and opens the buckets.
 - Status: **CI build/tests; needs a backend redeploy (with the migration) and two phones to try.**
 
+## Auto delete off (owner 2026-12-13, D-35)
+
+- **Backend:** `ChatService` no longer deletes on exit (Back, `leave`, lapsed lease) and has no 24 h backstop; `sweep()`
+  returns `{ expiredLeases, timerDeleted }`. Only the D-30 disappearing timer deletes messages. The setting
+  `chat.unread_backstop_hours` was removed from `SETTING_DEFS`. Chat tests rewritten (leaving and 30 days keep
+  messages; the clear and reaction tests now use the timer). Whole suite 183 tests pass locally against
+  PostgreSQL 16, with typecheck and lint.
+- **App:** only text: the disappearing-messages screen now says that with Off nothing is deleted automatically.
+- Snaps (D-27) still delete when opened or after 24 h; notes were never auto-deleted.
+- Status: **needs a backend redeploy; the app text changes in the next APK.**
+
 ## Next task
 
 1. **Owner: first two-phone test** following `docs/PHONE_TEST_GUIDE.md` (no Firebase needed for it);

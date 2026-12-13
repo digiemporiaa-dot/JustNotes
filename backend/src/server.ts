@@ -54,7 +54,7 @@ async function main() {
   const connections = new ConnectionService(database.prisma, undefined, hub);
   const calls = new CallService(database.prisma, media, config.CALL_RING_TIMEOUT_SECONDS, undefined, push, hub, settings);
   // Messages send a content-free "new message" push again (D-24 as changed by the owner on 2026-11-13).
-  const chat = new ChatService(database.prisma, undefined, push, hub, settings);
+  const chat = new ChatService(database.prisma, undefined, push, hub);
   // An unanswered call leaves a "Missed call" line in the pair's chat (owner request 2026-11-13).
   calls.onMissed = (call) => {
     void chat.recordMissedCall(call.connectionId, call.callerUserId, call.kind).catch(() => logPush("missed-call line not written"));
@@ -95,7 +95,7 @@ async function main() {
     calls.sweep().catch((err: unknown) => app.log.warn({ err }, "call sweep failed"));
   }, 5_000);
   callSweep.unref();
-  // Chat exits by lapsed presence lease and the 24 h backstop (D-02): checked every 15 seconds.
+  // Chat exits by lapsed presence lease and disappearing timers (D-30): checked every 15 seconds.
   const chatSweep = setInterval(() => {
     chat.sweep().catch((err: unknown) => app.log.warn({ err }, "chat sweep failed"));
   }, 15_000);

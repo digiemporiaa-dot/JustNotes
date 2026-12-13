@@ -4,19 +4,19 @@ import { UserRateLimiter } from "../connections/service.js";
 import { AppError, appError, DEFAULT_MESSAGES } from "../errors.js";
 import type { PushService } from "../push/service.js";
 import type { EventPublisher } from "../realtime/events.js";
-import type { SettingsService } from "../settings/service.js";
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 
 /**
- * Chat policy: docs/07-chat-and-disappearing-messages.md, decisions D-01 (option D) and D-02
- * (60 s presence lease renewed every 20 s; every message deleted at most 24 h after it was sent).
+ * Chat policy: docs/07-chat-and-disappearing-messages.md. Since D-35 (owner, 2026-12-13) nothing is
+ * deleted automatically: leaving the chat and the old 24 h backstop delete nothing, and messages go only
+ * when a person sets a disappearing timer (D-30). The 60 s presence lease renewed every 20 s stays: it
+ * says who is in the chat (no push then).
  */
 export const CHAT_POLICY = {
   leaseTtlMs: 60 * SECOND,
   heartbeatSeconds: 20,
-  backstopMs: 24 * 60 * MINUTE,
   maxCodePoints: 4000,
   sendsPerMinute: 30,
   /** Reaction changes per user per minute (D-25). */
@@ -57,7 +57,7 @@ export const DISAPPEAR_CHOICES = [60, 300, 3600, 86400] as const;
 
 export interface HistoryView {
   epoch: number;
-  /** Disappearing timer (D-30): null = Off (seen messages go when either leaves); else seconds after seen. */
+  /** Disappearing timer (D-30): null = Off (messages are kept, D-35); else seconds after seen. */
   disappearSeconds: number | null;
   /** How far the other person has read: the caller's messages up to here are "Read". */
   peerReadSeq: number;
@@ -67,8 +67,7 @@ export interface HistoryView {
   hasMore: boolean;
   /**
    * Every reaction in the conversation now, not only on `items`: history is read incrementally, so
-   * a reaction added to an older message would otherwise never be seen. Small, because seen
-   * messages are deleted on exit.
+   * a reaction added to an older message would otherwise never be seen.
    */
   reactions: ReactionView[];
 }
@@ -114,8 +113,6 @@ export class ChatService {
     private readonly now: () => Date = () => new Date(),
     private readonly push: PushService | null = null,
     private readonly events: EventPublisher | null = null,
-    /** Admin Console settings: may shorten the 24 h backstop (never lengthen it, D-02). */
-    private readonly settings: SettingsService | null = null,
   ) {}
 
   /** Tells both participants' open apps to re-read the conversation (new message or deletions). */
@@ -132,49 +129,39 @@ export class ChatService {
   async enter(userId: string, conversationId: string): Promise<EnterView> {
     const now = this.now();
     const leaseId = randomUUID();
-    const { epoch, deleted } = await this.prisma.$transaction(async (tx) => {
+    const epoch = await this.prisma.$transaction(async (tx) => {
       await this.lockConversation(tx, conversationId);
-      const p = await this.participant(tx, conversationId, userId);
-      // A lease that lapsed but was not yet swept is an exit that already happened (D-02).
-      const removed = p.leaseExpiresAt && p.leaseExpiresAt <= now ? await this.clearSeenIfOff(tx, conversationId, now) : 0;
+      await this.participant(tx, conversationId, userId);
       await this.setLease(tx, conversationId, userId, leaseId, now);
-      return { epoch: await this.epochOf(tx, conversationId), deleted: removed };
+      return this.epochOf(tx, conversationId);
     });
-    if (deleted > 0) this.changed(conversationId);
     return { leaseId, leaseTtlSeconds: CHAT_POLICY.leaseTtlMs / SECOND, heartbeatSeconds: CHAT_POLICY.heartbeatSeconds, epoch };
   }
 
   /** Renews the lease. A lapsed or replaced lease is refused: the client must enter again. */
   async heartbeat(userId: string, conversationId: string, leaseId: string): Promise<void> {
     const now = this.now();
-    let exited = false;
     const ok = await this.prisma.$transaction(async (tx) => {
       await this.lockConversation(tx, conversationId);
       const p = await this.participant(tx, conversationId, userId);
       if (p.leaseId !== leaseId) return false;
       if (!p.leaseExpiresAt || p.leaseExpiresAt <= now) {
-        await this.exit(tx, conversationId, userId, now);
-        exited = true;
+        await this.exit(tx, conversationId, userId);
         return false;
       }
       await this.setLease(tx, conversationId, userId, leaseId, now);
       return true;
     });
-    // Published only after the commit, so the apps re-read the new state.
-    if (exited) this.changed(conversationId);
     if (!ok) throw appError(409, "LEASE_EXPIRED");
   }
 
   /** Explicit exit (Back, toolbar, logout). Idempotent by `leaveId`. */
   async leave(userId: string, conversationId: string, leaveId: string): Promise<{ epoch: number }> {
-    const now = this.now();
-    let exited = false;
     const epoch = await this.prisma.$transaction(async (tx) => {
       await this.lockConversation(tx, conversationId);
       const p = await this.participant(tx, conversationId, userId);
       if (p.lastLeaveId !== leaveId) {
-        exited = true;
-        await this.exit(tx, conversationId, userId, now);
+        await this.exit(tx, conversationId, userId);
         await tx.conversationParticipant.update({
           where: { conversationId_userId: { conversationId, userId } },
           data: { lastLeaveId: leaveId },
@@ -182,7 +169,6 @@ export class ChatService {
       }
       return this.epochOf(tx, conversationId);
     });
-    if (exited) this.changed(conversationId);
     return { epoch };
   }
 
@@ -245,7 +231,7 @@ export class ChatService {
   /**
    * Writes a "Missed call" line into the pair's chat (owner request 2026-11-13): a message of kind
    * `missed_call` from the caller, its body "video" or "voice". It follows the same deletion rules as
-   * any message (D-01, D-02). Best effort: a failure never affects the call.
+   * any message (kept unless a disappearing timer is on, D-30, D-35). Best effort: a failure never affects the call.
    */
   async recordMissedCall(connectionId: string, callerUserId: string, kind: "video" | "voice"): Promise<void> {
     const conversation = await this.prisma.conversation.findUnique({ where: { connectionId }, select: { id: true } });
@@ -300,8 +286,8 @@ export class ChatService {
 
   /**
    * Sets (or with `null`, removes) the caller's reaction on a message (D-25). One emoji per person per
-   * message; the sender may react to their own message too. A message that is gone (deleted on an
-   * exit or by the backstop) is 404, so a reaction can never bring it back.
+   * message; the sender may react to their own message too. A message that is gone (deleted by a
+   * disappearing timer) is 404, so a reaction can never bring it back.
    */
   async react(userId: string, conversationId: string, messageId: string, emoji: string | null): Promise<void> {
     const value = emoji === null ? null : normalizeReaction(emoji);
@@ -392,10 +378,11 @@ export class ChatService {
   }
 
   /**
-   * Server-side exits and the backstop (D-02): lapsed leases count as exits; messages older than
-   * 24 h are deleted, seen or not. Runs every few seconds; also catches up after downtime.
+   * Server-side exits: lapsed leases end (the person is no longer in the chat). Since D-35 an exit
+   * deletes nothing and there is no 24 h backstop; only disappearing timers (D-30) delete messages.
+   * Runs every few seconds; also catches up after downtime.
    */
-  async sweep(): Promise<{ expiredLeases: number; backstopDeleted: number; timerDeleted: number }> {
+  async sweep(): Promise<{ expiredLeases: number; timerDeleted: number }> {
     const now = this.now();
     const lapsed = await this.prisma.conversationParticipant.findMany({
       where: { leaseExpiresAt: { lte: now } },
@@ -403,40 +390,17 @@ export class ChatService {
     });
     let expiredLeases = 0;
     for (const { conversationId, userId } of lapsed) {
-      const n = await this.prisma.$transaction(async (tx) => {
+      expiredLeases += await this.prisma.$transaction(async (tx) => {
         await this.lockConversation(tx, conversationId);
         const p = await this.participant(tx, conversationId, userId);
         // Renewed or left meanwhile: nothing to do.
         if (!p.leaseExpiresAt || p.leaseExpiresAt > now) return 0;
-        await this.exit(tx, conversationId, userId, now);
+        await this.exit(tx, conversationId, userId);
         return 1;
       });
-      if (n > 0) this.changed(conversationId);
-      expiredLeases += n;
-    }
-
-    const backstopMs = this.settings
-      ? Math.min(CHAT_POLICY.backstopMs, (await this.settings.get("chat.unread_backstop_hours")) * 60 * MINUTE)
-      : CHAT_POLICY.backstopMs;
-    const cutoff = new Date(now.getTime() - backstopMs);
-    const old = await this.prisma.message.findMany({
-      where: { createdAt: { lt: cutoff } },
-      distinct: ["conversationId"],
-      select: { conversationId: true },
-    });
-    let backstopDeleted = 0;
-    for (const { conversationId } of old) {
-      const n = await this.prisma.$transaction(async (tx) => {
-        await this.lockConversation(tx, conversationId);
-        const r = await tx.message.deleteMany({ where: { conversationId, createdAt: { lt: cutoff } } });
-        if (r.count > 0) await this.bumpEpoch(tx, conversationId, now);
-        return r.count;
-      });
-      if (n > 0) this.changed(conversationId);
-      backstopDeleted += n;
     }
     const timerDeleted = await this.sweepTimers(now);
-    return { expiredLeases, backstopDeleted, timerDeleted };
+    return { expiredLeases, timerDeleted };
   }
 
   /** Disappearing timers (D-30): deletes messages whose recipient saw them longer ago than the chat's timer. */
@@ -470,42 +434,19 @@ export class ChatService {
 
   // ---------------------------------------------------------------------------------------------
 
-  /** The exit rule (D-01 option D) plus ending the caller's lease. Caller holds the conversation lock. */
-  private async exit(tx: Tx, conversationId: string, userId: string, now: Date) {
-    await this.clearSeenIfOff(tx, conversationId, now);
+  /** Ends the caller's lease. Since D-35 (owner, 2026-12-13) leaving deletes no messages. */
+  private async exit(tx: Tx, conversationId: string, userId: string) {
     await tx.conversationParticipant.update({
       where: { conversationId_userId: { conversationId, userId } },
       data: { leaseId: null, leaseExpiresAt: null },
     });
   }
 
-  /** The exit rule applies only while the disappearing timer is Off (D-30); a timer replaces it. */
-  private async clearSeenIfOff(tx: Tx, conversationId: string, now: Date): Promise<number> {
-    const c = await tx.conversation.findUniqueOrThrow({ where: { id: conversationId }, select: { disappearSeconds: true } });
-    return c.disappearSeconds === null ? this.clearSeen(tx, conversationId, now) : 0;
-  }
-
-  /**
-   * D-01 option D: delete every message its recipient has already displayed, in both directions.
-   * Unseen messages stay for their recipient. Hard delete; the epoch moves only if rows went.
-   */
-  private async clearSeen(tx: Tx, conversationId: string, now: Date): Promise<number> {
-    const deleted = await tx.$executeRaw`
-      DELETE FROM messages m
-       USING conversation_participants p
-       WHERE m.conversation_id = ${conversationId}::uuid
-         AND p.conversation_id = m.conversation_id
-         AND p.user_id <> m.sender_user_id
-         AND m.seq <= p.last_read_seq`;
-    if (deleted > 0) await this.bumpEpoch(tx, conversationId, now);
-    return deleted;
-  }
-
   private async bumpEpoch(tx: Tx, conversationId: string, now: Date) {
     await tx.conversation.update({ where: { id: conversationId }, data: { clearEpoch: { increment: 1 }, clearedAt: now } });
   }
 
-  /** Serialises sends, exits and the backstop on one conversation (docs/07 §3.4). */
+  /** Serialises sends, exits and timer deletes on one conversation (docs/07 §3.4). */
   private async lockConversation(tx: Tx, conversationId: string) {
     const rows = await tx.$queryRaw<{ last_seq: bigint; clear_epoch: bigint }[]>`
       SELECT last_seq, clear_epoch FROM conversations WHERE id = ${conversationId}::uuid FOR UPDATE`;

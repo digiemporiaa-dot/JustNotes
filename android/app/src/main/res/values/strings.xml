@@ -192,8 +192,8 @@
     <string name="home_not_connected_body">Connect with someone using a QR code: one of you shows it, the other scans it.</string>
 
     <string name="loading">Loading</string>
-    <string name="chat_deletion_rule">Messages you have both seen are deleted when either of you leaves the chat, including about a minute after you leave the app. Unseen messages wait, for up to 24 hours. Screenshots and screen recording of this screen are blocked; a photo from another camera is still possible.</string>
-    <string name="chat_deletion_short">Seen messages are deleted when either of you leaves</string>
+    <string name="chat_deletion_rule">Messages are kept until you turn on disappearing messages for this chat. Screenshots and screen recording of this screen are blocked; a photo from another camera is still possible.</string>
+    <string name="chat_deletion_short">Messages are kept until you turn on disappearing messages</string>
     <string name="chat_input_hint">Message</string>
     <string name="chat_send">Send</string>
     <string name="chat_react">React</string>
@@ -352,7 +352,7 @@
     <string name="chat_status_disappearing">Will disappear after it is read</string>
     <string name="expiry_title">Disappearing messages</string>
     <string name="expiry_how_title">How message expiry works</string>
-    <string name="expiry_how_body">Messages in this conversation with %1$s are deleted for both of you once the selected time has passed after they are read. With Off, read messages are deleted when either of you leaves the chat. Unread messages are deleted 24 hours after they were sent.</string>
+    <string name="expiry_how_body">Messages in this conversation with %1$s are deleted for both of you once the selected time has passed after they are read. With Off, nothing is deleted automatically: messages stay in the chat.</string>
     <string name="expiry_duration">Expiry duration</string>
     <string name="expiry_active">Currently active</string>
     <string name="expiry_off">Off</string>
