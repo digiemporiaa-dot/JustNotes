@@ -3,20 +3,22 @@ import type { PrismaClient, Prisma } from "../generated/prisma/client.js";
 import { UserRateLimiter } from "../connections/service.js";
 import { AppError, appError, DEFAULT_MESSAGES } from "../errors.js";
 import type { PushService } from "../push/service.js";
+import type { SettingsService } from "../settings/service.js";
 import type { EventPublisher } from "../realtime/events.js";
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 
 /**
- * Chat policy: docs/07-chat-and-disappearing-messages.md. Since D-35 (owner, 2026-12-13) nothing is
- * deleted automatically: leaving the chat and the old 24 h backstop delete nothing, and messages go only
- * when a person sets a disappearing timer (D-30). The 60 s presence lease renewed every 20 s stays: it
- * says who is in the chat (no push then).
+ * Chat policy: docs/07-chat-and-disappearing-messages.md. Since D-35 (owner, 2026-12-13) leaving the chat
+ * deletes nothing; messages disappear with time: the disappearing timer (D-30) and the 24 h backstop (D-02,
+ * every message deleted at most 24 h after it was sent). The 60 s presence lease renewed every 20 s stays:
+ * it says who is in the chat (no push then).
  */
 export const CHAT_POLICY = {
   leaseTtlMs: 60 * SECOND,
   heartbeatSeconds: 20,
+  backstopMs: 24 * 60 * MINUTE,
   maxCodePoints: 4000,
   sendsPerMinute: 30,
   /** Reaction changes per user per minute (D-25). */
@@ -57,7 +59,7 @@ export const DISAPPEAR_CHOICES = [60, 300, 3600, 86400] as const;
 
 export interface HistoryView {
   epoch: number;
-  /** Disappearing timer (D-30): null = Off (messages are kept, D-35); else seconds after seen. */
+  /** Disappearing timer (D-30): null = Off (only the 24 h backstop, D-35); else seconds after seen. */
   disappearSeconds: number | null;
   /** How far the other person has read: the caller's messages up to here are "Read". */
   peerReadSeq: number;
@@ -113,6 +115,8 @@ export class ChatService {
     private readonly now: () => Date = () => new Date(),
     private readonly push: PushService | null = null,
     private readonly events: EventPublisher | null = null,
+    /** Admin Console settings: may shorten the 24 h backstop (never lengthen it, D-02). */
+    private readonly settings: SettingsService | null = null,
   ) {}
 
   /** Tells both participants' open apps to re-read the conversation (new message or deletions). */
@@ -231,7 +235,7 @@ export class ChatService {
   /**
    * Writes a "Missed call" line into the pair's chat (owner request 2026-11-13): a message of kind
    * `missed_call` from the caller, its body "video" or "voice". It follows the same deletion rules as
-   * any message (kept unless a disappearing timer is on, D-30, D-35). Best effort: a failure never affects the call.
+   * any message (D-02, D-30, D-35). Best effort: a failure never affects the call.
    */
   async recordMissedCall(connectionId: string, callerUserId: string, kind: "video" | "voice"): Promise<void> {
     const conversation = await this.prisma.conversation.findUnique({ where: { connectionId }, select: { id: true } });
@@ -287,7 +291,7 @@ export class ChatService {
   /**
    * Sets (or with `null`, removes) the caller's reaction on a message (D-25). One emoji per person per
    * message; the sender may react to their own message too. A message that is gone (deleted by a
-   * disappearing timer) is 404, so a reaction can never bring it back.
+   * disappearing timer or the backstop) is 404, so a reaction can never bring it back.
    */
   async react(userId: string, conversationId: string, messageId: string, emoji: string | null): Promise<void> {
     const value = emoji === null ? null : normalizeReaction(emoji);
@@ -378,11 +382,11 @@ export class ChatService {
   }
 
   /**
-   * Server-side exits: lapsed leases end (the person is no longer in the chat). Since D-35 an exit
-   * deletes nothing and there is no 24 h backstop; only disappearing timers (D-30) delete messages.
-   * Runs every few seconds; also catches up after downtime.
+   * Lapsed leases end (the person is no longer in the chat; since D-35 that deletes nothing), and the
+   * backstop (D-02): messages older than 24 h are deleted, seen or not. Runs every few seconds; also
+   * catches up after downtime.
    */
-  async sweep(): Promise<{ expiredLeases: number; timerDeleted: number }> {
+  async sweep(): Promise<{ expiredLeases: number; backstopDeleted: number; timerDeleted: number }> {
     const now = this.now();
     const lapsed = await this.prisma.conversationParticipant.findMany({
       where: { leaseExpiresAt: { lte: now } },
@@ -399,8 +403,29 @@ export class ChatService {
         return 1;
       });
     }
+
+    const backstopMs = this.settings
+      ? Math.min(CHAT_POLICY.backstopMs, (await this.settings.get("chat.unread_backstop_hours")) * 60 * MINUTE)
+      : CHAT_POLICY.backstopMs;
+    const cutoff = new Date(now.getTime() - backstopMs);
+    const old = await this.prisma.message.findMany({
+      where: { createdAt: { lt: cutoff } },
+      distinct: ["conversationId"],
+      select: { conversationId: true },
+    });
+    let backstopDeleted = 0;
+    for (const { conversationId } of old) {
+      const n = await this.prisma.$transaction(async (tx) => {
+        await this.lockConversation(tx, conversationId);
+        const r = await tx.message.deleteMany({ where: { conversationId, createdAt: { lt: cutoff } } });
+        if (r.count > 0) await this.bumpEpoch(tx, conversationId, now);
+        return r.count;
+      });
+      if (n > 0) this.changed(conversationId);
+      backstopDeleted += n;
+    }
     const timerDeleted = await this.sweepTimers(now);
-    return { expiredLeases, timerDeleted };
+    return { expiredLeases, backstopDeleted, timerDeleted };
   }
 
   /** Disappearing timers (D-30): deletes messages whose recipient saw them longer ago than the chat's timer. */
@@ -446,7 +471,7 @@ export class ChatService {
     await tx.conversation.update({ where: { id: conversationId }, data: { clearEpoch: { increment: 1 }, clearedAt: now } });
   }
 
-  /** Serialises sends, exits and timer deletes on one conversation (docs/07 §3.4). */
+  /** Serialises sends, exits, timer deletes and the backstop on one conversation (docs/07 §3.4). */
   private async lockConversation(tx: Tx, conversationId: string) {
     const rows = await tx.$queryRaw<{ last_seq: bigint; clear_epoch: bigint }[]>`
       SELECT last_seq, clear_epoch FROM conversations WHERE id = ${conversationId}::uuid FOR UPDATE`;

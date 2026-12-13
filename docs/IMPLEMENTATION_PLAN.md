@@ -695,15 +695,15 @@ the deployed system.
   the duel result card names what is owed and opens the buckets.
 - Status: **CI build/tests; needs a backend redeploy (with the migration) and two phones to try.**
 
-## Auto delete off (owner 2026-12-13, D-35)
+## Leaving the chat deletes nothing (owner 2026-12-13, D-35)
 
-- **Backend:** `ChatService` no longer deletes on exit (Back, `leave`, lapsed lease) and has no 24 h backstop; `sweep()`
-  returns `{ expiredLeases, timerDeleted }`. Only the D-30 disappearing timer deletes messages. The setting
-  `chat.unread_backstop_hours` was removed from `SETTING_DEFS`. Chat tests rewritten (leaving and 30 days keep
-  messages; the clear and reaction tests now use the timer). Whole suite 183 tests pass locally against
+- **Backend:** `ChatService` no longer deletes on exit (Back, `leave`, lapsed lease, `enter` after a lapse). Time-based
+  deletion is unchanged: the 24 h backstop (D-02, admin setting `chat.unread_backstop_hours`) and the D-30 timer.
+  Chat tests rewritten (leaving keeps messages; the clear and reaction-delete tests use the timer); smoke flow
+  `scripts/smoke-flows.mjs` expects the message kept after leave. Whole suite 184 tests pass locally against
   PostgreSQL 16, with typecheck and lint.
-- **App:** only text: the disappearing-messages screen now says that with Off nothing is deleted automatically.
-- Snaps (D-27) still delete when opened or after 24 h; notes were never auto-deleted.
+- **App:** only text: the chat rule and the disappearing-messages screen say leaving deletes nothing and messages
+  go after the timer or at most 24 h.
 - Status: **needs a backend redeploy; the app text changes in the next APK.**
 
 ## Next task

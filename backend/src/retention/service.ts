@@ -5,8 +5,8 @@ const DAY = 24 * HOUR;
 
 /**
  * Retention periods. Decision D-12 (2026-10-25): call records and call diagnostics 24 h; audit
- * events 365 days. The rest follow docs/13-database-design.md §3. Messages are kept unless a
- * disappearing timer is on (D-30, D-35, ChatService); spent QR tokens are cleaned by ConnectionService.
+ * events 365 days. The rest follow docs/13-database-design.md §3. Messages have their own 24 h
+ * backstop (D-02, ChatService); spent QR tokens are cleaned by ConnectionService.
  *
  * The audit log is append-only for the app's database role, so its clean-up is a separate job run
  * with the maintenance role (`cli maint:purge-audit`, docs/13 §1).

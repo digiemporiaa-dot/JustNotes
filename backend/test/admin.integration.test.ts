@@ -310,7 +310,7 @@ describe.skipIf(!TEST_DB_URL)("Admin Console (PostgreSQL)", () => {
 
     expect((await post("/admin/settings", cookie, { csrf, key: "call.ring_timeout_seconds", value: "30" })).statusCode).toBe(303);
     expect((await app.inject({ method: "GET", url: "/admin/settings", headers: { cookie } })).body).toContain('value="30"');
-    expect((await post("/admin/settings", cookie, { csrf, key: "call.ring_timeout_seconds", value: "5" })).statusCode).toBe(400);
+    expect((await post("/admin/settings", cookie, { csrf, key: "chat.unread_backstop_hours", value: "48" })).statusCode).toBe(400);
     expect((await post("/admin/settings", cookie, { key: "push.enabled", value: "false" } as Record<string, string>)).statusCode).not.toBe(303);
     expect(await database.prisma.appSetting.count()).toBe(1);
   });

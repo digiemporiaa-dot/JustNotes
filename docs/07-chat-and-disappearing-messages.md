@@ -7,9 +7,8 @@ Status: **Implemented (slice 1)** — see docs/IMPLEMENTATION_PLAN.md, Phase 5. 
 > ([14 §10](14-api-contracts.md)) makes it re-read at once; without one it polls every 2 s (every 10 s
 > while the socket is connected). The server rules below are the same either way.
 
-> **D-35 (owner, 2026-12-13): auto delete is off.** Leaving the chat and the 24 h backstop no longer delete
-> anything; with the disappearing timer Off (the default) messages are kept. Only a timer that a person sets
-> (D-30) deletes messages. The exit and backstop rules below describe the earlier behaviour and no longer run.
+> **D-35 (owner, 2026-12-13): leaving the chat deletes nothing.** The exit rule below (D-01, §2) no longer runs.
+> Messages disappear with time only: the disappearing timer (D-30) and the 24 h backstop (D-02), as before.
 
 ## 1. Scope
 

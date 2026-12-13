@@ -289,11 +289,11 @@ describe.skipIf(!TEST_DB_URL)("chat (PostgreSQL)", () => {
     advance(40_000);
     expect((await req(bob, "POST", `/conversations/${conv}/heartbeat`, { leaseId: lease })).statusCode).toBe(204);
     advance(40_000);
-    expect(await chat.sweep()).toEqual({ expiredLeases: 0, timerDeleted: 0 });
+    expect(await chat.sweep()).toEqual({ expiredLeases: 0, backstopDeleted: 0, timerDeleted: 0 });
 
     // Bob's phone goes quiet (background, crash, no network): after 60 s the server ends his lease.
     advance(61_000);
-    expect(await chat.sweep()).toEqual({ expiredLeases: 1, timerDeleted: 0 });
+    expect(await chat.sweep()).toEqual({ expiredLeases: 1, backstopDeleted: 0, timerDeleted: 0 });
     expect(texts(await history(alice, conv))).toEqual(["hello"]);
     const hb = await req(bob, "POST", `/conversations/${conv}/heartbeat`, { leaseId: lease });
     expect(hb.statusCode).toBe(409);
@@ -311,17 +311,17 @@ describe.skipIf(!TEST_DB_URL)("chat (PostgreSQL)", () => {
     expect(texts(await history(alice, conv))).toEqual(["hello"]);
   });
 
-  it("D-35: with the timer Off, messages older than 24 h are kept, seen or not", async () => {
+  it("D-02 backstop: every message is deleted 24 h after it was sent, seen or not", async () => {
     const { alice, bob, conv } = await pair();
     clockMs = Date.now();
     await send(alice, conv, "old and unseen");
-    await send(bob, conv, "old and seen");
-    await req(alice, "POST", `/conversations/${conv}/read`, { seq: 2 });
-    advance(30 * 24 * 3600_000);
-    expect(await chat.sweep()).toEqual({ expiredLeases: 0, timerDeleted: 0 });
+    advance(23 * 3600_000);
+    await send(bob, conv, "newer", 0);
+    advance(3600_000 + 1000);
+    expect(await chat.sweep()).toEqual({ expiredLeases: 0, backstopDeleted: 1, timerDeleted: 0 });
     const h = await history(bob, conv, "?epoch=0");
-    expect(h).toMatchObject({ epoch: 0, cleared: false });
-    expect(texts(h)).toEqual(["old and unseen", "old and seen"]);
+    expect(h).toMatchObject({ epoch: 1, cleared: true });
+    expect(texts(h)).toEqual(["newer"]);
   });
 
   it("pushes a content-free 'new message' only when the recipient is not in the chat, throttled", async () => {
