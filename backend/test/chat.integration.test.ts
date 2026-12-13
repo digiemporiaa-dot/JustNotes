@@ -182,25 +182,18 @@ describe.skipIf(!TEST_DB_URL)("chat (PostgreSQL)", () => {
     expect((await req(alice, "POST", `/conversations/${other}/read`, { seq: 1 })).statusCode).toBe(404);
   });
 
-  it("D-01 option D: an exit deletes only messages their recipient has seen", async () => {
+  it("D-35: leaving the chat deletes nothing, seen or not", async () => {
     const { alice, bob, conv } = await pair();
-    await send(alice, conv, "a1"); // seq 1
-    await send(alice, conv, "a2"); // seq 2
-    await send(bob, conv, "b3"); // seq 3, not yet seen by alice
-
-    // Bob displayed only the first message.
-    await req(bob, "POST", `/conversations/${conv}/read`, { seq: 1 });
-    expect((await leave(alice, conv)).json()).toEqual({ epoch: 1 });
-
-    const h = await history(bob, conv, "?afterSeq=3&epoch=0");
-    expect(h.cleared).toBe(true);
-    expect(texts(h)).toEqual(["a2", "b3"]);
-
-    // Alice sees b3 and everything; Bob sees a2; next exit (by Bob) deletes the rest.
+    await send(alice, conv, "a1");
+    await send(alice, conv, "a2");
+    await send(bob, conv, "b3");
     await req(alice, "POST", `/conversations/${conv}/read`, { seq: 3 });
     await req(bob, "POST", `/conversations/${conv}/read`, { seq: 3 });
-    expect((await leave(bob, conv)).json()).toEqual({ epoch: 2 });
-    expect(texts(await history(alice, conv))).toEqual([]);
+    expect((await leave(alice, conv)).json()).toEqual({ epoch: 0 });
+    expect((await leave(bob, conv)).json()).toEqual({ epoch: 0 });
+    const h = await history(bob, conv, "?afterSeq=0&epoch=0");
+    expect(h.cleared).toBe(false);
+    expect(texts(h)).toEqual(["a1", "a2", "b3"]);
   });
 
   it("D-30: a disappearing timer set by one person applies to both, replaces the exit rule and deletes after seen", async () => {
@@ -244,7 +237,7 @@ describe.skipIf(!TEST_DB_URL)("chat (PostgreSQL)", () => {
     await chat.sweep();
     expect(texts(await history(alice, conv))).toContain("unseen");
 
-    // Back to Off: the exit rule applies again.
+    // Back to Off: messages are kept (D-35).
     expect((await req(bob, "PUT", `/conversations/${conv}/disappearing`, { seconds: null })).json()).toEqual({ disappearSeconds: null });
   });
 
@@ -253,32 +246,29 @@ describe.skipIf(!TEST_DB_URL)("chat (PostgreSQL)", () => {
     await send(alice, conv, "seen");
     await req(bob, "POST", `/conversations/${conv}/read`, { seq: 999 }); // capped at last_seq = 1
     await send(alice, conv, "unseen", 0);
-    await leave(alice, conv);
-    expect(texts(await history(bob, conv))).toEqual(["unseen"]);
+    expect((await history(alice, conv)).peerReadSeq).toBe(1);
   });
 
-  it("an exit that deletes nothing keeps the epoch; leave is idempotent by leaveId", async () => {
+  it("leave is idempotent by leaveId and keeps the epoch", async () => {
     const { alice, bob, conv } = await pair();
     await send(alice, conv, "m1");
-    expect((await leave(bob, conv)).json()).toEqual({ epoch: 0 }); // nothing seen yet
-
     const leaveId = randomUUID();
     await req(bob, "POST", `/conversations/${conv}/read`, { seq: 1 });
-    expect((await leave(bob, conv, leaveId)).json()).toEqual({ epoch: 1 });
-    await send(alice, conv, "m2", 1);
-    await req(bob, "POST", `/conversations/${conv}/read`, { seq: 2 });
-    // Retrying the same exit does not run the clear again.
-    expect((await leave(bob, conv, leaveId)).json()).toEqual({ epoch: 1 });
-    expect(texts(await history(alice, conv))).toEqual(["m2"]);
+    expect((await leave(bob, conv, leaveId)).json()).toEqual({ epoch: 0 });
+    expect((await leave(bob, conv, leaveId)).json()).toEqual({ epoch: 0 });
+    expect(texts(await history(alice, conv))).toEqual(["m1"]);
   });
 
   it("refuses sends composed before a clear, but a retry of a surviving message still succeeds", async () => {
     const { alice, bob, conv } = await pair();
-    await send(alice, conv, "seen");
+    clockMs = Date.now();
+    await req(alice, "PUT", `/conversations/${conv}/disappearing`, { seconds: 60 }); // seq 1, a line from alice
+    await send(alice, conv, "seen"); // seq 2
+    await req(bob, "POST", `/conversations/${conv}/read`, { seq: 2 });
     const keep = randomUUID();
-    await req(bob, "POST", `/conversations/${conv}/read`, { seq: 1 });
     await send(alice, conv, "unseen", 0, keep);
-    await leave(bob, conv); // deletes "seen", epoch → 1
+    advance(61_000);
+    expect((await chat.sweep()).timerDeleted).toBe(2); // the line and "seen", epoch → 1
 
     const stale = await send(alice, conv, "composed before the clear", 0);
     expect(stale.statusCode).toBe(409);
@@ -288,7 +278,7 @@ describe.skipIf(!TEST_DB_URL)("chat (PostgreSQL)", () => {
     expect(texts(await history(bob, conv))).toEqual(["unseen"]);
   });
 
-  it("D-02: a lapsed presence lease counts as an exit", async () => {
+  it("a lapsed presence lease ends the lease but deletes nothing (D-35)", async () => {
     const { alice, bob, conv } = await pair();
     clockMs = Date.now();
     const lease = (await req(bob, "POST", `/conversations/${conv}/enter`, {})).json().leaseId;
@@ -300,18 +290,17 @@ describe.skipIf(!TEST_DB_URL)("chat (PostgreSQL)", () => {
     expect((await req(bob, "POST", `/conversations/${conv}/heartbeat`, { leaseId: lease })).statusCode).toBe(204);
     advance(40_000);
     expect(await chat.sweep()).toEqual({ expiredLeases: 0, backstopDeleted: 0, timerDeleted: 0 });
-    expect(texts(await history(alice, conv))).toEqual(["hello"]);
 
-    // Bob's phone goes quiet (background, crash, no network): after 60 s the server exits for him.
+    // Bob's phone goes quiet (background, crash, no network): after 60 s the server ends his lease.
     advance(61_000);
     expect(await chat.sweep()).toEqual({ expiredLeases: 1, backstopDeleted: 0, timerDeleted: 0 });
-    expect(texts(await history(alice, conv))).toEqual([]);
+    expect(texts(await history(alice, conv))).toEqual(["hello"]);
     const hb = await req(bob, "POST", `/conversations/${conv}/heartbeat`, { leaseId: lease });
     expect(hb.statusCode).toBe(409);
     expect(hb.json().error.code).toBe("LEASE_EXPIRED");
   });
 
-  it("D-02: a heartbeat on a lapsed but unswept lease applies the exit", async () => {
+  it("a heartbeat on a lapsed but unswept lease is refused and deletes nothing", async () => {
     const { alice, bob, conv } = await pair();
     clockMs = Date.now();
     const lease = (await req(bob, "POST", `/conversations/${conv}/enter`, {})).json().leaseId;
@@ -319,7 +308,7 @@ describe.skipIf(!TEST_DB_URL)("chat (PostgreSQL)", () => {
     await req(bob, "POST", `/conversations/${conv}/read`, { seq: 1 });
     advance(61_000);
     expect((await req(bob, "POST", `/conversations/${conv}/heartbeat`, { leaseId: lease })).statusCode).toBe(409);
-    expect(texts(await history(alice, conv))).toEqual([]);
+    expect(texts(await history(alice, conv))).toEqual(["hello"]);
   });
 
   it("D-02 backstop: every message is deleted 24 h after it was sent, seen or not", async () => {
@@ -401,12 +390,15 @@ describe.skipIf(!TEST_DB_URL)("chat (PostgreSQL)", () => {
     expect((await react(bob, randomUUID(), m1, "👍")).statusCode).toBe(404);
   });
 
-  it("D-25 with D-01: a reaction is deleted with its message, and a deleted message cannot be reacted to", async () => {
+  it("D-25 with D-30: a reaction is deleted with its message, and a deleted message cannot be reacted to", async () => {
     const { alice, bob, conv } = await pair();
-    const m1 = (await send(alice, conv, "seen soon")).json().id as string;
+    clockMs = Date.now();
+    await req(alice, "PUT", `/conversations/${conv}/disappearing`, { seconds: 60 }); // seq 1
+    const m1 = (await send(alice, conv, "seen soon")).json().id as string; // seq 2
     await react(bob, conv, m1, "🙏");
-    await req(bob, "POST", `/conversations/${conv}/read`, { seq: 1 });
-    await leave(alice, conv);
+    await req(bob, "POST", `/conversations/${conv}/read`, { seq: 2 });
+    advance(61_000);
+    await chat.sweep();
     const h = await history(bob, conv);
     expect(h.items).toEqual([]);
     expect(h.reactions).toEqual([]);

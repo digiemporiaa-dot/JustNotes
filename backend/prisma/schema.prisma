@@ -257,7 +257,7 @@ model Conversation {
   connectionId String    @unique @map("connection_id") @db.Uuid
   /// Last allocated message sequence number.
   lastSeq      BigInt    @default(0) @map("last_seq")
-  /// Incremented whenever messages are deleted (exit or backstop); sends from an older epoch are refused.
+  /// Incremented whenever messages are deleted (disappearing timer or backstop); sends from an older epoch are refused.
   clearEpoch   BigInt    @default(0) @map("clear_epoch")
   clearedAt    DateTime? @map("cleared_at") @db.Timestamptz(3)
   /// Disappearing timer (D-30): null = Off (seen messages deleted when either leaves, D-01); else seconds

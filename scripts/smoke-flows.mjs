@@ -1,5 +1,5 @@
 // Drives the app's main flows through the HTTP API against a running backend with an EMPTY
-// database: two users, password change, pairing, chat (send, read, leave → deletion), call start,
+// database: two users, password change, pairing, chat (send, read, leave keeps it, D-35), call start,
 // push token, logout. Exits non-zero on the first unexpected answer. Never use on real data.
 //
 //   cd backend && DATABASE_URL=… API=http://127.0.0.1:3000 node ../scripts/smoke-flows.mjs
@@ -54,8 +54,8 @@ if (seen.items.length !== 1) fail("message not delivered");
 await api("POST", `/conversations/${conv}/read`, { seq: sent.seq }, b, 204);
 await api("POST", `/conversations/${conv}/leave`, { leaveId: randomUUID() }, b, 200);
 const after = await api("GET", `/conversations/${conv}/messages`, null, a, 200);
-if (after.items.length !== 0 || after.epoch !== 1) fail("seen message not deleted on exit");
-ok("chat send, read, exit deletes the seen message");
+if (after.items.length !== 1 || after.epoch !== 0) fail("seen message deleted on exit (auto delete is off, D-35)");
+ok("chat send, read, exit keeps the message");
 
 step = "call";
 const r = await fetch(`${API}/api/v1/calls`, {
