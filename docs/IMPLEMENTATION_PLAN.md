@@ -706,6 +706,28 @@ the deployed system.
   go after the timer or at most 24 h.
 - Status: **needs a backend redeploy; the app text changes in the next APK.**
 
+## UI/UX audit fixes (owner 2026-12-15, audit of 2026-12-13)
+
+- **App (taps and TalkBack):** home header buttons, the chat "jump to newest" button, the Map label's chat/call
+  buttons and the snap editor/review buttons have a 48 dp tap area (`Sizes.touch`); the snap editor and review use
+  vector icons instead of the text symbols ✕ ✎ ✓ ↶ and are read by their names; the Chat tab's red count is read as
+  "N new" and its red is darker (#D32F45, 4.9:1 with white); the Arrow Duel arrow picker is one selectable choice per
+  arrow (name, selected, "ready in N s"); snap streaks are read as "N day streak"; the Map has zoom in/out buttons.
+- **App (reading):** note dates, "Edited …", hints and ticked items use `onSurfaceVariant` (7.6:1) instead of
+  `outline` (3.5:1); 10–11 sp texts in chat, the tab badge, Map label, login and treats are 12 sp (the OpenStreetMap
+  credit and the call stats overlay stay small); checklist previews and done treats use vector icons; Arrow Duel HUD
+  text is full white with a soft shadow and a bigger HP number; a swipe from the left 24 dp of Home is left to Android's
+  Back gesture instead of opening the camera.
+- **Admin Console:** named "Just Notes Admin" (the authenticator issuer stays "Vault Chat Admin" so enrolled codes keep
+  their label); Users and Audit tables scroll sideways on a phone; Reset password, Revoke sessions and Disable go
+  through an "Are you sure?" page (`GET /admin/users/{id}/confirm/{action}`, no scripts); buttons at least 40 px with a
+  visible keyboard focus ring. Test added to `test/admin.integration.test.ts`; whole backend suite 184 tests pass
+  locally against PostgreSQL 16, with typecheck and lint.
+- Not changed (owner decisions): chats behind the title tap (D-31), the always-light theme, the bottom bar showing only
+  the icon on the open tab.
+- Status: **Android build and lint by CI (no Android SDK in the agent environment); needs the next APK and a backend
+  redeploy for the admin pages.**
+
 ## Next task
 
 1. **Owner: first two-phone test** following `docs/PHONE_TEST_GUIDE.md` (no Firebase needed for it);

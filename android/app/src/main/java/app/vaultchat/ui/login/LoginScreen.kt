@@ -157,7 +157,7 @@ private fun LoginContent(
                         modifier = Modifier.panel(RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 5.dp),
                     ) {
                         Icon(AppIcons.VerifiedUser, contentDescription = null, tint = RefTeal, modifier = Modifier.size(12.dp))
-                        Text(stringResource(R.string.login_private_access), fontSize = 11.sp, lineHeight = 14.sp, letterSpacing = 0.3.sp, fontWeight = FontWeight.Medium, color = RefOnSurfaceVariant)
+                        Text(stringResource(R.string.login_private_access), fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.3.sp, fontWeight = FontWeight.Medium, color = RefOnSurfaceVariant)
                     }
                 }
 

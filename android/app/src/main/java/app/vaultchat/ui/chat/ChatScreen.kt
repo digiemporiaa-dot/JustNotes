@@ -756,8 +756,8 @@ private fun DayChip(epochMs: Long) {
         Text(
             label,
             color = Ref.OnSurfaceVariant,
-            fontSize = 11.sp,
-            lineHeight = 14.sp,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
             letterSpacing = 0.3.sp,
             fontWeight = FontWeight.Medium,
             modifier = Modifier.panel(RoundedCornerShape(50)).padding(horizontal = 12.dp, vertical = 4.dp),
@@ -1055,11 +1055,11 @@ private fun MessageList(
             ) {
                 Bubble(o.text, mine = true, faded = sending, failed = !sending, tail = oIndex == outgoing.lastIndex)
                 if (sending) {
-                    Text(stringResource(R.string.chat_sending), color = Ref.OnSurfaceVariant, fontSize = 11.sp, lineHeight = 14.sp, modifier = Modifier.padding(horizontal = 4.dp))
+                    Text(stringResource(R.string.chat_sending), color = Ref.OnSurfaceVariant, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(horizontal = 4.dp))
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.Warning, contentDescription = null, tint = Ref.Error, modifier = Modifier.size(14.dp))
-                        Text(stringResource(R.string.chat_not_sent), color = Ref.Error, fontSize = 11.sp, modifier = Modifier.padding(start = 4.dp))
+                        Text(stringResource(R.string.chat_not_sent), color = Ref.Error, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp))
                         TextButton(onClick = { onRetry(o.clientMessageId) }) { Text(stringResource(R.string.action_retry), color = Ref.Primary) }
                         TextButton(onClick = { onDiscard(o.clientMessageId) }) { Text(stringResource(R.string.chat_discard), color = Ref.Primary) }
                     }
@@ -1089,7 +1089,7 @@ private fun MessageList(
         Box {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(Sizes.touch)
                     .panel(CircleShape, strong = true, elevation = 6.dp)
                     .clickable(role = Role.Button, onClickLabel = stringResource(R.string.chat_to_newest)) {
                         unseen = 0
@@ -1102,9 +1102,9 @@ private fun MessageList(
             if (unseen > 0) {
                 Box(
                     modifier = Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp)
-                        .size(18.dp).background(Ref.Primary, CircleShape),
+                        .size(20.dp).background(Ref.Primary, CircleShape),
                     contentAlignment = Alignment.Center,
-                ) { Text(if (unseen > 9) "9+" else "$unseen", color = Ref.OnPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                ) { Text(if (unseen > 9) "9+" else "$unseen", color = Ref.OnPrimary, fontSize = 12.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold) }
             }
         }
     }
@@ -1121,11 +1121,11 @@ private fun MetaRow(time: String, status: MetaStatus?) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(time, color = Ref.OnSurfaceVariant, fontSize = 11.sp, lineHeight = 14.sp, letterSpacing = 0.3.sp, fontWeight = FontWeight.Medium)
+        Text(time, color = Ref.OnSurfaceVariant, fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.3.sp, fontWeight = FontWeight.Medium)
         when (status) {
             MetaStatus.SENT -> Icon(AppIcons.Done, contentDescription = stringResource(R.string.chat_status_sent), tint = Ref.OnSurfaceVariant, modifier = Modifier.size(14.dp))
             // "7:03 pm · Read", as in the mockup (owner 2026-11-22).
-            MetaStatus.READ -> Text("· " + stringResource(R.string.chat_status_read), color = Ref.OnSurfaceVariant, fontSize = 11.sp, lineHeight = 14.sp, letterSpacing = 0.3.sp, fontWeight = FontWeight.Medium)
+            MetaStatus.READ -> Text("· " + stringResource(R.string.chat_status_read), color = Ref.OnSurfaceVariant, fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.3.sp, fontWeight = FontWeight.Medium)
             MetaStatus.DISAPPEARING -> Icon(AppIcons.Timer, contentDescription = stringResource(R.string.chat_status_disappearing), tint = Ref.OnSurfaceVariant, modifier = Modifier.size(12.dp))
             null -> Unit
         }

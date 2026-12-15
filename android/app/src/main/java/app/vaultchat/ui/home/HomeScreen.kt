@@ -159,13 +159,16 @@ fun HomeScreen(
     }
 
     // Swipe right anywhere on Home opens the snap camera (owner, 2026-11-19).
+    // A drag that starts at the very left edge is Android's Back gesture, so it does not open the camera (UI/UX audit).
     val swipeOpenPx = with(LocalDensity.current) { 96.dp.toPx() }
+    val backEdgePx = with(LocalDensity.current) { 24.dp.toPx() }
     var swipe by remember { mutableFloatStateOf(0f) }
+    var fromEdge by remember { mutableStateOf(false) }
     Surface(
         modifier = Modifier.fillMaxSize().pointerInput(Unit) {
             detectHorizontalDragGestures(
-                onDragStart = { swipe = 0f },
-                onDragEnd = { if (swipe > swipeOpenPx) onOpenCamera() },
+                onDragStart = { start -> swipe = 0f; fromEdge = start.x < backEdgePx },
+                onDragEnd = { if (!fromEdge && swipe > swipeOpenPx) onOpenCamera() },
                 onDragCancel = { swipe = 0f },
             ) { _, dx -> swipe += dx }
         },
@@ -272,19 +275,23 @@ private fun Header(searching: Boolean, onSearch: () -> Unit, onConnect: () -> Un
     }
 }
 
-/** A 44 dp round button in Snapchat's header style. */
+/**
+ * A 44 dp round button in Snapchat's header style, inside a 48 dp tap area (Android's smallest touch target, UI/UX
+ * audit 2026-12-13): the circle looks the same, the finger has a little more room.
+ */
 @Composable
 private fun CircleButton(onClick: () -> Unit, label: String, background: Color, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .padding(horizontal = 4.dp)
-            .size(44.dp)
+            .padding(horizontal = 2.dp)
+            .size(Sizes.touch)
             .clip(CircleShape)
-            .background(background)
             .clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
             .semantics { contentDescription = label },
-    ) { content() }
+    ) {
+        Box(Modifier.size(44.dp).clip(CircleShape).background(background), contentAlignment = Alignment.Center) { content() }
+    }
 }
 
 /** A tonal circle holding one icon. */

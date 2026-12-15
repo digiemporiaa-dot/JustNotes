@@ -172,6 +172,18 @@ describe.skipIf(!TEST_DB_URL)("Admin Console (PostgreSQL)", () => {
     expect(newTemp).not.toBe(temporaryPassword);
     expect(await database.prisma.session.count({ where: { userId: user.id, revokedAt: null } })).toBe(0);
 
+    // The list links to an "Are you sure?" page; the action happens only on its button (UI/UX audit 2026-12-13).
+    const list = await app.inject({ method: "GET", url: "/admin/users", headers: { cookie } });
+    expect(list.body).toContain(`href="/admin/users/${user.id}/confirm/disable"`);
+    expect(list.body).not.toContain(`action="/admin/users/${user.id}/disable"`);
+    const confirm = await app.inject({ method: "GET", url: `/admin/users/${user.id}/confirm/disable`, headers: { cookie } });
+    expect(confirm.statusCode).toBe(200);
+    expect(confirm.body).toContain("Disable user: alice?");
+    expect(confirm.body).toContain(`action="/admin/users/${user.id}/disable"`);
+    expect((await database.prisma.user.findUniqueOrThrow({ where: { id: user.id } })).status).toBe("active");
+    const unknown = await app.inject({ method: "GET", url: `/admin/users/${user.id}/confirm/delete`, headers: { cookie } });
+    expect(unknown.statusCode).toBe(400);
+
     const disable = await post(`/admin/users/${user.id}/disable`, cookie, { csrf });
     expect(disable.statusCode).toBe(303);
     expect((await database.prisma.user.findUniqueOrThrow({ where: { id: user.id } })).status).toBe("disabled");

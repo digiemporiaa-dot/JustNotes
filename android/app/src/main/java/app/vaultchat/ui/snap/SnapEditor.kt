@@ -26,6 +26,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,7 +61,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -67,6 +76,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.vaultchat.R
+import app.vaultchat.ui.components.AppIcons
+import app.vaultchat.ui.theme.Sizes
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -198,12 +209,12 @@ fun SnapEditor(photo: Bitmap, startMode: SnapEditMode, onDone: (Bitmap?) -> Unit
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            EditorButton("✕", stringResource(R.string.action_cancel), active = false, onClick = onCancel)
+            EditorButton(Icons.Filled.Close, stringResource(R.string.action_cancel), active = false, onClick = onCancel)
             Box(Modifier.weight(1f))
-            if (lines.isNotEmpty()) EditorButton("↶", stringResource(R.string.snap_undo), active = false, onClick = { lines.removeAt(lines.lastIndex) })
-            EditorButton("Aa", stringResource(R.string.snap_add_text), active = mode == SnapEditMode.TEXT, onClick = { mode = SnapEditMode.TEXT })
-            EditorButton("✎", stringResource(R.string.snap_draw), active = mode == SnapEditMode.DRAW, onClick = { mode = SnapEditMode.DRAW })
-            EditorButton("✓", stringResource(R.string.snap_edit_done), active = true, onClick = {
+            if (lines.isNotEmpty()) EditorButton(AppIcons.Undo, stringResource(R.string.snap_undo), active = false, onClick = { lines.removeAt(lines.lastIndex) })
+            EditorButton(null, stringResource(R.string.snap_add_text), active = mode == SnapEditMode.TEXT, onClick = { mode = SnapEditMode.TEXT })
+            EditorButton(Icons.Filled.Edit, stringResource(R.string.snap_draw), active = mode == SnapEditMode.DRAW, onClick = { mode = SnapEditMode.DRAW })
+            EditorButton(Icons.Filled.Check, stringResource(R.string.snap_edit_done), active = true, onClick = {
                 if (busy) return@EditorButton
                 val text = caption.trim()
                 if (text.isEmpty() && lines.isEmpty()) {
@@ -239,17 +250,24 @@ fun SnapEditor(photo: Bitmap, startMode: SnapEditMode, onDone: (Bitmap?) -> Unit
     }
 }
 
+/**
+ * A round editor button: a vector icon, or "Aa" for text when [icon] is null. TalkBack reads [description], never the
+ * symbol (UI/UX audit 2026-12-13: text symbols looked different on each phone and were read out as "✕").
+ */
 @Composable
-private fun EditorButton(label: String, description: String, active: Boolean, onClick: () -> Unit) {
+private fun EditorButton(icon: ImageVector?, description: String, active: Boolean, onClick: () -> Unit) {
+    val tint = if (active) Color.Black else Color.White
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(44.dp)
+            .size(Sizes.touch)
             .clip(CircleShape)
             .background(if (active) Color.White else Color.Black.copy(alpha = 0.5f))
-            .clickable(role = Role.Button, onClickLabel = description, onClick = onClick),
+            .clickable(role = Role.Button, onClickLabel = description, onClick = onClick)
+            .semantics { contentDescription = description },
     ) {
-        Text(label, color = if (active) Color.Black else Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        if (icon != null) Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp))
+        else Text("Aa", color = tint, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clearAndSetSemantics {})
     }
 }
 

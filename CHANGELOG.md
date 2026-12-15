@@ -5,6 +5,15 @@ Versions of the Android app (`versionName`) and the backend (`package.json`). Th
 
 ## Unreleased
 
+### Easier to use
+- **Bigger buttons and text:** small buttons (chat "jump to newest", Map call buttons, snap editor) are easier to tap,
+  and the smallest texts (message times, badges, note dates) are larger and darker.
+- **Map zoom buttons:** zoom in and out without a pinch.
+- **TalkBack:** the Arrow Duel arrow picker, the Chat tab's red count, snap streaks and the snap editor are read out
+  clearly.
+- **Admin panel:** renamed Just Notes Admin, fits on a phone, and asks "Are you sure?" before Disable, Reset password
+  and Revoke sessions.
+
 ### Calls
 - **Chat during a call:** a Chat button opens the chat while the call continues in the small picture.
 - **Bluetooth earbuds:** voice and video calls play through connected earbuds; the speaker button lets you choose

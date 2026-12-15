@@ -13,6 +13,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -68,8 +69,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -574,7 +577,7 @@ private fun HealthCard(name: String, hp: Int, lives: Int, arrows: Int, color: Co
                 Text("$lives", color = Color.White, fontWeight = FontWeight.Black, fontSize = 12.sp)
             }
             Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.game_arrows_left, arrows), color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
+            Text(stringResource(R.string.game_arrows_left, arrows), color = Color.White, fontSize = 13.sp, style = HudText)
         }
         Spacer(Modifier.height(6.dp))
         val fraction = (hp / DuelState.MAX_HP.toFloat()).coerceIn(0f, 1f)
@@ -585,7 +588,8 @@ private fun HealthCard(name: String, hp: Int, lives: Int, arrows: Int, color: Co
                     .background(Brush.verticalGradient(if (fraction < 0.3f) listOf(Color(0xFFFF8A80), Color(0xFFE53935)) else listOf(Color.White.copy(alpha = 0.55f).compositeOver(color), color))),
             )
         }
-        Text("$hp", color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp)
+        // The number backs up the bar's colour, so low health is not shown by red alone (UI/UX audit 2026-12-13).
+        Text("$hp", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, style = HudText)
     }
 }
 
@@ -601,7 +605,7 @@ private fun WindBadge(wind: Double, mirror: Boolean, modifier: Modifier) {
         modifier.clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = 0.32f)).padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(stringResource(R.string.game_wind), color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp)
+        Text(stringResource(R.string.game_wind), color = Color.White, fontSize = 12.sp, style = HudText)
         Text("$arrow ${"%.1f".format(kotlin.math.abs(wind))}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
     }
 }
@@ -616,12 +620,21 @@ private fun ArrowPicker(controller: DuelController, state: DuelState) {
         for (kind in ArrowKind.entries) {
             val wait = controller.cooldownLeftMs(kind)
             val selected = state.selected == kind
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.widthIn(min = 48.dp)) {
+            // The whole column is one choice for TalkBack: its name, "selected" and how long until it is ready
+            // (UI/UX audit 2026-12-13).
+            val name = stringResource(kindName(kind))
+            val waitLabel = if (wait > 0) stringResource(R.string.game_arrow_ready_in, ((wait + 999) / 1000).toInt()) else null
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .widthIn(min = 48.dp)
+                    .selectable(selected = selected, role = Role.RadioButton, onClick = { controller.select(kind) })
+                    .semantics { if (waitLabel != null) stateDescription = waitLabel },
+            ) {
                 Box(
                     Modifier.size(44.dp).clip(CircleShape)
                         .background(DuelColors.of(kind).copy(alpha = if (selected) 0.45f else 0.18f))
-                        .border(if (selected) 2.dp else 1.dp, if (selected) Color.White else Color.White.copy(alpha = 0.3f), CircleShape)
-                        .clickable { controller.select(kind) },
+                        .border(if (selected) 2.dp else 1.dp, if (selected) Color.White else Color.White.copy(alpha = 0.3f), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Canvas(Modifier.size(34.dp)) {
@@ -637,7 +650,7 @@ private fun ArrowPicker(controller: DuelController, state: DuelState) {
                         }
                     }
                 }
-                Text(stringResource(kindName(kind)), color = Color.White, fontSize = 10.sp)
+                Text(name, color = Color.White, fontSize = 12.sp, style = HudText)
             }
         }
     }
@@ -786,3 +799,6 @@ private fun resultDetail(state: DuelState, peerName: String): String? = when (st
     else stringResource(R.string.arrow_duel_by_health, state.myHp, state.peerHp)
     else -> null
 }
+
+/** HUD text over the moving 3D scene: a soft dark shadow keeps white text readable on bright sky or fire. */
+private val HudText = TextStyle(shadow = Shadow(color = Color.Black.copy(alpha = 0.7f), offset = Offset(0f, 1.5f), blurRadius = 4f))

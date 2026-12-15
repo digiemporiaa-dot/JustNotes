@@ -218,10 +218,12 @@ export function buildAdminApp(deps: AdminAppDeps): FastifyInstance {
         <td>${u.slot}</td><td><strong>${esc(u.username)}</strong></td>
         <td>${esc(u.status)}${u.mustChangePassword ? "<br><span class=muted>must change password</span>" : ""}</td>
         <td>${fmt(u.lastSeenAt)}</td><td>${sessions}</td><td>${locationCell(u.id)}</td>
-        <td>
-          <form class="inline" method="post" action="/admin/users/${u.id}/reset-password">${csrfField(csrf)}<button>Reset password</button></form>
-          <form class="inline" method="post" action="/admin/users/${u.id}/revoke-sessions">${csrfField(csrf)}<button>Revoke sessions</button></form>
-          <form class="inline" method="post" action="/admin/users/${u.id}/${toggle}">${csrfField(csrf)}<button class="danger">${toggle === "disable" ? "Disable" : "Enable"}</button></form>
+        <td class="actions">
+          <a class="button" href="/admin/users/${u.id}/confirm/reset-password">Reset password</a>
+          <a class="button" href="/admin/users/${u.id}/confirm/revoke-sessions">Revoke sessions</a>
+          ${toggle === "disable"
+            ? `<a class="button danger" href="/admin/users/${u.id}/confirm/disable">Disable</a>`
+            : `<form class="inline" method="post" action="/admin/users/${u.id}/enable">${csrfField(csrf)}<button>Enable</button></form>`}
         </td></tr>`;
     });
     const create = users.length < MAX_USERS
@@ -238,8 +240,8 @@ export function buildAdminApp(deps: AdminAppDeps): FastifyInstance {
           .join("")}</ul><p class="muted">Connections are permanent in this version. Users pair by scanning a QR code in the app.</p>`
       : `<p class="muted">No users are connected yet (they pair by scanning a QR code in the app).</p>`;
     return html(reply, page("Users", `<h1>Users</h1>${connectionLine}
-      <table><thead><tr><th>Slot</th><th>Username</th><th>Status</th><th>Last seen</th><th>Active sessions</th><th>Location</th><th>Actions</th></tr></thead>
-      <tbody>${rows.join("") || `<tr><td colspan="7" class="muted">No users yet.</td></tr>`}</tbody></table>${create}`, nav(request)));
+      <div class="table-wrap"><table><thead><tr><th>Slot</th><th>Username</th><th>Status</th><th>Last seen</th><th>Active sessions</th><th>Location</th><th>Actions</th></tr></thead>
+      <tbody>${rows.join("") || `<tr><td colspan="7" class="muted">No users yet.</td></tr>`}</tbody></table></div>${create}`, nav(request)));
   });
 
   // The latest shared point on a map, with the user's last LOCATION_HISTORY points (D-06). Opening this
@@ -317,6 +319,52 @@ export function buildAdminApp(deps: AdminAppDeps): FastifyInstance {
     async (request, reply) => {
       const { user, temporaryPassword } = await auth.createUser(request.body.username, actor(request));
       return showTemporaryPassword(request, reply, user.username, temporaryPassword, "User created");
+    },
+  );
+
+  // "Are you sure?" before an action that locks a person out or ends their sessions (UI/UX audit 2026-12-13). The
+  // panel runs no scripts, so this is a small page with the real form on it, not a pop-up.
+  const confirmActions = {
+    "reset-password": {
+      title: "Reset password",
+      text: "This makes a new temporary password, shown once, and signs this person out of every phone.",
+      button: "Reset password",
+      danger: false,
+    },
+    "revoke-sessions": {
+      title: "Revoke sessions",
+      text: "This signs this person out of every phone. They can sign in again with their password.",
+      button: "Revoke sessions",
+      danger: false,
+    },
+    disable: {
+      title: "Disable user",
+      text: "This signs this person out and blocks sign-in until you enable them again. Nothing is deleted.",
+      button: "Disable",
+      danger: true,
+    },
+  } as const;
+  app.get<{ Params: { id: string; action: keyof typeof confirmActions } }>(
+    "/admin/users/:id/confirm/:action",
+    {
+      preHandler: requireAdmin,
+      schema: {
+        params: {
+          type: "object",
+          required: ["id", "action"],
+          properties: { id: { type: "string", pattern: UUID }, action: { type: "string", enum: Object.keys(confirmActions) } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const user = await prisma.user.findUnique({ where: { id: request.params.id } });
+      if (!user) throw new AppError(404, "NOT_FOUND", "User not found.");
+      const a = confirmActions[request.params.action];
+      const csrf = ctxOf(request).session.csrfToken;
+      return html(reply, page(a.title, `<h1>${esc(a.title)}: ${esc(user.username)}?</h1>
+        <div class="card"><p>${esc(a.text)}</p>
+          <form class="inline" method="post" action="/admin/users/${user.id}/${request.params.action}">${csrfField(csrf)}<button class="${a.danger ? "danger" : "primary"}">${esc(a.button)}</button></form>
+          <a class="button" href="/admin/users">Cancel</a></div>`, nav(request)));
     },
   );
 
@@ -446,8 +494,8 @@ export function buildAdminApp(deps: AdminAppDeps): FastifyInstance {
       const last = events.at(-1);
       const more = events.length === 100 && last ? `<p><a href="/admin/audit?before=${last.id}">Older events</a></p>` : "";
       return html(reply, page("Audit log", `<h1>Audit log</h1><p class="muted">Read-only. Events cannot be edited or deleted here.</p>
-        <table><thead><tr><th>Time</th><th>Action</th><th>Actor</th><th>Target</th><th>IP (truncated)</th><th>Details</th></tr></thead>
-        <tbody>${rows.join("") || `<tr><td colspan="6" class="muted">No events.</td></tr>`}</tbody></table>${more}`, nav(request)));
+        <div class="table-wrap"><table><thead><tr><th>Time</th><th>Action</th><th>Actor</th><th>Target</th><th>IP (truncated)</th><th>Details</th></tr></thead>
+        <tbody>${rows.join("") || `<tr><td colspan="6" class="muted">No events.</td></tr>`}</tbody></table></div>${more}`, nav(request)));
     },
   );
 
