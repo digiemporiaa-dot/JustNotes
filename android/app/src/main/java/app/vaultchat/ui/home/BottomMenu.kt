@@ -39,8 +39,10 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -121,12 +123,17 @@ private fun Tab(icon: ImageVector, label: String, isSelected: Boolean, modifier:
     val interaction = remember { MutableInteractionSource() }
     val tint by animateColorAsState(if (isSelected) VaultGreen.Deepest else VaultGreen.Mint.copy(alpha = 0.72f), label = "tabIcon")
     val iconSize by animateDpAsState(if (isSelected) 28.dp else 24.dp, label = "tabIconSize")
+    val badgeDescription = stringResource(R.string.tab_badge_new, badge)
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .fillMaxHeight()
             .pressScale(interaction, 0.9f)
-            .semantics { selected = isSelected }
+            .semantics {
+                selected = isSelected
+                // TalkBack says "Chat, 3 new" instead of a loose number (UI/UX audit 2026-12-13).
+                if (badge > 0) stateDescription = badgeDescription
+            }
             .clickable(interactionSource = interaction, indication = null, role = Role.Tab, onClickLabel = label, onClick = onClick),
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -145,9 +152,10 @@ private fun Tab(icon: ImageVector, label: String, isSelected: Boolean, modifier:
             Text(
                 if (badge > 99) "99+" else badge.toString(),
                 color = Color.White,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier
+                    .clearAndSetSemantics {}
                     .align(Alignment.TopCenter)
                     .offset(x = 16.dp, y = 6.dp)
                     .clip(RoundedCornerShape(50))

@@ -228,6 +228,10 @@
     <string name="home_no_matches">No chats match.</string>
     <string name="home_tap_to_chat">Tap to chat</string>
     <string name="home_yesterday">Yesterday</string>
+    <plurals name="snap_streak_days">
+        <item quantity="one">%1$d day streak</item>
+        <item quantity="other">%1$d day streak</item>
+    </plurals>
     <plurals name="snap_sent_to">
         <item quantity="one">Snap sent</item>
         <item quantity="other">Snap sent to %1$d people</item>
@@ -434,6 +438,11 @@
     <string name="checklist_add">Add item</string>
     <string name="checklist_remove">Remove item</string>
     <string name="checklist_more">+%1$d more</string>
+    <string name="checklist_done">Done</string>
+    <string name="checklist_open">Not done</string>
+    <string name="tab_badge_new">%1$d new</string>
+    <string name="map_zoom_in">Zoom in</string>
+    <string name="map_zoom_out">Zoom out</string>
     <string name="call_output_title">Hear the call on</string>
     <string name="call_output_bluetooth">Bluetooth earbuds</string>
     <string name="call_output_wired">Wired headset</string>
@@ -468,6 +477,7 @@
     <string name="game_by_lives">Time is up. Lives left: you %1$d, them %2$d.</string>
     <string name="game_treat_empty">Empty draw: no Party, Date or Gift this time.</string>
     <string name="game_lives">%1$d lives left</string>
+    <string name="game_arrow_ready_in">ready in %1$d s</string>
     <string name="game_peer_left">%1$s left the game.</string>
     <string name="game_you_left">You left the game.</string>
     <string name="game_declined">%1$s said not now</string>

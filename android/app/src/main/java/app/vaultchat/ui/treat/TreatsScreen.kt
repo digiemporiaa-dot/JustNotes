@@ -74,6 +74,7 @@ import app.vaultchat.domain.treat.TreatKind
 import app.vaultchat.domain.treat.TreatRepository
 import app.vaultchat.domain.treat.TreatResult
 import app.vaultchat.domain.treat.TreatStatus
+import app.vaultchat.ui.components.AppIcons
 import app.vaultchat.ui.permissions.PermissionPreferences
 import app.vaultchat.ui.theme.Ref
 import kotlinx.coroutines.Dispatchers
@@ -290,7 +291,7 @@ private fun BucketCard(kind: TreatKind, counts: TreatCounts, selected: Boolean, 
             trackColor = color.copy(alpha = 0.2f),
             modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
         )
-        Text(stringResource(R.string.treat_done_label), color = Ref.OnSurfaceVariant, fontSize = 11.sp)
+        Text(stringResource(R.string.treat_done_label), color = Ref.OnSurfaceVariant, fontSize = 12.sp)
     }
 }
 
@@ -329,13 +330,13 @@ private fun TreatCard(
                 Text(status, color = if (treat.status == TreatStatus.DONE) color else Ref.OnSurfaceVariant, fontSize = 13.sp)
                 Text(
                     DateUtils.getRelativeTimeSpanString(treat.createdAtEpochMs, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString(),
-                    color = Ref.OnSurfaceVariant.copy(alpha = 0.7f),
-                    fontSize = 11.sp,
+                    color = Ref.OnSurfaceVariant,
+                    fontSize = 12.sp,
                 )
             }
             if (treat.status == TreatStatus.DONE) {
                 Box(Modifier.clip(RoundedCornerShape(50)).background(color).padding(horizontal = 10.dp, vertical = 4.dp)) {
-                    Text("✓", color = Color.White, fontWeight = FontWeight.Bold)
+                    Icon(AppIcons.Done, contentDescription = stringResource(R.string.treat_status_done), tint = Color.White, modifier = Modifier.size(18.dp))
                 }
             }
         }

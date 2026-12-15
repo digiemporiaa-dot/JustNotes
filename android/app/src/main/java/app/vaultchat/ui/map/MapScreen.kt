@@ -29,6 +29,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.Role
+import app.vaultchat.ui.theme.Sizes
 import app.vaultchat.ui.theme.panel
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -48,6 +49,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
@@ -105,6 +107,7 @@ import java.time.Instant
 import java.util.concurrent.TimeUnit
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.log2
@@ -400,6 +403,13 @@ private fun TileMap(
                     fit(pins)
                 })
             }
+            // Zoom without a pinch (UI/UX audit 2026-12-13; WCAG 2.5.7: a one-finger way for every drag).
+            RoundButton(Icons.Filled.Add, stringResource(R.string.map_zoom_in), light = true, onClick = {
+                zoom = (floor(zoom) + 1.0).coerceIn(MIN_ZOOM, MAX_ZOOM)
+            })
+            RoundButton(AppIcons.Remove, stringResource(R.string.map_zoom_out), light = true, onClick = {
+                zoom = (ceil(zoom) - 1.0).coerceIn(MIN_ZOOM, MAX_ZOOM)
+            })
             if (me != null) {
                 RoundButton(AppIcons.NearMe, stringResource(R.string.map_center_me), light = false, onClick = {
                     cx = me.x
@@ -423,14 +433,14 @@ private fun TileMap(
     }
 }
 
-/** A small white round button in a marker's name label. */
+/** A white round button in a marker's name label, 48 dp so a call is not started by a wrong tap (UI/UX audit). */
 @Composable
 private fun LabelAction(icon: ImageVector, description: String, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(40.dp)
+            .size(Sizes.touch)
             .pressScale(interaction, 0.86f)
             .clip(CircleShape)
             .background(Color.White)
@@ -487,7 +497,7 @@ private fun Marker(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(ago, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(ago, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     // Chat, voice call and video call with this person straight from the Map (owner, 2026-11-21).
                     if (onChat != null && onCall != null) {
                         Row(modifier = Modifier.padding(top = 8.dp, bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

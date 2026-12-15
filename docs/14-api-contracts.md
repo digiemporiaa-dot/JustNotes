@@ -305,6 +305,7 @@ Server-rendered pages; POST forms with CSRF token; session cookie. All require a
 | `POST /admin/logout` | | `admin.logout` |
 | `GET /admin/users` | List users | — |
 | `POST /admin/users` | Create user (only if < 2) → shows temporary password once | `admin.user_created` |
+| `GET /admin/users/{id}/confirm/{action}` | "Are you sure?" page for `reset-password`, `revoke-sessions`, `disable`; the action is its POST form | — |
 | `POST /admin/users/{id}/reset-password` | Temporary password shown once; sessions revoked | `admin.user_password_reset` |
 | `POST /admin/users/{id}/revoke-sessions` | | `admin.user_sessions_revoked` |
 | `POST /admin/users/{id}/disable` · `/enable` | | `admin.user_disabled` / `admin.user_enabled` |

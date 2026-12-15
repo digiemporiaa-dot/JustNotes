@@ -361,7 +361,7 @@ private fun NoteCard(note: NoteDto, onClick: () -> Unit, modifier: Modifier = Mo
                 Text(
                     relativeTime(note.updatedAt),
                     style = MaterialTheme.typography.labelSmall,
-                    color = colors.outline,
+                    color = colors.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                     maxLines = 1,
                 )
@@ -493,7 +493,7 @@ fun NoteEditorScreen(
                 modifier = Modifier.fillMaxWidth(),
                 decorationBox = { inner ->
                     Box {
-                        if (state.title.isEmpty() && state.mine) Text(stringResource(R.string.note_title_hint), style = titleStyle.copy(color = colors.outline))
+                        if (state.title.isEmpty() && state.mine) Text(stringResource(R.string.note_title_hint), style = titleStyle.copy(color = colors.onSurfaceVariant))
                         inner()
                     }
                 },
@@ -503,7 +503,7 @@ fun NoteEditorScreen(
                 Text(
                     stringResource(R.string.note_edited, relativeTime(at)),
                     style = MaterialTheme.typography.labelMedium,
-                    color = colors.outline,
+                    color = colors.onSurfaceVariant,
                 )
             }
             Spacer(Modifier.height(Spacing.lg))
@@ -520,7 +520,7 @@ fun NoteEditorScreen(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
                 decorationBox = { inner ->
                     Box {
-                        if (state.body.isEmpty() && state.mine) Text(stringResource(R.string.note_body_hint), style = bodyStyle.copy(color = colors.outline))
+                        if (state.body.isEmpty() && state.mine) Text(stringResource(R.string.note_body_hint), style = bodyStyle.copy(color = colors.onSurfaceVariant))
                         inner()
                     }
                 },
@@ -610,7 +610,7 @@ private fun LineRow(line: NoteLineDto, canRemove: Boolean, onRemove: () -> Unit)
                     Text(
                         if (line.mine) stringResource(R.string.note_line_you) else line.authorName,
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (line.mine) colors.outline else colors.primary,
+                        color = if (line.mine) colors.onSurfaceVariant else colors.primary,
                     )
                     Text(
                         line.body,
@@ -680,10 +680,12 @@ private fun ChecklistPreview(items: List<CheckItem>, mine: Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         for (item in items.take(6)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (item.done) "☑" else "☐",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (item.done) colors.primary else base,
+                // Vector boxes, not "☑ ☐" text, so they look the same on every phone (UI/UX audit 2026-12-13).
+                Icon(
+                    if (item.done) AppIcons.CheckBox else AppIcons.CheckBoxBlank,
+                    contentDescription = stringResource(if (item.done) R.string.checklist_done else R.string.checklist_open),
+                    tint = if (item.done) colors.primary else base,
+                    modifier = Modifier.size(18.dp),
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
@@ -691,14 +693,14 @@ private fun ChecklistPreview(items: List<CheckItem>, mine: Boolean) {
                     style = MaterialTheme.typography.bodyMedium.copy(
                         textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None,
                     ),
-                    color = if (item.done) colors.outline else base,
+                    color = if (item.done) colors.onSurfaceVariant else base,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
         if (items.size > 6) {
-            Text(stringResource(R.string.checklist_more, items.size - 6), style = MaterialTheme.typography.labelSmall, color = colors.outline)
+            Text(stringResource(R.string.checklist_more, items.size - 6), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
         }
     }
 }
@@ -726,7 +728,7 @@ private fun ChecklistEditor(items: List<CheckItem>, editable: Boolean, onChange:
                     colors = CheckboxDefaults.colors(checkedColor = colors.primary),
                 )
                 val style = MaterialTheme.typography.bodyLarge.copy(
-                    color = if (item.done) colors.outline else colors.onSurface,
+                    color = if (item.done) colors.onSurfaceVariant else colors.onSurface,
                     textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None,
                 )
                 BasicTextField(
@@ -752,7 +754,7 @@ private fun ChecklistEditor(items: List<CheckItem>, editable: Boolean, onChange:
                     modifier = Modifier.weight(1f).focusRequester(requesters[index]),
                     decorationBox = { inner ->
                         Box {
-                            if (item.text.isEmpty() && editable) Text(stringResource(R.string.checklist_item_hint), style = style.copy(color = colors.outline))
+                            if (item.text.isEmpty() && editable) Text(stringResource(R.string.checklist_item_hint), style = style.copy(color = colors.onSurfaceVariant))
                             inner()
                         }
                     },

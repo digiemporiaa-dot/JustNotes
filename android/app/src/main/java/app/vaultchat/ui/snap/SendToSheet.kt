@@ -54,8 +54,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -272,7 +275,7 @@ private fun GridCell(person: Connection, picked: Boolean, modifier: Modifier, on
         InitialsAvatar(person.peerUsername, size = 46.dp, avatar = person.peerAvatar)
         Column(modifier = Modifier.weight(1f).padding(start = 10.dp, end = 6.dp)) {
             Text(person.peerUsername, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("🔥 ${person.streak}", fontSize = 13.sp, maxLines = 1)
+            StreakText(person.streak)
         }
         TickCircle(picked)
     }
@@ -297,7 +300,7 @@ private fun PersonRow(person: Connection, picked: Boolean, onToggle: () -> Unit)
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).padding(horizontal = 14.dp),
             )
-            if (person.streak > 0) Text("🔥 ${person.streak}", fontSize = 13.sp, modifier = Modifier.padding(end = 10.dp))
+            if (person.streak > 0) StreakText(person.streak, Modifier.padding(end = 10.dp))
             TickCircle(picked)
         }
         HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
@@ -344,4 +347,11 @@ private fun SendBar(names: String, count: Int, bottomInset: Dp, onSend: () -> Un
             Icon(Icons.AutoMirrored.Filled.Send, contentDescription = label, tint = SnapStyle.Accent, modifier = Modifier.size(24.dp))
         }
     }
+}
+
+/** "🔥 12", read by TalkBack as "12 day streak" rather than "fire 12" (UI/UX audit 2026-12-13). */
+@Composable
+private fun StreakText(days: Int, modifier: Modifier = Modifier) {
+    val label = pluralStringResource(R.plurals.snap_streak_days, days, days)
+    Text("🔥 $days", fontSize = 13.sp, maxLines = 1, modifier = modifier.semantics { contentDescription = label })
 }

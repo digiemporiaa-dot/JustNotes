@@ -101,6 +101,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -127,6 +129,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -151,6 +154,7 @@ import app.vaultchat.platform.snap.SnapSaver
 import app.vaultchat.ui.components.AppIcons
 import app.vaultchat.ui.permissions.PermissionPreferences
 import app.vaultchat.ui.permissions.rememberPermissionRequest
+import app.vaultchat.ui.theme.Sizes
 import app.vaultchat.ui.theme.VaultGreen
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -341,8 +345,8 @@ fun SnapCameraScreen(
                         modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(12.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        ReviewTool("Aa", stringResource(R.string.snap_add_text)) { editing = SnapEditMode.TEXT }
-                        ReviewTool("✎", stringResource(R.string.snap_draw)) { editing = SnapEditMode.DRAW }
+                        ReviewTool(null, stringResource(R.string.snap_add_text)) { editing = SnapEditMode.TEXT }
+                        ReviewTool(Icons.Filled.Edit, stringResource(R.string.snap_draw)) { editing = SnapEditMode.DRAW }
                     }
                 }
                 if (taken != null && editing == null) {
@@ -1103,15 +1107,18 @@ private fun encodePhoto(upright: Bitmap, fromGallery: Boolean = false): Taken.Ph
 
 /** A round button over the photo before sending: "Aa" for text, the pen for drawing. */
 @Composable
-private fun ReviewTool(label: String, description: String, onClick: () -> Unit) {
+private fun ReviewTool(icon: ImageVector?, description: String, onClick: () -> Unit) {
+    // A vector icon (or "Aa" for text), read by TalkBack as [description] (UI/UX audit 2026-12-13).
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(46.dp)
+            .size(Sizes.touch)
             .cameraChip(CircleShape, on = false)
-            .clickable(role = Role.Button, onClickLabel = description, onClick = onClick),
+            .clickable(role = Role.Button, onClickLabel = description, onClick = onClick)
+            .semantics { contentDescription = description },
     ) {
-        Text(label, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        if (icon != null) Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+        else Text("Aa", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clearAndSetSemantics {})
     }
 }
 

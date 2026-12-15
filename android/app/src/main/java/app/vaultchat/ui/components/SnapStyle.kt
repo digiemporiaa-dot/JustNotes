@@ -13,8 +13,8 @@ object SnapStyle {
     /** Chats, the send bar and a ticked person. */
     val Accent = VaultGreen.Pine
 
-    /** A waiting snap. */
-    val Red = Color(0xFFF23C57)
+    /** A waiting snap and the red count on the Chat tab: deep enough that white text on it reads at 4.9:1 (UI/UX audit). */
+    val Red = Color(0xFFD32F45)
 
     /** The "connect" button in the header. */
     val Connect = VaultGreen.Sage
