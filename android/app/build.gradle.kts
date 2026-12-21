@@ -171,6 +171,9 @@ dependencies {
     // Location every ~15 minutes in the background (D-06 as changed by the owner, 2026-11-19).
     implementation(libs.androidx.work.runtime)
     implementation(libs.androidx.activity.compose)
+    // The chats lock (D-36, owner 2026-12-21): fingerprint or face, or the app's own passcode.
+    implementation(libs.androidx.biometric)
+    implementation(libs.androidx.fragment)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.navigation.compose)

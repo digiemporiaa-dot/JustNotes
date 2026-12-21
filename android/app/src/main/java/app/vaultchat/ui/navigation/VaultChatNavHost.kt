@@ -19,6 +19,8 @@ import app.vaultchat.AppContainer
 import android.app.Application
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
@@ -40,6 +42,7 @@ import app.vaultchat.ui.home.VaultBottomBar
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.vaultchat.domain.call.CallResult
 import app.vaultchat.platform.push.Push
+import app.vaultchat.ui.lock.ChatLockScreen
 import app.vaultchat.data.network.ApiResult
 import app.vaultchat.domain.connection.Connection
 import app.vaultchat.platform.call.TalkPlayer
@@ -221,6 +224,11 @@ private fun AnimatedContentTransitionScope<NavBackStackEntry>.tabExit(): ExitTra
     return tabOut(toLeft = to > from)
 }
 
+/** The screens behind the chats lock (D-36): the chats and all reached from them, not a call or a game in progress. */
+private val LockedRoutes = listOf(
+    "HomeRoute", "ChatRoute", "MapRoute", "InboxRoute", "ShowQrRoute", "ScanQrRoute", "SnapCameraRoute", "SnapViewerRoute", "TreatsRoute",
+)
+
 /** Opens a tab straight above Chat, so Back (or the Chat tab) always returns to the chat list. */
 private fun NavHostController.openTab(route: Any) {
     navigate(route) {
@@ -285,6 +293,15 @@ fun VaultChatNavHost(container: AppContainer) {
     val inChats = backStack?.destination?.route?.let { r ->
         listOf("HomeRoute", "ChatRoute", "MapRoute", "InboxRoute", "ShowQrRoute", "ScanQrRoute", "SnapViewerRoute", "GameRoute", "TreatsRoute").any { r.contains(it) }
     } == true
+    // The chats lock (D-36, owner 2026-12-21): every chat screen (and the Map, camera and snaps reached from them) is shut
+    // until the fingerprint, face or passcode opens it; it shuts again on the notes and whenever the app leaves the screen.
+    val chatsUnlocked by container.chatLock.unlocked.collectAsStateWithLifecycle()
+    val inLockedArea = backStack?.destination?.route?.let { r -> LockedRoutes.any { r.contains(it) } } == true
+    val chatsLocked = inLockedArea && !chatsUnlocked
+    val chatsOpen = !chatsLocked
+    LaunchedEffect(onNotes) { if (onNotes) container.chatLock.lock() }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { container.chatLock.onAppStopped(System.currentTimeMillis()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { container.chatLock.onAppStarted(System.currentTimeMillis()) }
     FaceDownWatcher(enabled = inChats) {
         if (!navController.popBackStack<NotesRoute>(inclusive = false)) navController.replaceAll(NotesRoute)
     }
@@ -326,7 +343,7 @@ fun VaultChatNavHost(container: AppContainer) {
     }
     // A game invite (D-33, Arrow Duel or Jet Duel): asked on the chat screens only, never over the notes, a call or a game.
     val onGameScreen = backStack?.destination?.route?.contains("GameRoute") == true
-    GameInviteWatcher(container.gameApi, container.realtime, enabled = inChats && !onGameScreen && !locationBlocked) { game ->
+    GameInviteWatcher(container.gameApi, container.realtime, enabled = inChats && !chatsLocked && !onGameScreen && !locationBlocked) { game ->
         navController.navigate(GameRoute(game.connectionId, game.peerUsername, invite = false, accept = true, kind = game.kind.wire))
     }
     // Stop keeping the screen awake once the call screen is gone. Not before it was shown: a call opened
@@ -382,6 +399,11 @@ fun VaultChatNavHost(container: AppContainer) {
         popExitTransition = { slideOutHorizontally(PushSpring) { it } },
     ) {
         composable<LoginRoute> {
+            // Signed out: the chats passcode of this phone is forgotten; the next sign-in chooses one again (D-36).
+            LaunchedEffect(Unit) {
+                container.chatLock.lock()
+                container.passcodeLock.clear()
+            }
             val viewModel: LoginViewModel = viewModel(
                 factory = viewModelFactory { initializer { LoginViewModel(container.authRepository, container.apiClient) { container.temporaryPassword = it } } },
             )
@@ -447,6 +469,8 @@ fun VaultChatNavHost(container: AppContainer) {
             popEnterTransition = { tabEnter() },
             popExitTransition = { tabExit() },
         ) {
+            // Shut while the chats are locked (D-36): nothing of a chat is built (or marked seen) under the lock.
+            if (!chatsOpen) return@composable
             val viewModel: HomeViewModel = viewModel(
                 factory = viewModelFactory { initializer { HomeViewModel(container.authRepository, container.connectionRepository, container.realtime) } },
             )
@@ -463,6 +487,8 @@ fun VaultChatNavHost(container: AppContainer) {
             )
         }
         composable<ChatRoute> { entry ->
+            // Shut while the chats are locked (D-36): nothing of a chat is built (or marked seen) under the lock.
+            if (!chatsOpen) return@composable
             val route = entry.toRoute<ChatRoute>()
             val me = container.authRepository.currentUser()
             if (me == null) {
@@ -527,6 +553,8 @@ fun VaultChatNavHost(container: AppContainer) {
             )
         }
         composable<TreatsRoute> { entry ->
+            // Shut while the chats are locked (D-36): nothing of a chat is built (or marked seen) under the lock.
+            if (!chatsOpen) return@composable
             val route = entry.toRoute<TreatsRoute>()
             val viewModel: TreatsViewModel = viewModel(
                 factory = viewModelFactory { initializer { TreatsViewModel(container.treatApi, container.realtime, route.connectionId) } },
@@ -625,6 +653,8 @@ fun VaultChatNavHost(container: AppContainer) {
             popEnterTransition = { tabEnter() },
             popExitTransition = { tabExit() ?: fadeOut(tween(Motion.MEDIUM)) },
         ) {
+            // Shut while the chats are locked (D-36): nothing of a chat is built (or marked seen) under the lock.
+            if (!chatsOpen) return@composable
             MapScreen(
                 api = container.locationApi,
                 // A person's marker opens their chat or calls them (owner, 2026-11-21).
@@ -647,6 +677,8 @@ fun VaultChatNavHost(container: AppContainer) {
             popEnterTransition = { tabEnter() },
             popExitTransition = { tabExit() ?: sinkOut() },
         ) { entry ->
+            // Shut while the chats are locked (D-36): nothing of a chat is built (or marked seen) under the lock.
+            if (!chatsOpen) return@composable
             SnapCameraScreen(
                 preselect = entry.toRoute<SnapCameraRoute>().preselect,
                 repo = container.snapRepository,
@@ -659,6 +691,8 @@ fun VaultChatNavHost(container: AppContainer) {
             enterTransition = { riseIn() },
             popExitTransition = { sinkOut() },
         ) { entry ->
+            // Shut while the chats are locked (D-36): nothing of a chat is built (or marked seen) under the lock.
+            if (!chatsOpen) return@composable
             val route = entry.toRoute<SnapViewerRoute>()
             SnapViewerScreen(
                 repo = container.snapRepository,
@@ -667,6 +701,8 @@ fun VaultChatNavHost(container: AppContainer) {
             )
         }
         composable<InboxRoute> {
+            // Shut while the chats are locked (D-36): nothing of a chat is built (or marked seen) under the lock.
+            if (!chatsOpen) return@composable
             val viewModel: InboxViewModel = viewModel(
                 factory = viewModelFactory { initializer { InboxViewModel(container.connectionRepository, container.realtime) } },
             )
@@ -679,6 +715,8 @@ fun VaultChatNavHost(container: AppContainer) {
             )
         }
         composable<ShowQrRoute> {
+            // Shut while the chats are locked (D-36): nothing of a chat is built (or marked seen) under the lock.
+            if (!chatsOpen) return@composable
             val viewModel: ShowQrViewModel = viewModel(
                 factory = viewModelFactory { initializer { ShowQrViewModel(container.connectionRepository, container.realtime) } },
             )
@@ -690,6 +728,8 @@ fun VaultChatNavHost(container: AppContainer) {
             )
         }
         composable<ScanQrRoute> {
+            // Shut while the chats are locked (D-36): nothing of a chat is built (or marked seen) under the lock.
+            if (!chatsOpen) return@composable
             val viewModel: ScanQrViewModel = viewModel(
                 factory = viewModelFactory { initializer { ScanQrViewModel(container.connectionRepository, container.realtime) } },
             )
@@ -714,7 +754,7 @@ fun VaultChatNavHost(container: AppContainer) {
     var shownTab by remember { mutableStateOf(BottomTab.CHAT) }
     LaunchedEffect(tab) { if (tab != null) shownTab = tab }
     AnimatedVisibility(
-        visible = tab != null && !locationBlocked,
+        visible = tab != null && !locationBlocked && !chatsLocked,
         enter = fadeIn(tween(Motion.MEDIUM)) + slideInVertically(tween(Motion.MEDIUM)) { it / 2 },
         exit = fadeOut(tween(Motion.FAST)) + slideOutVertically(tween(Motion.FAST)) { it / 2 },
         modifier = Modifier.align(Alignment.BottomCenter),
@@ -727,6 +767,26 @@ fun VaultChatNavHost(container: AppContainer) {
             chatBadge = chatBadge,
             modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
         )
+    }
+    if (chatsLocked) {
+        val me = container.authRepository.currentUser()
+        if (me != null) {
+            ChatLockScreen(
+                userId = me.id,
+                passcode = container.passcodeLock,
+                session = container.chatLock,
+                onBack = { if (!navController.popBackStack<NotesRoute>(inclusive = false)) navController.replaceAll(NotesRoute) },
+                // Forgotten: sign out; signing in again with the account password lets them choose a new one.
+                onForgot = {
+                    scope.launch {
+                        container.passcodeLock.clear()
+                        Push.forgetOnDevice()
+                        container.authRepository.logout()
+                        navController.replaceAll(LoginRoute)
+                    }
+                },
+            )
+        }
     }
     // A minimised call: a small floating picture over whatever screen is shown; tap it to go back.
     val activeCall by container.activeCall.collectAsStateWithLifecycle()

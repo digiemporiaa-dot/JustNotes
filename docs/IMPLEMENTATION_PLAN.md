@@ -706,6 +706,24 @@ the deployed system.
   go after the timer or at most 24 h.
 - Status: **needs a backend redeploy; the app text changes in the next APK.**
 
+## Chats lock: fingerprint, face or passcode (owner 2026-12-21, D-36)
+
+- **What:** the chats (and the Map, camera, snaps, inbox, QR pairing and buckets reached from them) open only after the
+  fingerprint or face (`androidx.biometric` 1.1.0, `BIOMETRIC_WEAK`) or the user's own 4–6 digit passcode, chosen the
+  first time on each phone. Asked every time from the notes and after the app leaves the screen; a quick return from
+  the app's own photo picker or settings pages (3 min) does not ask. Calls and games in progress are not interrupted.
+  Phones without a screen lock: chats stay shut with a "Set a screen lock first" screen and a button to the settings.
+- **How:** `domain/lock/PasscodeLock.kt` (salted keyed hash, wrong tries, waits of 30 s doubling to 15 min after 5
+  wrong), `domain/lock/ChatLockSession.kt` (open/shut in memory), `platform/lock/` (HMAC-SHA256 under a non-exportable
+  Android Keystore key, SharedPreferences), `ui/lock/ChatLockScreen.kt` (choose, confirm, unlock, number pad, forgot →
+  sign out), `VaultChatNavHost` (the chat screens build nothing while shut, so nothing is marked seen under the lock;
+  lock on the notes, on `ON_STOP`, on sign-out). `MainActivity` is now a `FragmentActivity` (BiometricPrompt needs it).
+  No server change; the passcode never leaves the phone.
+- **Checked:** `ChatLockTest` (5 tests: valid lengths, right/wrong passcode and other users, waits and their growth,
+  a busy key store not counted, fingerprint forgives, lock on leaving and the 3-minute return window) passes locally on
+  a plain JVM. CI builds the app. **Not yet tried on the phones** (fingerprint, face and the settings return).
+- Status: **app only, in the next APK; no backend redeploy.**
+
 ## Next task
 
 1. **Owner: first two-phone test** following `docs/PHONE_TEST_GUIDE.md` (no Firebase needed for it);
