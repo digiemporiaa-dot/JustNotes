@@ -6,17 +6,18 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.view.WindowManager
-import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import app.vaultchat.ui.navigation.VaultChatNavHost
 import app.vaultchat.platform.push.Push
 import app.vaultchat.ui.theme.VaultChatTheme
 import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity() {
+/** A FragmentActivity (a ComponentActivity) because the chats lock's BiometricPrompt needs one (D-36). */
+class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // The app is always light (owner 2026-11-22), so the status and navigation bars always use dark icons.

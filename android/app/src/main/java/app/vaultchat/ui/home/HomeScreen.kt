@@ -313,6 +313,7 @@ private fun AskBatteryExemptionOnce() {
         val ask = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
         // Phones without the dialog are left alone: the setting stays reachable in Android's battery settings.
         try {
+            (context.applicationContext as VaultChatApplication).container.chatLock.expectReturn()
             context.startActivity(ask)
         } catch (_: ActivityNotFoundException) {
         }
@@ -350,6 +351,7 @@ private fun AskFullScreenCallsOnce() {
     if (!show) return
     fun open(action: String) {
         try {
+            (context.applicationContext as VaultChatApplication).container.chatLock.expectReturn()
             context.startActivity(Intent(action, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: ActivityNotFoundException) {
             // The phone has no such page; the setting stays reachable in Android's app settings.

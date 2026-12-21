@@ -528,4 +528,31 @@
     <string name="game_arrow_axe">Axe</string>
     <string name="game_arrow_bomb">Bomb</string>
     <string name="game_life_lost">−1 life</string>
+    <!-- The chats lock (D-36, owner 2026-12-21). -->
+    <string name="chat_lock_title">Chats are locked</string>
+    <string name="chat_lock_enter">Enter your chats passcode</string>
+    <string name="chat_lock_use_biometric">Use fingerprint or face</string>
+    <string name="chat_lock_prompt_title">Unlock chats</string>
+    <string name="chat_lock_prompt_use_passcode">Use passcode</string>
+    <string name="chat_lock_wrong">Wrong passcode</string>
+    <plurals name="chat_lock_tries_left">
+        <item quantity="one">Wrong passcode. %1$d more try before a wait.</item>
+        <item quantity="other">Wrong passcode. %1$d more tries before a wait.</item>
+    </plurals>
+    <string name="chat_lock_wait">Too many wrong tries. Try again in %1$s.</string>
+    <string name="chat_lock_failed">Couldn\'t check it just now. Try again.</string>
+    <string name="chat_lock_forgot">Forgot passcode?</string>
+    <string name="chat_lock_forgot_title">Forgot your passcode?</string>
+    <string name="chat_lock_forgot_body">Sign out, then sign in again with your account password and choose a new passcode. Your chats stay as they are.</string>
+    <string name="chat_lock_forgot_confirm">Sign out</string>
+    <string name="chat_lock_back">Back to notes</string>
+    <string name="chat_lock_setup_title">Set a passcode for your chats</string>
+    <string name="chat_lock_setup_body">4 to 6 digits. You\'ll enter it, or use your fingerprint or face, every time you open the chats.</string>
+    <string name="chat_lock_setup_again">Enter the same passcode again</string>
+    <string name="chat_lock_setup_mismatch">They didn\'t match. Choose your passcode again.</string>
+    <string name="chat_lock_next">Next</string>
+    <string name="chat_lock_delete">Delete last digit</string>
+    <string name="chat_lock_no_screen_lock_title">Set a screen lock first</string>
+    <string name="chat_lock_no_screen_lock_body">Your chats open only on a phone with a screen lock (PIN, pattern, password or fingerprint). Set one in your phone\'s settings, then come back.</string>
+    <string name="chat_lock_open_settings">Open settings</string>
 </resources>

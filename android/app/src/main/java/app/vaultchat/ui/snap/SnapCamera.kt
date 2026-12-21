@@ -328,7 +328,11 @@ fun SnapCameraScreen(
                         onVideo = { taken = it },
                         onWantAudio = { if (mic.status != PermissionStatus.Granted) mic.request() },
                         onGallery = {
-                            if (!preparing) gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                            if (!preparing) {
+                                // The photo picker is another screen: coming back from it does not lock the chats (D-36).
+                                (context.applicationContext as app.vaultchat.VaultChatApplication).container.chatLock.expectReturn()
+                                gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                            }
                         },
                     )
                     else -> taken?.let { ReviewView(it) }

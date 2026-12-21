@@ -56,6 +56,9 @@ decisions there are either recorded as decided or still open; never decide an op
 - The app is called **Just Notes** and opens on the user's own notes (D-31, owner 2026-11-23); the chats, Map and camera
   are reached only by tapping the "Just Notes" title. Notes are shown to the writer and the people they are connected with (owner
   2026-11-23), who can only add lines; do not widen that (other users, the administrator, editing others' text) without the owner.
+- The chats lock (D-36, owner 2026-12-21): the chats and every screen reached from them open only after the fingerprint,
+  face or the user's own 4–6 digit passcode, every time, always on, and not at all on a phone without a screen lock. The
+  passcode stays on the phone (keyed hash). Do not weaken it, add an off switch or send the passcode anywhere without the owner.
 - Do not claim end-to-end encryption, guaranteed screenshot prevention, or guaranteed deletion. (Chats set
   `FLAG_SECURE` per D-23, which stops ordinary screenshots and recordings, not another camera or a rooted phone.)
 - Do not claim the VPS supports N simultaneous calls or 1080p without real-device test results.

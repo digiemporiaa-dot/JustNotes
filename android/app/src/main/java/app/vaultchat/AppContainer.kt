@@ -124,6 +124,14 @@ class AppContainer(context: Context) {
 
     val permissionPreferences = PermissionPreferences(appContext)
 
+    /** The chats lock (D-36, owner 2026-12-21): the passcode kept on this phone, and whether the chats are open now. */
+    val passcodeLock = app.vaultchat.domain.lock.PasscodeLock(
+        app.vaultchat.platform.lock.PrefsPasscodeStore(appContext),
+        app.vaultchat.platform.lock.KeystorePasscodeHasher(),
+        System::currentTimeMillis,
+    ) { n -> ByteArray(n).also { java.security.SecureRandom().nextBytes(it) } }
+    val chatLock = app.vaultchat.domain.lock.ChatLockSession()
+
     /** Android's call framework for calls; null unless the build enables it (docs/08-calling.md §10). */
     val systemCalls: SystemCalls? = if (BuildConfig.SYSTEM_CALLS) TelecomSystemCalls(appContext) else null
 }
