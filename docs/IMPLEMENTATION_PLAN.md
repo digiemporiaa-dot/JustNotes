@@ -723,6 +723,11 @@ the deployed system.
   a busy key store not counted, fingerprint forgives, lock on leaving and the 3-minute return window) passes locally on
   a plain JVM. CI builds the app. **Not yet tried on the phones** (fingerprint, face and the settings return).
 - Status: **app only, in the next APK; no backend redeploy.**
+- Also in this change: CI's `npm audit --audit-level=high` began failing on 2026-12-21 on new advisories in
+  transitive backend packages (minimatch GHSA-3924-r96c-gp9w, semver GHSA-rfgr-cjwv-66j6, vite GHSA-p4f5-76q4-ffq7;
+  vite and minimatch are build/test tools). `npm audit fix` updated only `backend/package-lock.json` (minimatch 11.0.20,
+  semver 7.8.6, vite 8.4.5); 0 vulnerabilities, typecheck, lint and 184 backend tests pass locally against PostgreSQL 16.
+  Takes effect at the next backend deploy; not urgent for the server (semver is the only one it runs).
 
 ## Next task
 
