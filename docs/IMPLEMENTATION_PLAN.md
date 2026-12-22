@@ -750,6 +750,8 @@ the deployed system.
   one library that could not be downloaded here (LiveKit's `audioswitch`, from jitpack.io). CI builds with the real one.
 - **Not seen yet:** the screens around the 3D body (cards, sheets, alarm screen).
 - **Not checked on a phone:** alarm sound and full screen (some makers' battery savers delay alarms), smoothness, heat.
+- Also in this change: `mysql2` (pulled in by the Prisma command-line tool; this project uses PostgreSQL only) is overridden to
+  3.27.0 for GHSA-f763-mv98-7rv9, which failed CI's `npm audit`; Prisma 7.10.1 pins 3.24.4. 0 vulnerabilities afterwards.
 - Status: **needs a backend redeploy (runs the migration) and a new APK.** An app newer than the server loses nothing: its
   changes wait on the phone.
 
