@@ -1,6 +1,7 @@
 package app.vaultchat.data.wellness
 
 import app.vaultchat.data.network.ApiResult
+import app.vaultchat.domain.wellness.ClockAlarm
 import app.vaultchat.domain.wellness.DoseStatus
 import app.vaultchat.domain.wellness.Medicine
 import app.vaultchat.domain.wellness.OwnWellness
@@ -53,6 +54,9 @@ class WellnessRepository(
 
     /** The server has answered about reminders since the app started. */
     private var known = false
+
+    /** It also knows clock alarms (D-38). */
+    private var knowsAlarms = false
     private var saved: SavedWellness? = store.load()
     private val _state = MutableStateFlow(WellnessState(own = current()?.own ?: OwnWellness()))
     val state: StateFlow<WellnessState> = _state.asStateFlow()
@@ -102,6 +106,13 @@ class WellnessRepository(
 
     fun removeMedicine(id: String) = apply(WellnessChange(WellnessChange.Kind.REMOVE_MEDICINE, id = id))
 
+    fun saveAlarm(alarm: ClockAlarm) {
+        val a = alarm.copy(id = alarm.id.ifEmpty { UUID.randomUUID().toString() }, label = alarm.label.trim().take(ClockAlarm.LABEL_MAX))
+        apply(WellnessChange(WellnessChange.Kind.ALARM, id = a.id, alarm = a))
+    }
+
+    fun removeAlarm(id: String) = apply(WellnessChange(WellnessChange.Kind.REMOVE_ALARM, id = id))
+
     fun setDoses(medicineIds: List<String>, day: LocalDate, minute: Int, status: DoseStatus?) {
         if (medicineIds.isEmpty()) return
         apply(*medicineIds.map { WellnessChange(WellnessChange.Kind.DOSE, id = it, day = day.toString(), minute = minute, status = status) }.toTypedArray())
@@ -113,13 +124,18 @@ class WellnessRepository(
         // The state follows whoever is signed in now.
         update { it }
         // A server from before these reminders answers "not found" to everything: nothing may be dropped for that.
-        if (!known && synchronized(lock) { current()?.waiting.orEmpty() }.isNotEmpty() && remote.load(today().toString()) !is ApiResult.Ok) {
-            _state.value = _state.value.copy(offline = true)
-            return@withLock
+        val waiting = synchronized(lock) { current()?.waiting.orEmpty() }
+        if (waiting.isNotEmpty() && (!known || (!knowsAlarms && waiting.any { it.aboutAlarm }))) {
+            val r = remote.load(today().toString())
+            if (r !is ApiResult.Ok) {
+                _state.value = _state.value.copy(offline = true)
+                return@withLock
+            }
+            knowsAlarms = r.value.people.any { it.alarms != null }
         }
         known = true
         while (true) {
-            val next = synchronized(lock) { current()?.waiting?.firstOrNull() } ?: break
+            val next = synchronized(lock) { current()?.waiting?.firstOrNull { knowsAlarms || !it.aboutAlarm } } ?: break
             val r = remote.send(next)
             // A change the server refuses (removed meanwhile, too old) would block the rest for ever: it is dropped.
             val refused = r is ApiResult.HttpError && r.status in 400..499 && r.status !in RETRY
@@ -128,18 +144,20 @@ class WellnessRepository(
                 return@withLock
             }
             if (userId() != me) return@withLock
-            update { s -> if (s.waiting.firstOrNull() == next) s.copy(waiting = s.waiting.drop(1)) else s }
+            update { s -> s.copy(waiting = s.waiting - next) }
         }
         val day = today().toString()
         when (val r = remote.load(day)) {
             is ApiResult.Ok -> {
                 if (userId() != me) return@withLock
-                val mine = r.value.people.firstOrNull { it.mine }?.toOwn(day)
+                val row = r.value.people.firstOrNull { it.mine }
+                val mine = row?.toOwn(day)
+                knowsAlarms = row?.alarms != null
                 // Changes made while it was read are not in it yet: put them on top.
                 if (mine != null) {
                     update { s ->
                         val older = s.own.copy(drinks = s.own.drinks.filter { it.day != day }, doses = s.own.doses.filter { it.day != day })
-                        val merged = mine.copy(drinks = older.drinks + mine.drinks, doses = older.doses + mine.doses)
+                        val merged = mine.copy(drinks = older.drinks + mine.drinks, doses = older.doses + mine.doses, alarms = if (knowsAlarms) mine.alarms else older.alarms)
                         s.copy(own = s.waiting.fold(merged) { w, c -> c.applyTo(w) }.recent())
                     }
                 }

@@ -755,6 +755,23 @@ the deployed system.
 - Status: **needs a backend redeploy (runs the migration) and a new APK.** An app newer than the server loses nothing: its
   changes wait on the phone.
 
+## Clock alarms with a sunrise valley (owner 2026-12-22, D-38)
+
+- **Backend:** migration `20261222120000_clock_alarms`, `/wellness/alarms/{id}`, `alarms` in `GET /wellness` (docs/14 §15). One more
+  test in `test/wellness.integration.test.ts`; whole suite 190 tests pass locally against PostgreSQL 16, with typecheck and lint.
+- **App:** `domain/wellness/Clock.kt` (when alarms ring, counting shakes, sums), `platform/clock` (`setAlarmClock`; a
+  `mediaPlayback` foreground service plays the sound on the alarm volume, rising, then vibrates; a full-screen activity over
+  the lock screen), `ui/wellness/ClockScreen.kt` (the module) and `ClockAlarmScreen.kt` (ringing). Changes wait on the phone
+  for a server that knows alarms. "Try it now" in an alarm's settings rings it at once.
+- **3D valley:** `ui/wellness/nature3d`, made in code (no model or picture files), OpenGL ES 3.0: lake with a mirror picture,
+  mountains, about 460 pines, meadow and flowers in the wind, birds, mist, fireflies, sun rays; one number takes it from
+  night to day. `ui/wellness/GlSurface.kt` now holds the OpenGL code shared with the 3D body.
+- **Sound:** `res/raw/morning.ogg` (48 s, loops), synthesised by `scripts/make-morning-sound.py`; no recordings.
+- **Checked:** `ClockTest` (4), `ValleySceneTest` (3), one more in `WellnessRepositoryTest`; the scene was rendered in headless Chromium.
+  Built locally (Android SDK 35, with the stand-in for `audioswitch` as in D-37): `assembleDebug`, `lintDebug`, all 187 unit tests pass.
+- **Not checked on a phone:** how it sounds, shaking, full screen on a locked phone, smoothness, the screens' look.
+- Status: **needs a backend redeploy (runs the migration) and a new APK.**
+
 ## Next task
 
 1. **Owner: first two-phone test** following `docs/PHONE_TEST_GUIDE.md` (no Firebase needed for it);

@@ -44,7 +44,9 @@ import app.vaultchat.domain.call.CallResult
 import app.vaultchat.platform.push.Push
 import app.vaultchat.ui.lock.ChatLockScreen
 import app.vaultchat.domain.realtime.RealtimeSignal
+import app.vaultchat.platform.clock.ClockAlarms
 import app.vaultchat.platform.reminder.Reminders
+import app.vaultchat.ui.wellness.ClockScreen
 import app.vaultchat.ui.wellness.MedicineScreen
 import app.vaultchat.ui.wellness.WaterScreen
 import app.vaultchat.ui.wellness.WellnessCards
@@ -139,6 +141,10 @@ data object WaterRoute
 
 @Serializable
 data object MedicineRoute
+
+/** The clock alarms (D-38). */
+@Serializable
+data object ClockRoute
 
 @Serializable
 data class ChangePasswordRoute(val forced: Boolean)
@@ -236,7 +242,7 @@ private fun AnimatedContentTransitionScope<NavBackStackEntry>.tabExit(): ExitTra
 }
 
 /** The screens before the chats lock: the notes and the water and medicine reminders. */
-private val NotesRoutes = listOf("NotesRoute", "NoteEditorRoute", "WaterRoute", "MedicineRoute")
+private val NotesRoutes = listOf("NotesRoute", "NoteEditorRoute", "WaterRoute", "MedicineRoute", "ClockRoute")
 
 /** The screens behind the chats lock (D-36): the chats and all reached from them, not a call or a game in progress. */
 private val LockedRoutes = listOf(
@@ -396,7 +402,12 @@ fun VaultChatNavHost(container: AppContainer) {
         val screen = pendingReminder ?: return@LaunchedEffect
         if (!signedIn || onCallScreen) return@LaunchedEffect
         container.pendingReminder.value = null
-        navController.navigate(if (screen == Reminders.SCREEN_WATER) WaterRoute else MedicineRoute) {
+        val route: Any = when (screen) {
+            Reminders.SCREEN_WATER -> WaterRoute
+            ClockAlarms.SCREEN -> ClockRoute
+            else -> MedicineRoute
+        }
+        navController.navigate(route) {
             popUpTo(NotesRoute)
             launchSingleTop = true
         }
@@ -440,6 +451,7 @@ fun VaultChatNavHost(container: AppContainer) {
                 container.passcodeLock.clear()
                 container.wellness.clear()
                 container.reminders.stopAll()
+                container.clock.stopAll()
             }
             val viewModel: LoginViewModel = viewModel(
                 factory = viewModelFactory { initializer { LoginViewModel(container.authRepository, container.apiClient) { container.temporaryPassword = it } } },
@@ -489,6 +501,7 @@ fun VaultChatNavHost(container: AppContainer) {
                         wellness.own,
                         onWater = { navController.navigate(WaterRoute) { launchSingleTop = true } },
                         onMedicine = { navController.navigate(MedicineRoute) { launchSingleTop = true } },
+                        onClock = { navController.navigate(ClockRoute) { launchSingleTop = true } },
                         modifier = modifier,
                     )
                 },
@@ -496,6 +509,7 @@ fun VaultChatNavHost(container: AppContainer) {
             )
         }
         composable<WaterRoute> { WaterScreen(container.wellness, onBack = { navController.popBackStack() }) }
+        composable<ClockRoute> { ClockScreen(container.wellness, container.clock, onBack = { navController.popBackStack() }) }
         composable<MedicineRoute> { MedicineScreen(container.wellness, onBack = { navController.popBackStack() }) }
         composable<NoteEditorRoute> { entry ->
             val route = entry.toRoute<NoteEditorRoute>()

@@ -80,6 +80,8 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         Push.appInFront = true
+        // A ringing clock alarm (D-38) comes first: without notifications this is the only way to its screen.
+        (application as VaultChatApplication).container.clock.let { if (it.ringing.value != null) runCatching { startActivity(it.screen()) } }
     }
 
     override fun onStop() {

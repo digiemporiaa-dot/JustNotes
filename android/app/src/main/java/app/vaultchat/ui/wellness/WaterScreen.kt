@@ -105,7 +105,7 @@ fun WaterScreen(repository: WellnessRepository, onBack: () -> Unit) {
             Spacer(Modifier.width(Spacing.sm))
             Text(stringResource(R.string.water_drink))
         }
-        if (plan.enabled) ReminderPermissions(medicine = false)
+        if (plan.enabled) ReminderPermissions(fullScreen = false)
         val next = ReminderTimes.nextWater(state.own, now)
         Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainer, onClick = { editing = true }) {
             Row(Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) {

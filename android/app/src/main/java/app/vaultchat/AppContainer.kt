@@ -130,7 +130,16 @@ class AppContainer(context: Context) {
         userId = { authRepository.currentUser()?.id },
     )
     val reminders = app.vaultchat.platform.reminder.Reminders(appContext, wellness, inCall = { activeCall.value != null })
-        .also { wellness.onOwnChanged = it::schedule }
+
+    /** Rings the clock alarms (D-38). */
+    val clock = app.vaultchat.platform.clock.ClockAlarms(appContext, wellness, inCall = { activeCall.value != null })
+
+    init {
+        wellness.onOwnChanged = {
+            reminders.schedule()
+            clock.schedule()
+        }
+    }
 
     /** The reminder screen a tapped notification asked for ([app.vaultchat.platform.reminder.Reminders.EXTRA_SCREEN]). */
     val pendingReminder = MutableStateFlow<String?>(null)

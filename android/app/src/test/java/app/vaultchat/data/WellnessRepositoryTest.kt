@@ -1,6 +1,7 @@
 package app.vaultchat.data
 
 import app.vaultchat.data.network.ApiResult
+import app.vaultchat.data.wellness.AlarmDto
 import app.vaultchat.data.wellness.DrinkDto
 import app.vaultchat.data.wellness.MedicineDto
 import app.vaultchat.data.wellness.PersonWellnessDto
@@ -10,6 +11,7 @@ import app.vaultchat.data.wellness.WellnessDto
 import app.vaultchat.data.wellness.WellnessRemote
 import app.vaultchat.data.wellness.WellnessRepository
 import app.vaultchat.data.wellness.WellnessStore
+import app.vaultchat.domain.wellness.ClockAlarm
 import app.vaultchat.domain.wellness.DoseStatus
 import app.vaultchat.domain.wellness.OwnWellness
 import app.vaultchat.domain.wellness.WaterPlan
@@ -31,6 +33,7 @@ class WellnessRepositoryTest {
     private class FakeServer : WellnessRemote {
         var up = true
         var old = false
+        var knowsAlarms = true
         var own = OwnWellness()
         var refuse: (WellnessChange) -> Boolean = { false }
         val got = mutableListOf<WellnessChange.Kind>()
@@ -40,11 +43,12 @@ class WellnessRepositoryTest {
             val p = own.plan
             val meds = own.medicines.map { m -> MedicineDto(m.id, m.name, m.dose, m.times, own.doses.filter { it.medicineId == m.id && it.day == day }.map { app.vaultchat.data.wellness.DoseDto(it.minute, it.status.name.lowercase(), "") }) }
             val water = WaterDto(p.enabled, p.goal, p.startMinute, p.endMinute, p.intervalMinutes, own.drinks.filter { it.day == day }.map { DrinkDto(it.id, "") })
-            return ApiResult.Ok(WellnessDto(listOf(PersonWellnessDto(true, "me", water = water, medicines = meds), PersonWellnessDto(false, "you", water = water))))
+            val alarms = if (!knowsAlarms) null else own.alarms.map { AlarmDto(it.id, it.minute, it.days, it.label, it.enabled, it.sound.name.lowercase(), it.task.name.lowercase(), it.snoozeMinutes) }
+            return ApiResult.Ok(WellnessDto(listOf(PersonWellnessDto(true, "me", water = water, medicines = meds, alarms = alarms), PersonWellnessDto(false, "you", water = water))))
         }
         override suspend fun send(change: WellnessChange): ApiResult<Unit> {
             if (!up) return ApiResult.NetworkError
-            if (old || refuse(change)) return ApiResult.HttpError(404, "NOT_FOUND", null)
+            if (old || refuse(change) || (change.aboutAlarm && !knowsAlarms)) return ApiResult.HttpError(404, "NOT_FOUND", null)
             got += change.kind
             own = change.applyTo(own)
             return ApiResult.Ok(Unit)
@@ -104,6 +108,24 @@ class WellnessRepositoryTest {
         assertEquals(listOf(WellnessChange.Kind.DRINK), server.got)
         assertTrue(r.state.value.own.medicines.isEmpty())
         assertEquals(1, r.state.value.own.drinksOn(day))
+    }
+
+    @Test
+    fun `clock alarms wait for a server that knows them, without holding up the rest`() = runBlocking {
+        server.knowsAlarms = false
+        val r = repo()
+        r.saveAlarm(ClockAlarm("", 390, ClockAlarm.WEEKDAYS, " Gym "))
+        r.drink()
+        r.sync()
+        assertEquals(listOf(WellnessChange.Kind.DRINK), server.got)
+        assertEquals("Gym", r.state.value.own.alarms.single().label)
+        server.knowsAlarms = true
+        val again = repo()
+        again.sync()
+        assertEquals(listOf(WellnessChange.Kind.DRINK, WellnessChange.Kind.ALARM), server.got)
+        assertEquals(server.own.alarms, again.state.value.own.alarms)
+        again.removeAlarm(server.own.alarms.single().id)
+        assertTrue(server.own.alarms.isEmpty())
     }
 
     @Test

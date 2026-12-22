@@ -400,4 +400,6 @@ is set to null (deleted from the live database; older backups still hold it unti
 | `medicines` | `id` (made by the phone), `user_id`, `name` (1–60), `dose` (≤ 60), `times` (INTEGER[], 1–8 minutes after midnight) | Written by the user; health-related text, so never logged |
 | `medicine_doses` | (`medicine_id`, `day`, `minute`) PK, `status` `taken` \| `skipped`, `created_at` | Deleted after 30 days, or with the medicine |
 
+| `clock_alarms` (D-38, migration `20261222120000_clock_alarms`) | `id` (made by the phone), `user_id`, `minute`, `days` (bits), `label` (≤ 40), `enabled`, `sound`, `task`, `snooze_minutes` | The phone rings them; kept here so connected people see them |
+
 All rows go with the user (`ON DELETE CASCADE`). They are in the database backups.
