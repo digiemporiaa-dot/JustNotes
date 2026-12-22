@@ -13,6 +13,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import app.vaultchat.ui.navigation.VaultChatNavHost
 import app.vaultchat.platform.push.Push
+import app.vaultchat.platform.reminder.Reminders
 import app.vaultchat.ui.theme.VaultChatTheme
 import kotlinx.coroutines.launch
 
@@ -27,6 +28,8 @@ class MainActivity : FragmentActivity() {
         )
         val container = (application as VaultChatApplication).container
         handleIncomingCallIntent(intent)
+        // Not again when the screen is only re-created (turned, or brought back by Android).
+        if (savedInstanceState == null) handleReminderIntent(intent)
         // A call ringing while the screen is off (app open) turns the screen on and shows over the lock
         // screen, so the 10 s auto-answer happens in view, not hidden (owner request 2026-11-03).
         lifecycleScope.launch {
@@ -87,6 +90,14 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIncomingCallIntent(intent)
+        handleReminderIntent(intent)
+    }
+
+    /** A reminder's notification was tapped (D-37): the navigation host opens its screen. */
+    private fun handleReminderIntent(intent: Intent?) {
+        val screen = intent?.getStringExtra(Reminders.EXTRA_SCREEN) ?: return
+        intent.removeExtra(Reminders.EXTRA_SCREEN)
+        (application as VaultChatApplication).container.pendingReminder.value = screen
     }
 
     /** An incoming-call notification was tapped (or its full-screen intent fired). */

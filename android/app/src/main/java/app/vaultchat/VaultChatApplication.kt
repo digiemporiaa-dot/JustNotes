@@ -13,5 +13,7 @@ class VaultChatApplication : Application() {
         CrashLog.install(this)
         container = AppContainer(this)
         Push.init(this)
+        // Alarms can be lost with the app's process on some phones; setting them again costs nothing.
+        container.reminders.schedule()
     }
 }

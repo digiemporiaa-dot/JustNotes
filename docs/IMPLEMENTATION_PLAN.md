@@ -729,6 +729,27 @@ the deployed system.
   semver 7.8.6, vite 8.4.5); 0 vulnerabilities, typecheck, lint and 184 backend tests pass locally against PostgreSQL 16.
   Takes effect at the next backend deploy; not urgent for the server (semver is the only one it runs).
 
+## Water and medicine reminders with a 3D body (owner 2026-12-22, D-37)
+
+- **Backend:** migration `20261222060000_wellness` (docs/13), `src/wellness/service.ts`, `src/routes/wellness.ts` (docs/14 §15),
+  `wellness.changed` signal, 30-day clean-up in `RetentionService`. `test/wellness.integration.test.ts` (5 tests); whole suite
+  189 tests pass locally against PostgreSQL 16, with typecheck and lint.
+- **App, reminders:** `domain/wellness` (when each reminder rings), `data/wellness` (the phone's copy first; changes wait on
+  the phone until the server has them, in order), `platform/reminder` (`AlarmManager`: `setAlarmClock` for medicine; the
+  alarm channel with `FLAG_INSISTENT` and a full-screen intent to `MedicineAlarmActivity`, also over the lock screen; set
+  again after a restart, an update or a clock change). New permissions: `USE_EXACT_ALARM` (Android 13+),
+  `SCHEDULE_EXACT_ALARM` (up to 12L), `RECEIVE_BOOT_COMPLETED`, `VIBRATE`.
+- **App, screens:** `ui/wellness`: the two cards over the notes, the Water and Medicine screens, the alarm screen.
+- **3D body:** `ui/wellness/body3d`, made in code like the Arrow Duel scene (no model files): a figure melted together from
+  rounded limbs and meshed on the phone, organs and vessels inside, clear skin; own OpenGL ES 3.0 programs. Water: a glass
+  tips at the lips, runs to the stomach and the body fills to the day's share. Medicine: a capsule dissolves in the stomach, a
+  wave of light runs through the body and red places turn green. Phones without OpenGL ES 3.0 see a plain coloured background.
+- **Checked:** `WellnessTest` (4), `WellnessRepositoryTest` (3) and `BodySceneTest` (4) pass locally on a plain JVM; the same
+  meshes and GPU programs were rendered in headless Chromium (WebGL2) to judge the look.
+- **Not checked on a phone:** alarm sound and full screen (some makers' battery savers delay alarms), smoothness, heat.
+- Status: **needs a backend redeploy (runs the migration) and a new APK.** An app newer than the server loses nothing: its
+  changes wait on the phone.
+
 ## Next task
 
 1. **Owner: first two-phone test** following `docs/PHONE_TEST_GUIDE.md` (no Firebase needed for it);

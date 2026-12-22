@@ -121,7 +121,7 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 /** Picks an OpenGL ES 3 config with depth and 4× multisampling, or without multisampling if there is none. */
-private class MsaaChooser : GLSurfaceView.EGLConfigChooser {
+internal class MsaaChooser : GLSurfaceView.EGLConfigChooser {
     override fun chooseConfig(egl: EGL10, display: EGLDisplay): EGLConfig {
         return pick(egl, display, 4) ?: pick(egl, display, 0) ?: throw IllegalStateException("no OpenGL ES 3 config")
     }

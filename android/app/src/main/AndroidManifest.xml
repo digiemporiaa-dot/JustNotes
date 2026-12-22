@@ -32,6 +32,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <!-- Self-managed calls in Android's call framework (only used when the build enables it). -->
     <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
+    <!-- Medicine rings at its minute like an alarm clock, and again after the phone restarts (D-37). -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- In-app updates: hands the downloaded update to Android's installer (the user confirms). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Asks to be left out of battery optimisation, so calls still ring with the app closed
@@ -66,6 +71,29 @@
         <receiver
             android:name=".platform.push.DeclineCallReceiver"
             android:exported="false" />
+
+        <!-- Water and medicine reminders (D-37). -->
+        <receiver
+            android:name=".platform.reminder.ReminderReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".platform.reminder.ReminderBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <activity
+            android:name=".platform.reminder.MedicineAlarmActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:turnScreenOn="true" />
 
         <receiver
             android:name=".platform.update.UpdateInstallReceiver"
