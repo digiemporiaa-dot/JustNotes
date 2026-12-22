@@ -9,6 +9,8 @@ export const MEDICINE_TIMES_MAX = 8;
 /** At most this many medicines per user and glasses per user and day, so one account cannot fill the database. */
 export const MEDICINES_PER_USER_MAX = 30;
 export const DRINKS_PER_DAY_MAX = 60;
+export const ALARM_LABEL_MAX = 40;
+export const ALARMS_PER_USER_MAX = 30;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -33,6 +35,21 @@ export interface MedicineView extends MedicineInput {
   id: string;
   doses: { minute: number; status: DoseStatus; at: string }[];
 }
+/** A clock alarm (D-38): it rings on its user's phone; others only see it. */
+export interface AlarmInput {
+  minute: number;
+  /** One bit for each weekday it rings, Monday 1 to Sunday 64; 0 rings once. */
+  days: number;
+  label: string;
+  enabled: boolean;
+  sound: "nature" | "ringtone";
+  /** What the user must do to stop it. */
+  task: "shake" | "sums";
+  snoozeMinutes: number;
+}
+export interface AlarmView extends AlarmInput {
+  id: string;
+}
 export interface PersonWellness {
   /** The signed-in user; otherwise someone they are connected with, whose reminders they can only look at. */
   mine: boolean;
@@ -41,6 +58,7 @@ export interface PersonWellness {
   avatar: string | null;
   water: WaterView;
   medicines: MedicineView[];
+  alarms: AlarmView[];
 }
 
 /** What a user who never set the water reminder up sees. */
@@ -108,6 +126,10 @@ export class WellnessService {
           orderBy: { createdAt: "asc" },
           select: { id: true, name: true, dose: true, times: true, doses: { where: { day: date }, orderBy: { minute: "asc" } } },
         },
+        clockAlarms: {
+          orderBy: [{ minute: "asc" }, { createdAt: "asc" }],
+          select: { id: true, minute: true, days: true, label: true, enabled: true, sound: true, task: true, snoozeMinutes: true },
+        },
       },
     });
     return users
@@ -134,6 +156,7 @@ export class WellnessService {
             times: m.times,
             doses: m.doses.map((d) => ({ minute: d.minute, status: d.status as DoseStatus, at: d.createdAt.toISOString() })),
           })),
+          alarms: u.clockAlarms.map((a) => ({ ...a, sound: a.sound as AlarmInput["sound"], task: a.task as AlarmInput["task"] })),
         };
       });
   }
@@ -174,6 +197,25 @@ export class WellnessService {
 
   async removeMedicine(userId: string, id: string): Promise<void> {
     await this.prisma.medicine.deleteMany({ where: { id, userId } });
+    this.changed(userId);
+  }
+
+  /** Adds the alarm [id] (chosen by the phone) or changes it. */
+  async saveAlarm(userId: string, id: string, input: AlarmInput): Promise<void> {
+    const data = { ...input, label: input.label.trim() };
+    const existing = await this.prisma.clockAlarm.findUnique({ where: { id }, select: { userId: true } });
+    if (existing) {
+      if (existing.userId !== userId) throw appError(404, "NOT_FOUND");
+      await this.prisma.clockAlarm.update({ where: { id }, data });
+    } else {
+      if ((await this.prisma.clockAlarm.count({ where: { userId } })) >= ALARMS_PER_USER_MAX) throw appError(409, "CONFLICT");
+      await this.prisma.clockAlarm.create({ data: { id, userId, ...data } });
+    }
+    this.changed(userId);
+  }
+
+  async removeAlarm(userId: string, id: string): Promise<void> {
+    await this.prisma.clockAlarm.deleteMany({ where: { id, userId } });
     this.changed(userId);
   }
 

@@ -55,6 +55,7 @@ model User {
   waterPlan                  WaterPlan?
   waterDrinks                WaterDrink[]
   medicines                  Medicine[]
+  clockAlarms                ClockAlarm[]
   nicknames                  Nickname[]
   treatsWon                  DuelTreat[]               @relation("TreatWinner")
   treatsOwed                 DuelTreat[]               @relation("TreatLoser")
@@ -556,4 +557,30 @@ model MedicineDose {
   @@id([medicineId, day, minute])
   @@index([day])
   @@map("medicine_doses")
+}
+
+/// A clock alarm (D-38, owner 2026-12-22). The phone rings it by itself; the phone makes the id.
+model ClockAlarm {
+  id            String   @id @db.Uuid
+  userId        String   @map("user_id") @db.Uuid
+  /// Minutes after midnight, the user's own clock.
+  minute        Int      @db.SmallInt
+  /// The weekdays it rings, one bit each from Monday (1) to Sunday (64); 0 rings once (CHECK in SQL).
+  days          Int      @db.SmallInt
+  /// At most 40 characters (CHECK in SQL).
+  label         String   @default("")
+  enabled       Boolean
+  /// "nature" | "ringtone" (CHECK in SQL)
+  sound         String
+  /// What stops it: "shake" | "sums" (CHECK in SQL)
+  task          String
+  /// 0 (no snooze) to 30 (CHECK in SQL)
+  snoozeMinutes Int      @map("snooze_minutes") @db.SmallInt
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, minute])
+  @@map("clock_alarms")
 }

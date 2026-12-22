@@ -2,9 +2,11 @@ import type { FastifyInstance } from "fastify";
 import { authOf, requireUser } from "../auth/plugin.js";
 import type { AuthService } from "../auth/service.js";
 import {
+  ALARM_LABEL_MAX,
   MEDICINE_TEXT_MAX,
   MEDICINE_TIMES_MAX,
   WATER_GOAL_MAX,
+  type AlarmInput,
   type DoseStatus,
   type MedicineInput,
   type WaterPlanInput,
@@ -27,10 +29,21 @@ const plan = {
 } as const;
 const planKeys = ["enabled", "goal", "startMinute", "endMinute", "intervalMinutes"] as const;
 
+const alarm = {
+  minute,
+  days: { type: "integer", minimum: 0, maximum: 127 },
+  label: { type: "string", maxLength: ALARM_LABEL_MAX },
+  enabled: { type: "boolean" },
+  sound: { type: "string", enum: ["nature", "ringtone"] },
+  task: { type: "string", enum: ["shake", "sums"] },
+  snoozeMinutes: { type: "integer", minimum: 0, maximum: 30 },
+} as const;
+const alarmKeys = ["minute", "days", "label", "enabled", "sound", "task", "snoozeMinutes"] as const;
+
 const personSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["mine", "username", "nickname", "avatar", "water", "medicines"],
+  required: ["mine", "username", "nickname", "avatar", "water", "medicines", "alarms"],
   properties: {
     mine: { type: "boolean" },
     username: { type: "string" },
@@ -45,6 +58,7 @@ const personSchema = {
         drinks: { type: "array", items: { type: "object", additionalProperties: false, required: ["id", "at"], properties: { id: { type: "string" }, at: { type: "string" } } } },
       },
     },
+    alarms: { type: "array", items: { type: "object", additionalProperties: false, required: ["id", ...alarmKeys], properties: { id: { type: "string" }, ...alarm } } },
     medicines: {
       type: "array",
       items: {
@@ -71,7 +85,7 @@ const personSchema = {
   },
 } as const;
 
-/** Daily water and medicine reminders (D-37, docs/14-api-contracts.md §wellness). Medicine names are never logged. */
+/** Daily water and medicine reminders (D-37) and clock alarms (D-38, docs/14-api-contracts.md §wellness). Medicine names are never logged. */
 export async function wellnessRoutes(app: FastifyInstance, opts: { auth: AuthService; wellness: WellnessService }) {
   const { wellness } = opts;
   const user = requireUser(opts.auth);
@@ -139,6 +153,20 @@ export async function wellnessRoutes(app: FastifyInstance, opts: { auth: AuthSer
 
   app.delete<{ Params: { id: string } }>("/wellness/medicines/:id", { onRequest: user, config, schema: { params: idParams } }, async (request, reply) => {
     await wellness.removeMedicine(authOf(request).user.id, request.params.id);
+    return reply.code(204).send();
+  });
+
+  app.put<{ Params: { id: string }; Body: AlarmInput }>(
+    "/wellness/alarms/:id",
+    { onRequest: user, config, schema: { params: idParams, body: { type: "object", additionalProperties: false, required: alarmKeys, properties: alarm } } },
+    async (request, reply) => {
+      await wellness.saveAlarm(authOf(request).user.id, request.params.id, request.body);
+      return reply.code(204).send();
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>("/wellness/alarms/:id", { onRequest: user, config, schema: { params: idParams } }, async (request, reply) => {
+    await wellness.removeAlarm(authOf(request).user.id, request.params.id);
     return reply.code(204).send();
   });
 

@@ -123,6 +123,26 @@ describe.skipIf(!TEST_DB_URL)("water and medicine reminders (PostgreSQL)", () =>
     expect(still.water.drinks).toHaveLength(1);
   });
 
+  it("keeps clock alarms, shows them to connected people only, and only their user changes them", async () => {
+    const [alice, bob, eve] = [await login("alice"), await login("bob"), await login("eve")];
+    await connect(alice.id, bob.id);
+    const id = randomUUID();
+    const alarm = { minute: 390, days: 31, label: "Gym", enabled: true, sound: "nature", task: "shake", snoozeMinutes: 10 };
+    expect((await req(alice.token, "PUT", `/wellness/alarms/${id}`, { ...alarm, label: " Gym " })).statusCode).toBe(204);
+    expect((await people(alice.token))[0].alarms).toEqual([{ id, ...alarm }]);
+    expect((await people(bob.token))[1].alarms).toEqual([{ id, ...alarm }]);
+    expect(JSON.stringify(await people(eve.token))).not.toContain(id);
+
+    expect((await req(bob.token, "PUT", `/wellness/alarms/${id}`, { ...alarm, enabled: false })).statusCode).toBe(404);
+    await req(bob.token, "DELETE", `/wellness/alarms/${id}`);
+    await req(alice.token, "PUT", `/wellness/alarms/${id}`, { ...alarm, enabled: false, task: "sums" });
+    expect((await people(alice.token))[0].alarms).toEqual([{ id, ...alarm, enabled: false, task: "sums" }]);
+    for (const bad of [{ minute: 1440 }, { days: 128 }, { sound: "loud" }, { task: "none" }, { snoozeMinutes: 31 }, { label: "x".repeat(41) }])
+      expect((await req(alice.token, "PUT", `/wellness/alarms/${id}`, { ...alarm, ...bad })).statusCode, JSON.stringify(bad)).toBe(400);
+    expect((await req(alice.token, "DELETE", `/wellness/alarms/${id}`)).statusCode).toBe(204);
+    expect((await people(bob.token))[1].alarms).toEqual([]);
+  });
+
   it("refuses impossible values and days far from today", async () => {
     const { token } = await login("alice");
     const bad = [
