@@ -13,6 +13,8 @@ export type RealtimeEvent =
   | { type: "connection.changed"; requestId: string }
   /** A note was written, changed, deleted or got a line (owner 2026-11-26: live notes). To its writer and their connections. */
   | { type: "notes.changed"; noteId: string }
+  /** Water or medicine reminders (D-37) of this user or someone they are connected with changed. */
+  | { type: "wellness.changed" }
   /** Arrow Duel (D-33): a game on this connection was offered, accepted, declined, left or finished. */
   | { type: "game.changed"; connectionId: string }
   /** Party/Date/Gift buckets (D-34): something was owed, a photo sent, approved or rejected on this connection. */

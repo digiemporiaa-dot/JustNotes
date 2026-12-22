@@ -20,6 +20,8 @@ export const RETENTION = {
   adminSessionsMs: 7 * DAY,
   /** Answered, cancelled or expired connection requests: 30 days. */
   requestsMs: 30 * DAY,
+  /** Glasses of water and medicine doses (D-37): 30 days. */
+  wellnessMs: 30 * DAY,
 };
 
 export interface PurgeCounts {
@@ -27,6 +29,7 @@ export interface PurgeCounts {
   sessions: number;
   adminSessions: number;
   connectionRequests: number;
+  wellness: number;
 }
 
 export class RetentionService {
@@ -70,11 +73,16 @@ export class RetentionService {
       },
     });
 
+    const w = before(RETENTION.wellnessMs);
+    const drinks = await this.prisma.waterDrink.deleteMany({ where: { day: { lt: w } } });
+    const doses = await this.prisma.medicineDose.deleteMany({ where: { day: { lt: w } } });
+
     return {
       calls: calls.count,
       sessions: sessions.count,
       adminSessions: adminSessions.count,
       connectionRequests: connectionRequests.count,
+      wellness: drinks.count + doses.count,
     };
   }
 }
