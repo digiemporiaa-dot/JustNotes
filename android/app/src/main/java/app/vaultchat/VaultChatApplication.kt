@@ -15,5 +15,6 @@ class VaultChatApplication : Application() {
         Push.init(this)
         // Alarms can be lost with the app's process on some phones; setting them again costs nothing.
         container.reminders.schedule()
+        container.clock.schedule()
     }
 }

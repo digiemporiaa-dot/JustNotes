@@ -29,4 +29,8 @@
     <string name="medicine_reminder_title">Time for your medicine</string>
     <string name="medicine_taken">Taken</string>
     <string name="medicine_later">In 10 minutes</string>
+    <!-- Clock alarms (D-38). -->
+    <string name="channel_clock">Clock alarms</string>
+    <string name="clock_ringing">Good morning</string>
+    <string name="clock_ringing_hint">Tap to wake the sun and stop the alarm.</string>
 </resources>

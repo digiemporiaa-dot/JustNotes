@@ -94,6 +94,23 @@
             android:showWhenLocked="true"
             android:taskAffinity=""
             android:turnScreenOn="true" />
+        <!-- Clock alarms with the sunrise valley (D-38). -->
+        <receiver
+            android:name=".platform.clock.ClockAlarmReceiver"
+            android:exported="false" />
+        <service
+            android:name=".platform.clock.ClockAlarmService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+        <activity
+            android:name=".platform.clock.ClockAlarmActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:screenOrientation="portrait"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:turnScreenOn="true" />
 
         <receiver
             android:name=".platform.update.UpdateInstallReceiver"

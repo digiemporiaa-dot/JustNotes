@@ -312,8 +312,14 @@ class ReminderBootReceiver : BroadcastReceiver() {
         val container = (context.applicationContext as VaultChatApplication).container
         if (container.authRepository.currentUser() == null) return
         when (intent.action) {
-            Intent.ACTION_BOOT_COMPLETED -> container.reminders.afterBoot()
-            Intent.ACTION_MY_PACKAGE_REPLACED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED -> container.reminders.schedule()
+            Intent.ACTION_BOOT_COMPLETED -> {
+                container.reminders.afterBoot()
+                container.clock.schedule()
+            }
+            Intent.ACTION_MY_PACKAGE_REPLACED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED -> {
+                container.reminders.schedule()
+                container.clock.schedule()
+            }
         }
     }
 }

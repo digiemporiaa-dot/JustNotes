@@ -67,6 +67,7 @@ import app.vaultchat.R
 import app.vaultchat.VaultChatApplication
 import app.vaultchat.domain.permissions.AppPermission
 import app.vaultchat.domain.permissions.PermissionStatus
+import app.vaultchat.domain.wellness.ClockTimes
 import app.vaultchat.domain.wellness.OwnWellness
 import app.vaultchat.domain.wellness.ReminderTimes
 import app.vaultchat.platform.push.Push
@@ -84,6 +85,7 @@ import kotlin.math.sin
 
 internal val WaterBlue = Color(0xFF1677C8)
 internal val HealGreen = Color(0xFF1F8A5B)
+internal val SunOrange = Color(0xFFE07A1F)
 
 /** Minutes after midnight as the phone writes times (12 or 24 hours). */
 internal fun minuteText(context: Context, minute: Int): String {
@@ -107,11 +109,11 @@ internal fun rememberNow(): LocalDateTime {
 }
 
 /**
- * The two cards over the notes (D-37, owner 2026-12-22: on the notes screen): water, filled like a glass to today's share,
- * and medicine with its next time. They open the two modules.
+ * The cards over the notes (D-37, owner 2026-12-22: on the notes screen): water, filled like a glass to today's share, medicine
+ * with its next time, and the clock (D-38) with its next alarm. They open the three modules.
  */
 @Composable
-fun WellnessCards(own: OwnWellness, onWater: () -> Unit, onMedicine: () -> Unit, modifier: Modifier = Modifier) {
+fun WellnessCards(own: OwnWellness, onWater: () -> Unit, onMedicine: () -> Unit, onClock: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val now = rememberNow()
     val today = now.toLocalDate()
@@ -120,7 +122,7 @@ fun WellnessCards(own: OwnWellness, onWater: () -> Unit, onMedicine: () -> Unit,
     val left = slots.count { it.status == null }
     val next = ReminderTimes.nextDose(own, now)
     val late = slots.firstOrNull { it.status == null && it.minute <= now.hour * 60 + now.minute }
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
         ModuleCard(
             title = stringResource(R.string.water_title),
             line = if (own.plan.enabled || drinks > 0) stringResource(R.string.water_short, drinks, own.plan.goal) else stringResource(R.string.wellness_set_up),
@@ -145,13 +147,27 @@ fun WellnessCards(own: OwnWellness, onWater: () -> Unit, onMedicine: () -> Unit,
             onClick = onMedicine,
             modifier = Modifier.weight(1f),
         )
+        val ring = ClockTimes.next(own.alarms, now)?.at
+        ModuleCard(
+            title = stringResource(R.string.clock_title),
+            line = when {
+                own.alarms.isEmpty() -> stringResource(R.string.wellness_set_up)
+                ring == null -> stringResource(R.string.clock_none_on)
+                else -> minuteText(context, ring.hour * 60 + ring.minute)
+            },
+            icon = painterResource(R.drawable.ic_alarm),
+            color = SunOrange,
+            fill = if (ring == null) 0f else 0.34f,
+            onClick = onClock,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 
 @Composable
 private fun ModuleCard(title: String, line: String, icon: Painter, color: Color, fill: Float, onClick: () -> Unit, modifier: Modifier) {
     val shape = RoundedCornerShape(20.dp)
-    Box(modifier.height(72.dp).clip(shape).background(color.copy(alpha = 0.10f)).clickable(role = Role.Button, onClick = onClick)) {
+    Box(modifier.height(104.dp).clip(shape).background(color.copy(alpha = 0.10f)).clickable(role = Role.Button, onClick = onClick)) {
         // Today's share, rising from the bottom with a still wave on top.
         Canvas(Modifier.fillMaxSize()) {
             if (fill <= 0f) return@Canvas
@@ -165,11 +181,10 @@ private fun ModuleCard(title: String, line: String, icon: Painter, color: Color,
             }
             drawPath(path, Brush.verticalGradient(listOf(color.copy(alpha = 0.22f), color.copy(alpha = 0.34f)), startY = top))
         }
-        Row(Modifier.fillMaxSize().padding(horizontal = Spacing.md), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(color), contentAlignment = Alignment.Center) {
-                Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+        Column(Modifier.fillMaxSize().padding(Spacing.md), verticalArrangement = Arrangement.SpaceBetween) {
+            Box(Modifier.size(34.dp).clip(RoundedCornerShape(12.dp)).background(color), contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
             }
-            Spacer(Modifier.width(Spacing.md))
             Column {
                 Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
                 Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -178,15 +193,32 @@ private fun ModuleCard(title: String, line: String, icon: Painter, color: Color,
     }
 }
 
-/** A module's screen: the 3D body in its dark room, the title over it and the controls on a sheet at the bottom. */
+/** A module with the 3D body in its dark room. */
 @Composable
 internal fun BodyStage(body: BodyState, title: String, onBack: () -> Unit, actions: @Composable () -> Unit = {}, sheet: @Composable ColumnScope.() -> Unit) {
+    ModuleStage(title, onBack, onHeader = { body.header = it }, onCovered = { body.covered = it }, scene = { BodyView(body, it) }, actions = actions, sheet = sheet)
+}
+
+/** A module's screen: [scene] filling it, the title over it and [sheet] with the controls at the bottom. */
+@Composable
+internal fun ModuleStage(
+    title: String,
+    onBack: () -> Unit,
+    /** The shares of the screen under the title and under the sheet, for the scene to keep clear of. */
+    onHeader: (Float) -> Unit,
+    onCovered: (Float) -> Unit,
+    scene: @Composable (Modifier) -> Unit,
+    actions: @Composable () -> Unit = {},
+    over: @Composable () -> Unit = {},
+    sheet: @Composable ColumnScope.() -> Unit,
+) {
     LightStatusBarText()
     BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF06131C))) {
         val density = LocalDensity.current
         val total = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-        body.header = with(density) { WindowInsets.statusBars.getTop(this) + 44.dp.toPx() } / total
-        BodyView(body, Modifier.fillMaxSize())
+        onHeader(with(density) { WindowInsets.statusBars.getTop(this) + 44.dp.toPx() } / total)
+        scene(Modifier.fillMaxSize())
+        Box(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 56.dp)) { over() }
         Row(Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             VaultIconButton(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.action_back), onBack, tint = Color.White)
             Spacer(Modifier.width(4.dp))
@@ -197,7 +229,7 @@ internal fun BodyStage(body: BodyState, title: String, onBack: () -> Unit, actio
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             color = MaterialTheme.colorScheme.background,
             modifier = Modifier.align(Alignment.BottomCenter).widthIn(max = 640.dp).fillMaxWidth().heightIn(max = maxHeight * 0.45f)
-                .onSizeChanged { body.covered = it.height / total },
+                .onSizeChanged { onCovered(it.height / total) },
         ) {
             Column(
                 Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = Spacing.xl, vertical = Spacing.xl),
@@ -222,7 +254,7 @@ internal fun LightStatusBarText() {
 
 /** Says so when reminders are on but Android keeps them from showing, with the way to allow them. */
 @Composable
-internal fun ReminderPermissions(medicine: Boolean) {
+internal fun ReminderPermissions(fullScreen: Boolean) {
     val context = LocalContext.current
     val container = remember(context) { (context.applicationContext as VaultChatApplication).container }
     val request = rememberPermissionRequest(AppPermission.NOTIFICATIONS, container.permissionPreferences)
@@ -233,10 +265,10 @@ internal fun ReminderPermissions(medicine: Boolean) {
             actionLabel = stringResource(R.string.wellness_allow),
             onAction = { if (request.status == PermissionStatus.PermanentlyDenied) openAppSettings(context) else request.request() },
         )
-    } else if (medicine && !Push.canUseFullScreenCalls(context)) {
+    } else if (fullScreen && !Push.canUseFullScreenCalls(context)) {
         StatusBanner(
             kind = BannerKind.WARNING,
-            title = stringResource(R.string.medicine_full_screen_off),
+            title = stringResource(R.string.wellness_full_screen_off),
             actionLabel = stringResource(R.string.wellness_allow),
             onAction = {
                 try {

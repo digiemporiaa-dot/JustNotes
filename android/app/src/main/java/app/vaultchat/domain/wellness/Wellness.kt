@@ -50,6 +50,8 @@ data class OwnWellness(
     val drinks: List<Drink> = emptyList(),
     val medicines: List<Medicine> = emptyList(),
     val doses: List<Dose> = emptyList(),
+    /** Clock alarms (D-38). */
+    val alarms: List<ClockAlarm> = emptyList(),
 ) {
     fun drinksOn(day: LocalDate): Int = day.toString().let { d -> drinks.count { it.day == d } }
 
@@ -68,16 +70,20 @@ data class OwnWellness(
 @Serializable
 data class WellnessChange(
     val kind: Kind,
-    /** The drink's or medicine's id. */
+    /** The drink's, medicine's or alarm's id. */
     val id: String = "",
     val day: String = "",
     val minute: Int = 0,
     val status: DoseStatus? = null,
     val plan: WaterPlan? = null,
     val medicine: Medicine? = null,
+    val alarm: ClockAlarm? = null,
 ) {
     @Serializable
-    enum class Kind { PLAN, DRINK, UNDO_DRINK, MEDICINE, REMOVE_MEDICINE, DOSE }
+    enum class Kind { PLAN, DRINK, UNDO_DRINK, MEDICINE, REMOVE_MEDICINE, DOSE, ALARM, REMOVE_ALARM }
+
+    /** About a clock alarm, which a server from before D-38 does not know. */
+    val aboutAlarm: Boolean get() = kind == Kind.ALARM || kind == Kind.REMOVE_ALARM
 
     fun applyTo(w: OwnWellness): OwnWellness = when (kind) {
         Kind.PLAN -> plan?.let { w.copy(plan = it) } ?: w
@@ -89,6 +95,12 @@ data class WellnessChange(
             else -> w.copy(medicines = w.medicines + medicine)
         }
         Kind.REMOVE_MEDICINE -> w.copy(medicines = w.medicines.filterNot { it.id == id }, doses = w.doses.filterNot { it.medicineId == id })
+        Kind.ALARM -> when {
+            alarm == null -> w
+            w.alarms.any { it.id == alarm.id } -> w.copy(alarms = w.alarms.map { if (it.id == alarm.id) alarm else it })
+            else -> w.copy(alarms = w.alarms + alarm)
+        }
+        Kind.REMOVE_ALARM -> w.copy(alarms = w.alarms.filterNot { it.id == id })
         Kind.DOSE -> {
             val rest = w.doses.filterNot { it.medicineId == id && it.day == day && it.minute == minute }
             w.copy(doses = if (status == null) rest else rest + Dose(id, day, minute, status))

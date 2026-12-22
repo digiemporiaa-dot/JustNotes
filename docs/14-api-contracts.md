@@ -482,7 +482,7 @@ them (`404` otherwise). An item:
   person who must act next (shown as "New notes added").
 
 
-## 15. Water and medicine reminders (D-37, 2026-12-22)
+## 15. Water and medicine reminders, clock alarms (D-37, D-38, 2026-12-22)
 
 The user's own reminders and those of the people they are connected with. `day` is the user's own calendar day
 (`YYYY-MM-DD`, at most about two days from the server's date, else `400`); `minute` is minutes after midnight (0–1439). The phone
@@ -497,4 +497,8 @@ makes the ids of glasses and medicines (UUID), so a request repeated after a los
 - `PUT /wellness/medicines/{id}` `{ name: 1–60 characters, dose: 0–60, times: [1–8 minutes] }` adds or changes (at most 30, else
   `409`); `DELETE` removes it with its doses.
 - `PUT /wellness/medicines/{id}/doses/{day}/{minute}` `{ status }`; `DELETE` clears it.
+- `GET /wellness` people also carry `alarms: [{ id, minute, days, label, enabled, sound, task, snoozeMinutes }]` (D-38).
+- `PUT /wellness/alarms/{id}` `{ minute, days: 0–127, label: ≤ 40 characters, enabled, sound: "nature" | "ringtone", task: "shake" | "sums",
+  snoozeMinutes: 0–30 }` adds or changes a clock alarm (at most 30, else `409`); `DELETE` removes it. `days` has one bit per weekday,
+  Monday 1 to Sunday 64; 0 rings once.
 - WebSocket `wellness.changed` to the user and everyone connected with them on any change. No push: each phone rings its own alarms.

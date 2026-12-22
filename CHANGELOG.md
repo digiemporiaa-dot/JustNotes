@@ -21,6 +21,10 @@ Versions of the Android app (`versionName`) and the backend (`package.json`). Th
 - **Medicine:** your phone rings like an alarm at each dose; the 3D body heals as you take them.
 - The people you are connected with can see your day, and you theirs.
 
+### Alarm clock
+- **Clock alarms:** wake up to birds, bells and a 3D sunrise. Shake the phone or solve three sums to raise the sun; only then does
+  the alarm stop. The people you are connected with can see your alarms.
+
 ### Just Notes
 - **Live notes:** new notes and lines from others appear at once.
 - **Quick hide:** put the phone screen-down on the chats and the app goes back to the notes.

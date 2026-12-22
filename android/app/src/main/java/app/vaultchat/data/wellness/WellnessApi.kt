@@ -3,11 +3,14 @@ package app.vaultchat.data.wellness
 import app.vaultchat.data.auth.AuthorizedCaller
 import app.vaultchat.data.network.ApiResult
 import app.vaultchat.data.network.HttpJson
+import app.vaultchat.domain.wellness.AlarmSound
+import app.vaultchat.domain.wellness.ClockAlarm
 import app.vaultchat.domain.wellness.Dose
 import app.vaultchat.domain.wellness.DoseStatus
 import app.vaultchat.domain.wellness.Drink
 import app.vaultchat.domain.wellness.Medicine
 import app.vaultchat.domain.wellness.OwnWellness
+import app.vaultchat.domain.wellness.WakeTask
 import app.vaultchat.domain.wellness.WaterPlan
 import app.vaultchat.domain.wellness.WellnessChange
 import kotlinx.serialization.Serializable
@@ -31,6 +34,25 @@ data class DoseDto(val minute: Int, val status: String, val at: String)
 @Serializable
 data class MedicineDto(val id: String, val name: String, val dose: String = "", val times: List<Int>, val doses: List<DoseDto> = emptyList())
 
+@Serializable
+data class AlarmDto(
+    val id: String,
+    val minute: Int,
+    val days: Int,
+    val label: String,
+    val enabled: Boolean,
+    val sound: String,
+    val task: String,
+    val snoozeMinutes: Int,
+) {
+    fun toAlarm() = ClockAlarm(
+        id, minute, days, label, enabled,
+        if (sound == "ringtone") AlarmSound.RINGTONE else AlarmSound.NATURE,
+        if (task == "sums") WakeTask.SUMS else WakeTask.SHAKE,
+        snoozeMinutes,
+    )
+}
+
 /** One person's reminders on one day (docs/14 §wellness, D-37): the user's own ([mine]) or a connected person's. */
 @Serializable
 data class PersonWellnessDto(
@@ -40,6 +62,8 @@ data class PersonWellnessDto(
     val avatar: String? = null,
     val water: WaterDto,
     val medicines: List<MedicineDto> = emptyList(),
+    /** Clock alarms (D-38); null from a server that does not know them yet. */
+    val alarms: List<AlarmDto>? = null,
 ) {
     val name: String get() = nickname?.takeIf { it.isNotBlank() } ?: username
 
@@ -48,6 +72,7 @@ data class PersonWellnessDto(
         drinks = water.drinks.map { Drink(it.id, day) },
         medicines = medicines.map { Medicine(it.id, it.name, it.dose, it.times) },
         doses = medicines.flatMap { m -> m.doses.map { Dose(m.id, day, it.minute, if (it.status == "skipped") DoseStatus.SKIPPED else DoseStatus.TAKEN) } },
+        alarms = alarms.orEmpty().map { it.toAlarm() },
     )
 }
 
@@ -62,6 +87,17 @@ private data class PlanBody(val enabled: Boolean, val goal: Int, val startMinute
 
 @Serializable
 private data class MedicineBody(val name: String, val dose: String, val times: List<Int>)
+
+@Serializable
+private data class AlarmBody(
+    val minute: Int,
+    val days: Int,
+    val label: String,
+    val enabled: Boolean,
+    val sound: String,
+    val task: String,
+    val snoozeMinutes: Int,
+)
 
 @Serializable
 private data class StatusBody(val status: String)
@@ -89,6 +125,12 @@ class WellnessApi(private val http: HttpJson, private val caller: AuthorizedCall
                 http.put("$ROOT/medicines/${m.id}", MedicineBody(m.name, m.dose, m.times), MedicineBody.serializer(), null, token)
             }
             WellnessChange.Kind.REMOVE_MEDICINE -> http.delete("$ROOT/medicines/${c.id}", token)
+            WellnessChange.Kind.ALARM -> {
+                val a = c.alarm ?: return@call ApiResult.Ok(Unit)
+                val body = AlarmBody(a.minute, a.days, a.label, a.enabled, a.sound.name.lowercase(), a.task.name.lowercase(), a.snoozeMinutes)
+                http.put("$ROOT/alarms/${a.id}", body, AlarmBody.serializer(), null, token)
+            }
+            WellnessChange.Kind.REMOVE_ALARM -> http.delete("$ROOT/alarms/${c.id}", token)
             WellnessChange.Kind.DOSE -> {
                 val path = "$ROOT/medicines/${c.id}/doses/${c.day}/${c.minute}"
                 val status = c.status

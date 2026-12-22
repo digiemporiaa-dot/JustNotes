@@ -62,6 +62,8 @@ decisions there are either recorded as decided or still open; never decide an op
 - Water and medicine reminders (D-37, owner 2026-12-22): on the notes screen, before the chats lock; seen by the people the
   user is connected with, changed only by the user. Medicine names are health data: never log them, never show them to the
   administrator. No dosage advice, interaction checks or health claims, without the owner.
+- Clock alarms (D-38, owner 2026-12-22): on the notes screen; only the wake-up task (shakes or sums) stops a ringing alarm; seen
+  by the people the user is connected with. Do not add a way round the task without the owner.
 - Do not claim end-to-end encryption, guaranteed screenshot prevention, or guaranteed deletion. (Chats set
   `FLAG_SECURE` per D-23, which stops ordinary screenshots and recordings, not another camera or a rooted phone.)
 - Do not claim the VPS supports N simultaneous calls or 1080p without real-device test results.

@@ -127,7 +127,7 @@ fun MedicineScreen(repository: WellnessRepository, onBack: () -> Unit) {
                 style = MaterialTheme.typography.titleLarge,
                 color = HealGreen,
             )
-            ReminderPermissions(medicine = true)
+            ReminderPermissions(fullScreen = true)
             slots.forEach { slot -> DoseRow(slot, late = slot.minute <= minuteNow, onToggle = { toggle(slot) }, onEdit = { editing = slot.medicine }) }
         }
         val people = state.people.filter { it.medicines.isNotEmpty() }
