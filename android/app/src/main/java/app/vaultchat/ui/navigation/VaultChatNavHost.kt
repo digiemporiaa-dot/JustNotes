@@ -43,6 +43,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.vaultchat.domain.call.CallResult
 import app.vaultchat.platform.push.Push
 import app.vaultchat.ui.lock.ChatLockScreen
+import app.vaultchat.domain.realtime.RealtimeSignal
+import app.vaultchat.platform.reminder.Reminders
+import app.vaultchat.ui.wellness.MedicineScreen
+import app.vaultchat.ui.wellness.WaterScreen
+import app.vaultchat.ui.wellness.WellnessCards
 import app.vaultchat.data.network.ApiResult
 import app.vaultchat.domain.connection.Connection
 import app.vaultchat.platform.call.TalkPlayer
@@ -60,7 +65,6 @@ import app.vaultchat.ui.map.MapScreen
 import app.vaultchat.ui.snap.SnapViewerScreen
 import app.vaultchat.domain.snap.SnapResult
 import app.vaultchat.domain.connection.ConnResult
-import app.vaultchat.domain.realtime.RealtimeSignal
 import app.vaultchat.domain.realtime.pollWithSignals
 import app.vaultchat.ui.call.CallEntryGuard
 import app.vaultchat.ui.call.CallSession
@@ -128,6 +132,13 @@ data object NotesRoute
 /** One note; [id] is null for a new one. */
 @Serializable
 data class NoteEditorRoute(val id: String? = null, val checklist: Boolean = false)
+
+/** The two reminder modules (D-37), opened from the notes. */
+@Serializable
+data object WaterRoute
+
+@Serializable
+data object MedicineRoute
 
 @Serializable
 data class ChangePasswordRoute(val forced: Boolean)
@@ -224,6 +235,9 @@ private fun AnimatedContentTransitionScope<NavBackStackEntry>.tabExit(): ExitTra
     return tabOut(toLeft = to > from)
 }
 
+/** The screens before the chats lock: the notes and the water and medicine reminders. */
+private val NotesRoutes = listOf("NotesRoute", "NoteEditorRoute", "WaterRoute", "MedicineRoute")
+
 /** The screens behind the chats lock (D-36): the chats and all reached from them, not a call or a game in progress. */
 private val LockedRoutes = listOf(
     "HomeRoute", "ChatRoute", "MapRoute", "InboxRoute", "ShowQrRoute", "ScanQrRoute", "SnapCameraRoute", "SnapViewerRoute", "TreatsRoute",
@@ -286,7 +300,7 @@ fun VaultChatNavHost(container: AppContainer) {
     val backStack by navController.currentBackStackEntryAsState()
     val onCallScreen = backStack?.destination?.route?.contains("CallRoute") == true
     // On the notes screens a new message is still announced as "New notes added" (Push.showNewMessage).
-    val onNotes = backStack?.destination?.route?.let { it.contains("NotesRoute") || it.contains("NoteEditorRoute") } == true
+    val onNotes = backStack?.destination?.route?.let { r -> NotesRoutes.any { r.contains(it) } } == true
     LaunchedEffect(onNotes) { Push.onNotesScreen = onNotes }
     // Quick hide (owner 2026-11-26): on the chat screens, laying the phone screen-down goes straight back to the notes.
     // Never during a call, and not on the camera, which may well point down.
@@ -306,7 +320,7 @@ fun VaultChatNavHost(container: AppContainer) {
         if (!navController.popBackStack<NotesRoute>(inclusive = false)) navController.replaceAll(NotesRoute)
     }
     // Screens of a signed-in user: calls ring and live updates run on all of them (the Map too).
-    val signedIn = backStack?.destination?.route?.let { r -> listOf("NotesRoute", "NoteEditorRoute", "HomeRoute", "InboxRoute", "ShowQrRoute", "ScanQrRoute", "ChatRoute", "MapRoute", "GameRoute", "TreatsRoute").any { r.contains(it) } } == true
+    val signedIn = backStack?.destination?.route?.let { r -> (NotesRoutes + listOf("HomeRoute", "InboxRoute", "ShowQrRoute", "ScanQrRoute", "ChatRoute", "MapRoute", "GameRoute", "TreatsRoute")).any { r.contains(it) } } == true
     // Live change signals while signed in. Not tied to the screen's lifecycle, so an incoming call is
     // still noticed with the screen off while the app is open (owner request 2026-11-03).
     DisposableEffect(signedIn) {
@@ -367,6 +381,27 @@ fun VaultChatNavHost(container: AppContainer) {
         }
     }
 
+    // Water and medicine (D-37): what this phone still has to send goes out and the others' day is read when the app is
+    // opened, and again whenever someone's reminders change.
+    LifecycleStartEffect(signedIn) {
+        val job = if (!signedIn) null else scope.launch {
+            container.wellness.sync()
+            container.realtime.signals.collect { if (it is RealtimeSignal.WellnessChanged) container.wellness.sync() }
+        }
+        onStopOrDispose { job?.cancel() }
+    }
+    // A tapped reminder: its screen over the notes, so Back returns to them. Never over a call.
+    val pendingReminder by container.pendingReminder.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingReminder, signedIn, onCallScreen) {
+        val screen = pendingReminder ?: return@LaunchedEffect
+        if (!signedIn || onCallScreen) return@LaunchedEffect
+        container.pendingReminder.value = null
+        navController.navigate(if (screen == Reminders.SCREEN_WATER) WaterRoute else MedicineRoute) {
+            popUpTo(NotesRoute)
+            launchSingleTop = true
+        }
+    }
+
     // A tapped incoming-call notification: open the call screen if the call is still ringing.
     val pendingCallId by container.pendingIncomingCallId.collectAsStateWithLifecycle()
     LaunchedEffect(pendingCallId, signedIn) {
@@ -403,6 +438,8 @@ fun VaultChatNavHost(container: AppContainer) {
             LaunchedEffect(Unit) {
                 container.chatLock.lock()
                 container.passcodeLock.clear()
+                container.wellness.clear()
+                container.reminders.stopAll()
             }
             val viewModel: LoginViewModel = viewModel(
                 factory = viewModelFactory { initializer { LoginViewModel(container.authRepository, container.apiClient) { container.temporaryPassword = it } } },
@@ -446,9 +483,20 @@ fun VaultChatNavHost(container: AppContainer) {
                 onOpen = { id -> navController.navigate(NoteEditorRoute(id)) },
                 onNewChecklist = { navController.navigate(NoteEditorRoute(checklist = true)) },
                 onOpenChats = { navController.openChats() },
+                cards = { modifier ->
+                    val wellness by container.wellness.state.collectAsStateWithLifecycle()
+                    WellnessCards(
+                        wellness.own,
+                        onWater = { navController.navigate(WaterRoute) { launchSingleTop = true } },
+                        onMedicine = { navController.navigate(MedicineRoute) { launchSingleTop = true } },
+                        modifier = modifier,
+                    )
+                },
                 onSessionEnded = { navController.replaceAll(LoginRoute) },
             )
         }
+        composable<WaterRoute> { WaterScreen(container.wellness, onBack = { navController.popBackStack() }) }
+        composable<MedicineRoute> { MedicineScreen(container.wellness, onBack = { navController.popBackStack() }) }
         composable<NoteEditorRoute> { entry ->
             val route = entry.toRoute<NoteEditorRoute>()
             val viewModel: NoteEditorViewModel = viewModel(

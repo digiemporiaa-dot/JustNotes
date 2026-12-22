@@ -131,6 +131,8 @@ fun NotesScreen(
     onSessionEnded: () -> Unit,
     /** A new note that starts as a checklist (owner 2026-11-25). */
     onNewChecklist: () -> Unit = {},
+    /** Shown between the title and the notes: the water and medicine cards (D-37). */
+    cards: @Composable (Modifier) -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     LifecycleResumeEffect(Unit) {
@@ -176,6 +178,7 @@ fun NotesScreen(
                     )
                 }
             }
+            cards(Modifier.padding(start = Spacing.screen, end = Spacing.screen, bottom = Spacing.md))
             if (state.notes.isNotEmpty()) {
                 SearchField(query, onChange = { query = it }, modifier = Modifier.padding(horizontal = Spacing.screen))
                 Spacer(Modifier.height(Spacing.md))

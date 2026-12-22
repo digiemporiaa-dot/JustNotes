@@ -351,6 +351,7 @@ Envelope: `{ "type": string, "data": object }`
 | S→C | `game.fire` | the same | The other player fired: fly the bullet here |
 | C→S | `game.hit` | `{ gameId, seq, part: head \| body \| legs }` | Jet Duel: this player's bullet `seq` struck the other player |
 | S→C | `game.hit` | `{ gameId, seq, part, hp, lives, weapon, kind, target: you \| peer }` | Jet Duel: to both, who was hit, with what is left (a lost life refills `hp`), `kind` `normal`. Arrow Duel: to both too (`weapon` `bow`, `kind` the arrow; ice freezes the bow 2 s) |
+| S→C | `wellness.changed` | `{}` | Water or medicine reminders (D-37) of this user or a connected person changed: `GET /wellness` now |
 | S→C | `treat.changed` | `{ connectionId }` | Party/Date/Gift buckets changed (D-34): `GET /connections/{id}/treats` now |
 
 Signals are best effort. Polling stays as the fallback: the chat polls every 2 s without a socket and
@@ -480,3 +481,20 @@ them (`404` otherwise). An item:
 - WebSocket `treat.changed { connectionId }` to both people on any change; a content-free `{"t":"msg"}` push to the
   person who must act next (shown as "New notes added").
 
+
+## 15. Water and medicine reminders (D-37, 2026-12-22)
+
+The user's own reminders and those of the people they are connected with. `day` is the user's own calendar day
+(`YYYY-MM-DD`, at most about two days from the server's date, else `400`); `minute` is minutes after midnight (0–1439). The phone
+makes the ids of glasses and medicines (UUID), so a request repeated after a lost answer counts once. Writes answer
+`204`, 120/min each. Only the user changes their own (`404` for someone else's medicine; deleting someone else's does nothing).
+
+- `GET /wellness?day=` → `{ people: [{ mine, username, nickname, avatar, water: { enabled, goal, startMinute, endMinute,
+  intervalMinutes, drinks: [{ id, at }] }, medicines: [{ id, name, dose, times, doses: [{ minute, status: "taken" | "skipped", at }] }] }] }`,
+  the user first; `drinks` and `doses` of that day only.
+- `PUT /wellness/water` `{ enabled, goal: 1–20, startMinute, endMinute, intervalMinutes: 30–480 }` (start before end).
+- `PUT /wellness/water/drinks/{id}` `{ day }`: one glass (at most 60 a day, else `409`); `DELETE` takes it back.
+- `PUT /wellness/medicines/{id}` `{ name: 1–60 characters, dose: 0–60, times: [1–8 minutes] }` adds or changes (at most 30, else
+  `409`); `DELETE` removes it with its doses.
+- `PUT /wellness/medicines/{id}/doses/{day}/{minute}` `{ status }`; `DELETE` clears it.
+- WebSocket `wellness.changed` to the user and everyone connected with them on any change. No push: each phone rings its own alarms.

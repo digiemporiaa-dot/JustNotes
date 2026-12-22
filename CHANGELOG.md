@@ -16,6 +16,11 @@ Versions of the Android app (`versionName`) and the backend (`package.json`). Th
 - **Clearer update errors:** a failed in-app update now says why (Samsung Auto Blocker, free space, download, …), and
   Retry always fetches the latest build.
 
+### Water and medicine
+- **Water:** set a daily goal and get reminded; a 3D body fills up with every glass.
+- **Medicine:** your phone rings like an alarm at each dose; the 3D body heals as you take them.
+- The people you are connected with can see your day, and you theirs.
+
 ### Just Notes
 - **Live notes:** new notes and lines from others appear at once.
 - **Quick hide:** put the phone screen-down on the chats and the app goes back to the notes.

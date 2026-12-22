@@ -136,6 +136,7 @@ class RealtimeClient(
             "snap.changed" -> field("connectionId")?.let { RealtimeSignal.SnapChanged(it) }
             "connection.changed" -> field("requestId")?.let { RealtimeSignal.ConnectionChanged(it) }
             "notes.changed" -> field("noteId")?.let { RealtimeSignal.NotesChanged(it) }
+            "wellness.changed" -> RealtimeSignal.WellnessChanged
             "game.changed" -> field("connectionId")?.let { RealtimeSignal.GameChanged(it) }
             "treat.changed" -> field("connectionId")?.let { RealtimeSignal.TreatChanged(it) }
             "game.move" -> {

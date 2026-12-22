@@ -1,0 +1,319 @@
+package app.vaultchat.platform.reminder
+
+import android.Manifest
+import android.app.AlarmManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.RingtoneManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import app.vaultchat.MainActivity
+import app.vaultchat.R
+import app.vaultchat.VaultChatApplication
+import app.vaultchat.data.wellness.WellnessRepository
+import app.vaultchat.domain.wellness.DoseStatus
+import app.vaultchat.domain.wellness.DoseTime
+import app.vaultchat.domain.wellness.Medicine
+import app.vaultchat.domain.wellness.ReminderTimes
+import app.vaultchat.platform.push.Push
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+
+/**
+ * Rings the water and medicine reminders (D-37, owner 2026-12-22) with Android's alarms, so they come with the app closed
+ * and without a network. Water: an ordinary notification with "I drank a glass". Medicine, like an alarm clock (owner's
+ * choice): the alarm sound over and over and a full screen until "Taken" or "In 10 minutes" is pressed; left alone it
+ * stops after [RING_MS] and rings again [AGAIN_MS] after it began, [MAX_RINGS] times in all.
+ */
+class Reminders(context: Context, private val repository: WellnessRepository, private val inCall: () -> Boolean) {
+    private val context = context.applicationContext
+    private val alarms = this.context.getSystemService(AlarmManager::class.java)
+    private val manager = NotificationManagerCompat.from(this.context)
+
+    private val _ringing = MutableStateFlow<DoseTime?>(null)
+
+    /** The dose time ringing now; the alarm screen closes when it is answered (there, or on the notification). */
+    val ringing: StateFlow<DoseTime?> = _ringing.asStateFlow()
+
+    init {
+        val system = this.context.getSystemService(NotificationManager::class.java)
+        system.createNotificationChannel(
+            NotificationChannel(CHANNEL_WATER, this.context.getString(R.string.channel_water), NotificationManager.IMPORTANCE_DEFAULT),
+        )
+        system.createNotificationChannel(
+            NotificationChannel(CHANNEL_MEDICINE, this.context.getString(R.string.channel_medicine), NotificationManager.IMPORTANCE_HIGH).apply {
+                val sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                setSound(sound, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 700, 500, 700, 1100)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            },
+        )
+    }
+
+    /** Sets the next water and the next medicine alarm from what is planned now; replaces those set before. */
+    fun schedule() {
+        val own = repository.state.value.own
+        val now = LocalDateTime.now()
+        val water = pending(intent(ACTION_WATER), REQUEST_WATER)
+        when (val at = ReminderTimes.nextWater(own, now)) {
+            null -> alarms.cancel(water)
+            else -> set(at, water, clock = false)
+        }
+        val dose = ReminderTimes.nextDose(own, now)
+        if (dose == null) {
+            alarms.cancel(pending(intent(ACTION_MEDICINE), REQUEST_MEDICINE))
+        } else {
+            set(dose.at, pending(medicineIntent(dose, 1), REQUEST_MEDICINE), clock = true)
+        }
+        // Answered in the app while it rings: stop.
+        _ringing.value?.let { if (own.due(it.day, it.minute).isEmpty()) quiet() }
+        if (own.drinksOn(now.toLocalDate()) >= own.plan.goal) manager.cancel(ID_WATER)
+    }
+
+    private fun set(at: LocalDateTime, what: PendingIntent, clock: Boolean) {
+        val ms = at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarms.canScheduleExactAlarms()
+        when {
+            !exact -> alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ms, what)
+            // Android shows the next alarm on the lock screen and never delays an alarm clock.
+            clock -> alarms.setAlarmClock(AlarmManager.AlarmClockInfo(ms, open(SCREEN_MEDICINE)), what)
+            else -> alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ms, what)
+        }
+    }
+
+    // ---- Water -----------------------------------------------------------------------------------------------------
+
+    fun remindWater() {
+        val own = repository.state.value.own
+        val count = own.drinksOn(LocalDate.now())
+        if (own.plan.enabled && count < own.plan.goal && mayNotify()) {
+            val n = NotificationCompat.Builder(context, CHANNEL_WATER)
+                .setSmallIcon(R.drawable.ic_water)
+                .setContentTitle(context.getString(R.string.water_reminder_title))
+                .setContentText(context.getString(R.string.water_count, count, own.plan.goal))
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setAutoCancel(true)
+                .setTimeoutAfter(own.plan.intervalMinutes * 60_000L)
+                .setContentIntent(open(SCREEN_WATER))
+                .addAction(0, context.getString(R.string.water_drank), pending(intent(ACTION_DRANK), REQUEST_DRANK))
+                .build()
+            notify(ID_WATER, n)
+        }
+        schedule()
+    }
+
+    fun drank() {
+        manager.cancel(ID_WATER)
+        repository.drink()
+    }
+
+    // ---- Medicine --------------------------------------------------------------------------------------------------
+
+    fun ring(dose: DoseTime, attempt: Int) {
+        val due = repository.state.value.own.due(dose.day, dose.minute)
+        if (due.isEmpty()) {
+            schedule()
+            return
+        }
+        if (mayNotify()) {
+            _ringing.value = dose
+            val screen = Intent(context, MedicineAlarmActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
+                .putDose(dose)
+            val full = PendingIntent.getActivity(context, REQUEST_ALARM_SCREEN, screen, FLAGS)
+            val n = NotificationCompat.Builder(context, CHANNEL_MEDICINE)
+                .setSmallIcon(R.drawable.ic_medicine)
+                .setContentTitle(context.getString(R.string.medicine_reminder_title))
+                .setContentText(due.joinToString(", ", transform = ::label))
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setOngoing(true)
+                .setTimeoutAfter(RING_MS)
+                .setContentIntent(full)
+                .setFullScreenIntent(full, true)
+                .setDeleteIntent(pending(intent(ACTION_SILENCED), REQUEST_DELETED))
+                .addAction(0, context.getString(R.string.medicine_later), pending(answer(ACTION_LATER, dose), REQUEST_LATER))
+                .addAction(0, context.getString(R.string.medicine_taken), pending(answer(ACTION_TAKEN, dose), REQUEST_TAKEN))
+                .build()
+            // The alarm sound repeats until it is answered; during a call it sounds once.
+            if (!inCall()) n.flags = n.flags or Notification.FLAG_INSISTENT
+            notify(ID_MEDICINE, n)
+            // Android opens the full screen by itself only on a locked or dark phone (as for calls, see Push).
+            if (Push.canOpenOverOtherApps(context)) runCatching { context.startActivity(screen) }
+        }
+        if (attempt < MAX_RINGS) ringAgain(dose, AGAIN_MS, attempt + 1)
+        schedule()
+    }
+
+    private fun ringAgain(dose: DoseTime, inMs: Long, attempt: Int) {
+        set(LocalDateTime.now().plusNanos(inMs * 1_000_000), pending(medicineIntent(dose, attempt).setAction(ACTION_AGAIN), REQUEST_AGAIN), clock = true)
+    }
+
+    fun answer(dose: DoseTime, status: DoseStatus) {
+        quiet()
+        repository.setDoses(repository.state.value.own.due(dose.day, dose.minute).map { it.id }, dose.day, dose.minute, status)
+    }
+
+    fun later(dose: DoseTime) {
+        quiet()
+        ringAgain(dose, LATER_MS, 1)
+    }
+
+    /** The alarm screen was opened, perhaps by a new run of the app: it stays while there is something to answer. */
+    fun opened(dose: DoseTime) {
+        if (repository.state.value.own.due(dose.day, dose.minute).isNotEmpty()) _ringing.value = dose
+    }
+
+    /** Swiped away, or [RING_MS] over: it is quiet now, and rings again at the time set when it began. */
+    fun silenced() {
+        _ringing.value = null
+    }
+
+    private fun quiet() {
+        alarms.cancel(pending(intent(ACTION_AGAIN), REQUEST_AGAIN))
+        manager.cancel(ID_MEDICINE)
+        _ringing.value = null
+    }
+
+    /** After the phone was off: a dose of the last hour that nobody answered rings now. */
+    fun afterBoot() {
+        schedule()
+        ReminderTimes.missedDose(repository.state.value.own, LocalDateTime.now())?.let { ring(it, 1) }
+    }
+
+    fun stopAll() {
+        quiet()
+        manager.cancel(ID_WATER)
+        schedule()
+    }
+
+    // ---- Helpers ---------------------------------------------------------------------------------------------------
+
+    private fun label(m: Medicine) = if (m.dose.isBlank()) m.name else "${m.name} (${m.dose})"
+
+    private fun mayNotify() = Build.VERSION.SDK_INT < 33 ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    @Suppress("MissingPermission") // every caller asks mayNotify() first
+    private fun notify(id: Int, n: Notification) = manager.notify(id, n)
+
+    private fun intent(action: String) = Intent(context, ReminderReceiver::class.java).setAction(action)
+
+    private fun medicineIntent(dose: DoseTime, attempt: Int) = intent(ACTION_MEDICINE).putDose(dose).putExtra(EXTRA_ATTEMPT, attempt)
+
+    private fun answer(action: String, dose: DoseTime) = intent(action).putDose(dose)
+
+    private fun pending(what: Intent, request: Int) = PendingIntent.getBroadcast(context, request, what, FLAGS)
+
+    private fun open(screen: String) = PendingIntent.getActivity(
+        context,
+        if (screen == SCREEN_WATER) REQUEST_OPEN_WATER else REQUEST_OPEN_MEDICINE,
+        Intent(context, MainActivity::class.java).putExtra(EXTRA_SCREEN, screen).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        FLAGS,
+    )
+
+    companion object {
+        const val RING_MS = 5 * 60_000L
+        const val AGAIN_MS = 10 * 60_000L
+        const val LATER_MS = 10 * 60_000L
+        const val MAX_RINGS = 3
+
+        /** On an intent for [MainActivity]: the reminder screen to open. */
+        const val EXTRA_SCREEN = "open_reminder"
+        const val SCREEN_WATER = "water"
+        const val SCREEN_MEDICINE = "medicine"
+
+        internal const val ACTION_WATER = "app.vaultchat.reminder.WATER"
+        internal const val ACTION_DRANK = "app.vaultchat.reminder.DRANK"
+        internal const val ACTION_MEDICINE = "app.vaultchat.reminder.MEDICINE"
+        internal const val ACTION_AGAIN = "app.vaultchat.reminder.AGAIN"
+        internal const val ACTION_TAKEN = "app.vaultchat.reminder.TAKEN"
+        internal const val ACTION_LATER = "app.vaultchat.reminder.LATER"
+        internal const val ACTION_SILENCED = "app.vaultchat.reminder.SILENCED"
+        internal const val EXTRA_ATTEMPT = "attempt"
+        private const val EXTRA_DAY = "day"
+        private const val EXTRA_MINUTE = "minute"
+
+        private const val CHANNEL_WATER = "water_reminders"
+        private const val CHANNEL_MEDICINE = "medicine_alarms"
+        private const val ID_WATER = 3701
+        private const val ID_MEDICINE = 3702
+        private const val REQUEST_WATER = 1
+        private const val REQUEST_DRANK = 2
+        private const val REQUEST_MEDICINE = 3
+        private const val REQUEST_AGAIN = 4
+        private const val REQUEST_TAKEN = 5
+        private const val REQUEST_LATER = 6
+        private const val REQUEST_DELETED = 7
+        private const val REQUEST_ALARM_SCREEN = 8
+        private const val REQUEST_OPEN_WATER = 3711
+        private const val REQUEST_OPEN_MEDICINE = 3712
+        private const val FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+
+        fun Intent.putDose(dose: DoseTime): Intent = putExtra(EXTRA_DAY, dose.day.toString()).putExtra(EXTRA_MINUTE, dose.minute)
+
+        fun Intent.dose(): DoseTime? {
+            val day = getStringExtra(EXTRA_DAY)?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return null
+            return getIntExtra(EXTRA_MINUTE, -1).takeIf { it in 0..1439 }?.let { DoseTime(day, it) }
+        }
+    }
+}
+
+/** The reminders' alarms and the buttons on their notifications. */
+class ReminderReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val container = (context.applicationContext as VaultChatApplication).container
+        // Signed out: an alarm set before does nothing.
+        if (container.authRepository.currentUser() == null) return
+        val reminders = container.reminders
+        val dose = with(Reminders) { intent.dose() }
+        when (intent.action) {
+            Reminders.ACTION_WATER -> reminders.remindWater()
+            Reminders.ACTION_DRANK -> reminders.drank()
+            Reminders.ACTION_MEDICINE, Reminders.ACTION_AGAIN -> if (dose != null) reminders.ring(dose, intent.getIntExtra(Reminders.EXTRA_ATTEMPT, 1))
+            Reminders.ACTION_TAKEN -> if (dose != null) reminders.answer(dose, DoseStatus.TAKEN)
+            Reminders.ACTION_LATER -> if (dose != null) reminders.later(dose)
+            Reminders.ACTION_SILENCED -> {
+                reminders.silenced()
+                return
+            }
+            else -> return
+        }
+        // Keep the app alive a moment so what was pressed reaches the server; if not, it is sent when the app opens next.
+        val done = goAsync()
+        container.applicationScope.launch {
+            withTimeoutOrNull(8_000) { container.wellness.sync() }
+            done.finish()
+        }
+    }
+}
+
+/** Android forgets alarms when it restarts, and they move with the clock: set them again. */
+class ReminderBootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val container = (context.applicationContext as VaultChatApplication).container
+        if (container.authRepository.currentUser() == null) return
+        when (intent.action) {
+            Intent.ACTION_BOOT_COMPLETED -> container.reminders.afterBoot()
+            Intent.ACTION_MY_PACKAGE_REPLACED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED -> container.reminders.schedule()
+        }
+    }
+}

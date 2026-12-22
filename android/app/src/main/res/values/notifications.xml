@@ -20,4 +20,13 @@
     <string name="chat_new_message">New notes added</string>
     <!-- An Arrow Duel invite (D-33) reads like any other note, so the game stays as hidden as the chats. -->
     <string name="game_invite_notification">New notes added</string>
+    <!-- Water and medicine reminders (D-37). -->
+    <string name="channel_water">Water reminders</string>
+    <string name="channel_medicine">Medicine alarms</string>
+    <string name="water_reminder_title">Time to drink water</string>
+    <string name="water_count">%1$d of %2$d glasses today</string>
+    <string name="water_drank">I drank a glass</string>
+    <string name="medicine_reminder_title">Time for your medicine</string>
+    <string name="medicine_taken">Taken</string>
+    <string name="medicine_later">In 10 minutes</string>
 </resources>

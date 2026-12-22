@@ -122,6 +122,19 @@ class AppContainer(context: Context) {
         if (activeCall.value === session) activeCall.value = null
     }
 
+    /** Daily water and medicine reminders (D-37): the data, and the alarms that ring them. */
+    val wellness = app.vaultchat.data.wellness.WellnessRepository(
+        app.vaultchat.data.wellness.WellnessApi(httpJson, caller),
+        app.vaultchat.platform.reminder.PrefsWellnessStore(appContext),
+        applicationScope,
+        userId = { authRepository.currentUser()?.id },
+    )
+    val reminders = app.vaultchat.platform.reminder.Reminders(appContext, wellness, inCall = { activeCall.value != null })
+        .also { wellness.onOwnChanged = it::schedule }
+
+    /** The reminder screen a tapped notification asked for ([app.vaultchat.platform.reminder.Reminders.EXTRA_SCREEN]). */
+    val pendingReminder = MutableStateFlow<String?>(null)
+
     val permissionPreferences = PermissionPreferences(appContext)
 
     /** The chats lock (D-36, owner 2026-12-21): the passcode kept on this phone, and whether the chats are open now. */

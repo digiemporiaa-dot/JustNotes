@@ -52,6 +52,9 @@ model User {
   snapsReceived              Snap[]                    @relation("SnapRecipient")
   notes                      Note[]
   noteLines                  NoteLine[]
+  waterPlan                  WaterPlan?
+  waterDrinks                WaterDrink[]
+  medicines                  Medicine[]
   nicknames                  Nickname[]
   treatsWon                  DuelTreat[]               @relation("TreatWinner")
   treatsOwed                 DuelTreat[]               @relation("TreatLoser")
@@ -484,4 +487,73 @@ model DuelTreat {
 
   @@index([connectionId, createdAt])
   @@map("duel_treats")
+}
+
+/// Daily water reminders (D-37, owner 2026-12-22): how many glasses a day and when to be reminded (minutes after
+/// midnight, the user's own clock).
+model WaterPlan {
+  userId          String   @id @map("user_id") @db.Uuid
+  enabled         Boolean  @default(false)
+  /// 1..20 glasses (CHECK in SQL)
+  goal            Int      @db.SmallInt
+  startMinute     Int      @map("start_minute") @db.SmallInt
+  endMinute       Int      @map("end_minute") @db.SmallInt
+  /// 30..480 (CHECK in SQL)
+  intervalMinutes Int      @map("interval_minutes") @db.SmallInt
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("water_plans")
+}
+
+/// One glass of water (D-37). The phone makes the id, so a repeated request counts once. Deleted after 30 days.
+model WaterDrink {
+  id        String   @id @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  /// The user's own calendar day.
+  day       DateTime @db.Date
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, day])
+  @@index([day])
+  @@map("water_drinks")
+}
+
+/// A medicine taken every day at [times] (D-37), written by its user; no medical data is checked or suggested.
+model Medicine {
+  id        String   @id @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  /// 1 to 60 characters (CHECK in SQL).
+  name      String
+  /// Free text such as "1 tablet", at most 60 characters (CHECK in SQL).
+  dose      String   @default("")
+  /// 1..8 minutes after midnight (CHECK in SQL).
+  times     Int[]
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user  User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  doses MedicineDose[]
+
+  @@index([userId, createdAt])
+  @@map("medicines")
+}
+
+/// A dose taken or skipped (D-37). Deleted after 30 days.
+model MedicineDose {
+  medicineId String   @map("medicine_id") @db.Uuid
+  day        DateTime @db.Date
+  minute     Int      @db.SmallInt
+  /// "taken" | "skipped" (CHECK in SQL)
+  status     String
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  medicine Medicine @relation(fields: [medicineId], references: [id], onDelete: Cascade)
+
+  @@id([medicineId, day, minute])
+  @@index([day])
+  @@map("medicine_doses")
 }

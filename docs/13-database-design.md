@@ -391,3 +391,13 @@ Index `(connection_id, created_at)`. Kept until the connection or a user is dele
 is in the database, so it is in the backups (`deploy/backup/backup.sh` does not exclude this table). A rejected photo
 is set to null (deleted from the live database; older backups still hold it until they age out, docs/16).
 
+## Water and medicine reminders (D-37, 2026-12-22, migration `20261222060000_wellness`)
+
+| Table | Holds | Notes |
+|---|---|---|
+| `water_plans` | `user_id` (PK), `enabled`, `goal`, `start_minute`, `end_minute`, `interval_minutes`, `updated_at` | One row per user who set it up; limits by CHECK (goal 1–20, start < end, interval 30–480) |
+| `water_drinks` | `id` (made by the phone), `user_id`, `day` (DATE, the user's own), `created_at` | One row per glass; deleted after 30 days (`RetentionService`) |
+| `medicines` | `id` (made by the phone), `user_id`, `name` (1–60), `dose` (≤ 60), `times` (INTEGER[], 1–8 minutes after midnight) | Written by the user; health-related text, so never logged |
+| `medicine_doses` | (`medicine_id`, `day`, `minute`) PK, `status` `taken` \| `skipped`, `created_at` | Deleted after 30 days, or with the medicine |
+
+All rows go with the user (`ON DELETE CASCADE`). They are in the database backups.

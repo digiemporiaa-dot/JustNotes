@@ -50,6 +50,7 @@
   "overrides": {
     "effect": "3.22.5",
     "fast-xml-parser": "5.12.1",
+    "mysql2": "3.27.0",
     "rimraf": {
       "glob": "14.0.6"
     }

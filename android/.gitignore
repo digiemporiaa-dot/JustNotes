@@ -9,3 +9,4 @@ google-services.json
 *.iml
 captures/
 .kotlin/
+.cxx/

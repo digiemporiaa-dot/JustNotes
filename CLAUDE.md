@@ -59,6 +59,9 @@ decisions there are either recorded as decided or still open; never decide an op
 - The chats lock (D-36, owner 2026-12-21): the chats and every screen reached from them open only after the fingerprint,
   face or the user's own 4–6 digit passcode, every time, always on, and not at all on a phone without a screen lock. The
   passcode stays on the phone (keyed hash). Do not weaken it, add an off switch or send the passcode anywhere without the owner.
+- Water and medicine reminders (D-37, owner 2026-12-22): on the notes screen, before the chats lock; seen by the people the
+  user is connected with, changed only by the user. Medicine names are health data: never log them, never show them to the
+  administrator. No dosage advice, interaction checks or health claims, without the owner.
 - Do not claim end-to-end encryption, guaranteed screenshot prevention, or guaranteed deletion. (Chats set
   `FLAG_SECURE` per D-23, which stops ordinary screenshots and recordings, not another camera or a rooted phone.)
 - Do not claim the VPS supports N simultaneous calls or 1080p without real-device test results.
