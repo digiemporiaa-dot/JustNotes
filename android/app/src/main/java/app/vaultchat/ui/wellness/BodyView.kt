@@ -234,9 +234,9 @@ private class BodyRenderer(private val state: BodyState) : GLSurfaceView.Rendere
         val target = state.target
         if (shown < 0f) shown = target
         val playing = state.playing
-        val since = playing?.let { (now - it.startNanos) / 1e9f }?.takeIf { it < BodyScene.ACTION_S }
+        val since = if (playing == null) null else ((now - playing.startNanos) / 1e9f).takeIf { it < BodyScene.ACTION_S }
         val from: Float
-        if (since != null && playing != null) {
+        if (playing != null && since != null) {
             from = playing.from
             shown = target
         } else {

@@ -746,6 +746,9 @@ the deployed system.
   wave of light runs through the body and red places turn green. Phones without OpenGL ES 3.0 see a plain coloured background.
 - **Checked:** `WellnessTest` (4), `WellnessRepositoryTest` (3) and `BodySceneTest` (4) pass locally on a plain JVM; the same
   meshes and GPU programs were rendered in headless Chromium (WebGL2) to judge the look.
+- **Built here on 2026-12-22** (Android SDK 35): `assembleDebug`, `lintDebug` and all 179 unit tests pass, with a stand-in for the
+  one library that could not be downloaded here (LiveKit's `audioswitch`, from jitpack.io). CI builds with the real one.
+- **Not seen yet:** the screens around the 3D body (cards, sheets, alarm screen).
 - **Not checked on a phone:** alarm sound and full screen (some makers' battery savers delay alarms), smoothness, heat.
 - Status: **needs a backend redeploy (runs the migration) and a new APK.** An app newer than the server loses nothing: its
   changes wait on the phone.
