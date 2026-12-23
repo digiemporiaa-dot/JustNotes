@@ -776,12 +776,19 @@ the deployed system.
 
 - **Backend:** migration `20261223060000_finance`; `src/finance` (entries, goal, fixed score, tips), `src/ai` (Claude through the
   official SDK, OpenAI and Gemini by HTTPS; keys encrypted in the database), routes in docs/14 §16, Admin Console page `/admin/ai`.
-- **App:** `domain/finance` (paise, ₹ the Indian way, categories), `data/finance`, `ui/finance` (month, credit and debit sides, score,
+- **App:** `domain/finance` (paise, ₹ the Indian way, categories), `data/finance`, `ui/finance` (month, income and expense sides, score,
   goal, AI tips, where it went, six months; other people's months to look at). The cards on the notes screen are now two by two.
   Needs a connection: the server keeps the months, nothing waits on the phone.
 - **Checked:** `test/finance.integration.test.ts` (5), `test/ai.test.ts` (6), one more in `test/admin.integration.test.ts`; whole suite 202
   tests pass locally against PostgreSQL 16, with typecheck and lint. App: `FinanceTest` (4), `FinanceViewModelTest` (4); all 195 unit
   tests, `assembleDebug` and `lintDebug` pass locally. Chart colours checked for colour-blind eyes.
+- **Balance from last month (owner 2026-12-23, after v1032):** `opening` in `GET /finance/{month}`, a balance card in the app, and the sides
+  renamed to Income and Expenses. No migration. Covered in the same integration tests and one more in `FinanceViewModelTest`.
+- **3D money tree (owner 2026-12-23):** `ui/finance/tree3d` (shapes and shaders made in code, no model or picture files) and `TreeView`,
+  behind the whole Finance screen; the lists lie on a sheet that is pulled up over it, and drawing stops while the tree is covered. Size,
+  leaves and coins follow the share of income saved (full at the goal, or at 30 % without one); a heap shows money put aside. Phones
+  without OpenGL ES 3.0 get a plain picture. All 203 unit tests pass (build and lint OK); `TreeSceneTest` (7) checks the shapes, the states and that the tree stays between title and
+  sheet. Looked at in headless Chromium with the same shapes and shaders. **Requires verification:** speed and look on a real phone.
 - **Not checked:** a real answer from any AI company (tests use stand-ins; the default OpenAI and Gemini model names come from their
   SDK packages, use "Test" in the Admin Console), the screens on a phone.
 - Status: **needs a backend redeploy (runs the migration), a new APK, and an AI key saved in the Admin Console for the tips.**

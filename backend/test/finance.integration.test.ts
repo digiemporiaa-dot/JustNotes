@@ -97,6 +97,14 @@ describe.skipIf(!TEST_DB_URL)("monthly finance (PostgreSQL)", () => {
     expect(mine.history).toHaveLength(6);
     expect(mine.history.at(-1)).toEqual({ month, income: 50_000_00, expense: 12_345_50, putAside: 5_000_00 });
     expect(mine.history.at(-2)).toEqual({ month: before.slice(0, 7), income: 40_000_00, expense: 39_000_00, putAside: 0 });
+    // Carried over from all earlier months; the money put aside is no longer in hand.
+    expect(mine.opening).toBe(1_000_00);
+    const older = new Date(Date.UTC(Number(before.slice(0, 4)), Number(before.slice(5, 7)) - 2, 15)).toISOString().slice(0, 10);
+    const old = [await add(alice.token, entry("income", 7_000_00, "gift", older)), await add(alice.token, entry("saving", 9_500_00, "gold", older))];
+    expect((await read(alice.token)).people[0].opening).toBe(-1_500_00);
+    expect((await read(alice.token, before.slice(0, 7))).people[0].opening).toBe(-2_500_00);
+    expect((await read(alice.token, older.slice(0, 7))).people[0].opening).toBe(0);
+    for (const id of old) await req(alice.token, "DELETE", `/finance/entries/${id}`);
     expect(mine.score).toEqual({ total: 100, saving: 50, goal: 30, better: 20 });
     expect(mine.entries).toHaveLength(3);
     expect(mine.entries.find((e: { id: string }) => e.id === food)).toEqual({ id: food, day: today, kind: "expense", amount: 12_345_50, category: "food", note: "Kirana" });
@@ -122,6 +130,10 @@ describe.skipIf(!TEST_DB_URL)("monthly finance (PostgreSQL)", () => {
     expect(seen.map((p: { username: string }) => p.username)).toEqual(["bob", "alice"]);
     expect(seen[1]).toMatchObject({ mine: false, entries: [{ id, note: "Zomato", amount: 450_00 }] });
     expect((await read(carol.token)).people).toHaveLength(1);
+    // Two people's earlier months are not mixed.
+    await add(alice.token, entry("income", 100_00, "salary", before));
+    await add(bob.token, entry("expense", 30_00, "food", before));
+    expect((await read(bob.token)).people.map((p: { opening: number }) => p.opening)).toEqual([-30_00, 100_00]);
 
     expect((await req(bob.token, "PUT", `/finance/entries/${id}`, entry("expense", 1, "food"))).statusCode).toBe(404);
     await req(bob.token, "DELETE", `/finance/entries/${id}`);

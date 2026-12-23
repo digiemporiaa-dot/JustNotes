@@ -649,8 +649,11 @@
     <!-- Monthly finance (D-39, owner 2026-12-23). -->
     <string name="finance_title">Finance</string>
     <string name="finance_card">Your month</string>
-    <string name="finance_credit">Credit</string>
-    <string name="finance_debit">Debit</string>
+    <string name="finance_expenses">Expenses</string>
+    <string name="finance_plus_aside">and %1$s put aside</string>
+    <string name="finance_opening">Balance from last month</string>
+    <string name="finance_balance_now">Balance now</string>
+    <string name="finance_balance_end">Balance at the end</string>
     <string name="finance_income">Income</string>
     <string name="finance_expense">Expense</string>
     <string name="finance_saving">Put aside</string>
@@ -672,7 +675,7 @@
     <string name="finance_part_saving">Share saved</string>
     <string name="finance_part_goal">Goal reached</string>
     <string name="finance_part_better">Vs last month</string>
-    <string name="finance_empty">Add what came in on the Credit side and what went out on the Debit side.</string>
+    <string name="finance_empty">Add what came in on the Income side and what went out on the Expenses side.</string>
     <string name="finance_empty_other">Nothing here for this month yet.</string>
     <string name="finance_goal">Saving goal</string>
     <string name="finance_goal_set">Set</string>

@@ -516,9 +516,10 @@ repeated after a lost answer counts once. Writes answer `204`. Only the user cha
 else's entry; deleting someone else's does nothing).
 
 - `GET /finance/{month}` → `{ ai: { company, left } | null, people: [{ mine, username, nickname, avatar, goal, score: { total, saving,
-  goal, better } | null, history: [{ month, income, expense, putAside }], entries: [{ id, day, kind, amount, category, note }],
+  goal, better } | null, opening, history: [{ month, income, expense, putAside }], entries: [{ id, day, kind, amount, category, note }],
   tips: { summary, tips: [{ title, detail, saves }], at } | null }] }`, the user first. `history` is the asked month and the five
-  before it, oldest first. `ai` is null while no company is in use; `left` is how many tips can still be asked for today.
+  before it, oldest first. `opening` is the balance carried over from all earlier months: income − expenses − money put aside (may be
+  negative). `ai` is null while no company is in use; `left` is how many tips can still be asked for today.
 - `PUT /finance/entries/{id}` `{ day, kind: "income" | "expense" | "saving", amount: 1–2000000000, category, note: ≤ 60 characters }`
   adds or changes (at most 500 a month, else `409`); `DELETE` removes. Categories: income `salary business freelance interest gift
   refund other`; expense `food eatingout rent bills travel shopping health education family fun loan other`; saving `bank deposit

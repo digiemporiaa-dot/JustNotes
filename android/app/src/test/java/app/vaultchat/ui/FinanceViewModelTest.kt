@@ -78,6 +78,16 @@ class FinanceViewModelTest {
     }
 
     @Test
+    fun `the balance carries last month over and leaves out money put aside`() {
+        val month = HistoryDto("2026-12", 55_000_00, 31_345_50, 10_000_00)
+        val p = PersonFinanceDto(true, "me", opening = 12_000_00, history = listOf(month))
+        assertEquals(25_654_50L, p.balance)
+        assertEquals(23_654_50L, p.month.saved)
+        assertEquals(-3_345_50L, p.copy(opening = -17_000_00).balance)
+        assertNull("a server that does not send it yet", p.copy(opening = null).balance)
+    }
+
+    @Test
     fun `without a connection the entry form stays open and the month stays shown`() = runTest(dispatcher) {
         val m = model()
         advanceUntilIdle()
