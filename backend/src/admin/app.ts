@@ -17,6 +17,8 @@ import { safeEqual } from "../auth/tokens.js";
 import { buildLoggerOptions } from "../logger.js";
 import { ADMIN_SESSION_POLICY, AdminLoginError, type AdminContext, type AdminService } from "./service.js";
 import { csrfField, esc, fmt, page } from "./views.js";
+import type { AiService } from "../ai/service.js";
+import { AI_PROVIDER_INFO } from "../ai/client.js";
 import { LOCATION_HISTORY, type LocationService } from "../location/service.js";
 
 const COOKIE = "vc_admin";
@@ -34,6 +36,8 @@ export interface AdminAppDeps {
   settings?: SettingsService;
   /** Location sharing (D-06): shown per user; each view of a point is audited. */
   location?: LocationService;
+  /** AI companies for the finance tips (D-39). */
+  ai?: AiService;
   logger?: FastifyServerOptions["logger"];
 }
 
@@ -495,6 +499,72 @@ export function buildAdminApp(deps: AdminAppDeps): FastifyInstance {
         return reply.redirect("/admin/settings", 303);
       },
     );
+  }
+
+  // ------------------------------------------------------------------ AI keys (D-39)
+
+  const ai = deps.ai;
+  if (ai) {
+    const aiBody = {
+      type: "object",
+      required: ["csrf", "provider"],
+      additionalProperties: false,
+      properties: { csrf: { type: "string", maxLength: 100 }, provider: { type: "string", maxLength: 20 } },
+    } as const;
+
+    const aiPage = async (request: FastifyRequest, reply: FastifyReply, result?: { provider: string; problem: string | null }) => {
+      const csrf = ctxOf(request).session.csrfToken;
+      const cards = (await ai.list()).map((p) => {
+        const info = AI_PROVIDER_INFO[p.provider];
+        const hidden = `${csrfField(csrf)}<input type="hidden" name="provider" value="${esc(p.provider)}">`;
+        const tested = result?.provider === p.provider
+          ? result.problem === null ? `<p><strong>It works.</strong></p>` : `<p class="error">${esc(result.problem)}</p>`
+          : "";
+        const button = (action: string, label: string, cls = "") =>
+          `<form class="inline" method="post" action="/admin/ai/${action}">${hidden}<button${cls ? ` class="${cls}"` : ""}>${label}</button></form>`;
+        return `<section class="card"><h2>${esc(info.label)}${p.active ? ` <span class="muted">(in use)</span>` : ""}</h2>${tested}
+          <form method="post" action="/admin/ai" autocomplete="off">${hidden}
+            <label for="k-${p.provider}">API key ${p.keyHint ? `<span class="muted">(saved, ends in ${esc(p.keyHint)}; leave empty to keep it)</span>` : ""}</label>
+            <input id="k-${p.provider}" name="key" type="password" maxlength="400" autocomplete="new-password" spellcheck="false"${p.keyHint ? "" : " required"}>
+            <label for="m-${p.provider}">Model</label>
+            <input id="m-${p.provider}" name="model" maxlength="80" value="${esc(p.model)}" spellcheck="false">
+            <p><button class="primary">Save</button></p></form>
+          ${p.keyHint ? `<p>${button("test", "Test")} ${p.active ? "" : button("use", "Use this one")} ${button("remove", "Remove key", "danger")}</p>` : ""}</section>`;
+      });
+      return html(reply, page("AI", `<h1>AI for the finance tips</h1>
+        <p class="muted">When a user asks for tips, the month's finance entries with their notes go to the company in use, without the user's name. Each request is paid by the account the key belongs to; "Test" makes one small request. Keys are stored encrypted and never shown again.</p>${cards.join("")}`, nav(request)));
+    };
+
+    app.get("/admin/ai", { preHandler: requireAdmin }, (request, reply) => aiPage(request, reply));
+
+    app.post<{ Body: { csrf: string; provider: string; model: string; key: string } }>(
+      "/admin/ai",
+      {
+        preHandler: requireAdmin,
+        schema: {
+          body: {
+            ...aiBody,
+            required: ["csrf", "provider", "model", "key"],
+            properties: { ...aiBody.properties, model: { type: "string", maxLength: 80 }, key: { type: "string", maxLength: 400 } },
+          },
+        },
+      },
+      async (request, reply) => {
+        await ai.save(request.body.provider, request.body.model, request.body.key, ctxOf(request).admin.id);
+        return reply.redirect("/admin/ai", 303);
+      },
+    );
+    app.post<{ Body: { csrf: string; provider: string } }>("/admin/ai/test", { preHandler: requireAdmin, schema: { body: aiBody } }, async (request, reply) =>
+      aiPage(request, reply, { provider: request.body.provider, problem: await ai.test(request.body.provider) }),
+    );
+    app.post<{ Body: { csrf: string; provider: string } }>("/admin/ai/use", { preHandler: requireAdmin, schema: { body: aiBody } }, async (request, reply) => {
+      await ai.use(request.body.provider, ctxOf(request).admin.id);
+      return reply.redirect("/admin/ai", 303);
+    });
+    app.post<{ Body: { csrf: string; provider: string } }>("/admin/ai/remove", { preHandler: requireAdmin, schema: { body: aiBody } }, async (request, reply) => {
+      await ai.remove(request.body.provider, ctxOf(request).admin.id);
+      return reply.redirect("/admin/ai", 303);
+    });
   }
 
   // ------------------------------------------------------------------ calls (D-12: kept 24 h)

@@ -1,0 +1,594 @@
+package app.vaultchat.ui.finance
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.vaultchat.R
+import app.vaultchat.data.finance.AiDto
+import app.vaultchat.data.finance.EntryDto
+import app.vaultchat.data.finance.HistoryDto
+import app.vaultchat.data.finance.PersonFinanceDto
+import app.vaultchat.data.finance.ScoreDto
+import app.vaultchat.domain.finance.EntryKind
+import app.vaultchat.domain.finance.Money
+import app.vaultchat.ui.components.BannerKind
+import app.vaultchat.ui.components.InitialsAvatar
+import app.vaultchat.ui.components.PrimaryButton
+import app.vaultchat.ui.components.StatusBanner
+import app.vaultchat.ui.components.TopBar
+import app.vaultchat.ui.components.VaultIconButton
+import app.vaultchat.ui.theme.Spacing
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/** Told apart also with colour-blind eyes (checked), and always with a word or sign beside them. */
+internal val CreditGreen = Color(0xFF0F8A6A)
+internal val DebitOrange = Color(0xFFD9480F)
+internal val AsideBlue = Color(0xFF1677C8)
+
+internal val EntryKind.color: Color
+    get() = when (this) {
+        EntryKind.INCOME -> CreditGreen
+        EntryKind.EXPENSE -> DebitOrange
+        EntryKind.SAVING -> AsideBlue
+    }
+
+/**
+ * The finance module (D-39, owner 2026-12-23): a month with credit on one side and debit on the other, what is left, the
+ * score, AI tips and the last six months; the same for each connected person, only to look at.
+ */
+@Composable
+fun FinanceScreen(viewModel: FinanceViewModel, onBack: () -> Unit, onSessionEnded: () -> Unit) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    LifecycleResumeEffect(Unit) {
+        viewModel.refresh()
+        onPauseOrDispose { }
+    }
+    LaunchedEffect(state.sessionEnded) { if (state.sessionEnded) onSessionEnded() }
+    var editing by remember { mutableStateOf<EntryDto?>(null) }
+    var goalOpen by remember { mutableStateOf(false) }
+    val shown = state.shown
+
+    /** A new entry on today, or on the last day of a month gone by. */
+    fun fresh(kind: EntryKind): EntryDto {
+        val today = LocalDate.now()
+        val day = if (YearMonth.from(today) == state.month) today else state.month.atEndOfMonth()
+        return EntryDto(FinanceViewModel.newId(), day.toString(), kind.id, 0, kind.categories.first())
+    }
+
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+        TopBar(stringResource(R.string.finance_title), onBack)
+        MonthRow(state.month, viewModel::canGoTo, viewModel::show)
+        val people = state.data?.people.orEmpty()
+        if (people.size > 1 && shown != null) PeopleRow(people, shown, viewModel::look)
+        LazyColumn(
+            Modifier.widthIn(max = 640.dp).fillMaxWidth().weight(1f).navigationBarsPadding(),
+            contentPadding = PaddingValues(horizontal = Spacing.screen, vertical = Spacing.md),
+            verticalArrangement = Arrangement.spacedBy(Spacing.md),
+        ) {
+            // While the form is open it says what went wrong itself.
+            state.problem?.takeIf { editing == null && !goalOpen }?.let { p -> item(key = "problem") { ProblemBanner(p, viewModel::refresh) } }
+            if (shown == null) {
+                if (state.problem == null) item { Box(Modifier.fillMaxWidth().padding(Spacing.xxxl), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
+                return@LazyColumn
+            }
+            item(key = "month") { MonthCard(shown) }
+            val credit = shown.entries.filter { it.side == EntryKind.INCOME }
+            val debit = shown.entries.filter { it.side != EntryKind.INCOME }
+            item(key = "sides") {
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    SideHeader(stringResource(R.string.finance_credit), "+", shown.month.income, CreditGreen, if (shown.mine) ({ editing = fresh(EntryKind.INCOME) }) else null)
+                    SideHeader(stringResource(R.string.finance_debit), "−", shown.month.expense + shown.month.putAside, DebitOrange, if (shown.mine) ({ editing = fresh(EntryKind.EXPENSE) }) else null)
+                }
+            }
+            items(maxOf(credit.size, debit.size), key = { "row$it" }) { i ->
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    EntryCell(credit.getOrNull(i), shown.mine) { editing = it }
+                    EntryCell(debit.getOrNull(i), shown.mine) { editing = it }
+                }
+            }
+            if (shown.entries.isEmpty()) {
+                item(key = "empty") {
+                    Text(
+                        stringResource(if (shown.mine) R.string.finance_empty else R.string.finance_empty_other),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(Spacing.md),
+                    )
+                }
+            }
+            if (shown.mine || shown.goal != null) item(key = "goal") { GoalCard(shown, if (shown.mine) ({ goalOpen = true }) else null) }
+            if (shown.mine || shown.tips != null) item(key = "tips") { TipsCard(shown, state.data?.ai, state.asking, viewModel::askTips) }
+            if (shown.month.expense > 0) item(key = "spent") { SpentCard(shown) }
+            if (shown.history.any { it.income + it.expense > 0 }) item(key = "history") { HistoryCard(shown.history) { viewModel.show(YearMonth.parse(it.month)) } }
+            item(key = "shared") { Text(stringResource(R.string.finance_shared), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+    }
+
+    val problem: @Composable () -> Unit = { state.problem?.let { ProblemBanner(it, null) } }
+    editing?.let { entry ->
+        EntrySheet(
+            entry = entry,
+            isNew = entry.amount == 0L,
+            saving = state.saving,
+            problem = problem,
+            onSave = { viewModel.save(it) { editing = null } },
+            onDelete = { viewModel.remove(entry.id) { editing = null } },
+            onDismiss = {
+                editing = null
+                viewModel.problemSeen()
+            },
+        )
+    }
+    if (goalOpen && shown != null) {
+        GoalSheet(
+            goal = shown.goal,
+            saving = state.saving,
+            problem = problem,
+            onSave = { viewModel.setGoal(it) { goalOpen = false } },
+            onDismiss = {
+                goalOpen = false
+                viewModel.problemSeen()
+            },
+        )
+    }
+}
+
+@Composable
+private fun ProblemBanner(problem: FinanceProblem, onRetry: (() -> Unit)?) {
+    StatusBanner(
+        kind = BannerKind.ERROR,
+        title = stringResource(
+            when (problem) {
+                FinanceProblem.OFFLINE -> R.string.login_error_network
+                FinanceProblem.NOT_READ -> R.string.finance_not_read
+                FinanceProblem.REFUSED -> R.string.finance_refused
+                FinanceProblem.AI_FAILED -> R.string.finance_ai_failed
+                FinanceProblem.AI_LIMIT -> R.string.finance_ai_limit
+            },
+        ),
+        actionLabel = if (onRetry != null && (problem == FinanceProblem.OFFLINE || problem == FinanceProblem.NOT_READ)) stringResource(R.string.finance_retry) else null,
+        onAction = onRetry,
+    )
+}
+
+@Composable
+private fun MonthRow(month: YearMonth, canGoTo: (YearMonth) -> Boolean, onShow: (YearMonth) -> Unit) {
+    Row(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
+        val before = month.minusMonths(1)
+        val after = month.plusMonths(1)
+        // An empty box keeps the name in the middle.
+        Box(Modifier.size(48.dp)) { if (canGoTo(before)) VaultIconButton(Icons.AutoMirrored.Filled.KeyboardArrowLeft, stringResource(R.string.finance_month_before), { onShow(before) }) }
+        Text(
+            month.format(DateTimeFormatter.ofPattern("LLLL yyyy", Locale.getDefault())),
+            style = MaterialTheme.typography.titleLarge,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.weight(1f),
+        )
+        Box(Modifier.size(48.dp)) { if (canGoTo(after)) VaultIconButton(Icons.AutoMirrored.Filled.KeyboardArrowRight, stringResource(R.string.finance_month_after), { onShow(after) }) }
+    }
+}
+
+@Composable
+private fun PeopleRow(people: List<PersonFinanceDto>, shown: PersonFinanceDto, onLook: (PersonFinanceDto) -> Unit) {
+    Row(Modifier.widthIn(max = 640.dp).fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Spacing.screen), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+        people.forEach { p ->
+            FilterChip(
+                selected = p.username == shown.username,
+                onClick = { onLook(p) },
+                label = { Text(if (p.mine) stringResource(R.string.finance_you) else p.name, maxLines = 1) },
+                leadingIcon = { InitialsAvatar(p.name, size = 24.dp, avatar = p.avatar) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun Card(content: @Composable ColumnScope.() -> Unit) {
+    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(Spacing.xl), verticalArrangement = Arrangement.spacedBy(Spacing.sm), content = content)
+    }
+}
+
+/** An amount on one line, made smaller where it does not fit: a cut-off number would be a wrong one. */
+@Composable
+private fun AmountText(paise: Long, style: TextStyle, modifier: Modifier = Modifier) {
+    val text = Money.text(paise)
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(modifier) {
+        val wide = measurer.measure(text, style, maxLines = 1, softWrap = false).size.width
+        val share = if (wide > constraints.maxWidth) constraints.maxWidth * 0.98f / wide else 1f
+        Text(text, style = style.copy(fontSize = style.fontSize * share), maxLines = 1, softWrap = false)
+    }
+}
+
+/** What the month left over, and its score. */
+@Composable
+private fun MonthCard(person: PersonFinanceDto) {
+    val m = person.month
+    Card {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(if (m.saved < 0) R.string.finance_overspent else R.string.finance_left), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                AmountText(kotlin.math.abs(m.saved), MaterialTheme.typography.displaySmall.copy(fontSize = 32.sp))
+                if (m.putAside > 0) Text(stringResource(R.string.finance_put_aside, Money.text(m.putAside)), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.width(Spacing.md))
+            ScoreRing(person.score?.total)
+        }
+        val s = person.score
+        if (s == null) {
+            Text(stringResource(R.string.finance_no_score), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            ScoreParts(s)
+        }
+    }
+}
+
+@Composable
+private fun ScoreRing(total: Int?) {
+    val share by animateFloatAsState((total ?: 0) / 100f, tween(900), label = "score")
+    val track = MaterialTheme.colorScheme.surfaceContainerHigh
+    val color = MaterialTheme.colorScheme.primary
+    val word = total?.let { stringResource(if (it >= 80) R.string.finance_score_great else if (it >= 60) R.string.finance_score_good else if (it >= 35) R.string.finance_score_fair else R.string.finance_score_low) }
+    val spoken = if (total == null) stringResource(R.string.finance_no_score) else stringResource(R.string.finance_score_spoken, total, word.orEmpty())
+    Box(Modifier.size(104.dp).clearAndSetSemantics { contentDescription = spoken }, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize().padding(5.dp)) {
+            val stroke = Stroke(9.dp.toPx(), cap = StrokeCap.Round)
+            drawArc(track, 135f, 270f, false, style = stroke)
+            if (share > 0f) drawArc(color, 135f, 270f * share, false, style = stroke)
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(total?.toString() ?: "–", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold))
+            Text(word ?: stringResource(R.string.finance_score), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** Why the score is what it is. */
+@Composable
+private fun ScoreParts(s: ScoreDto) {
+    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
+        val better = s.better
+        ScorePart(stringResource(R.string.finance_part_saving), s.saving, 50)
+        ScorePart(stringResource(R.string.finance_part_goal), s.goal, 30)
+        if (better != null) ScorePart(stringResource(R.string.finance_part_better), better, 20)
+    }
+}
+
+@Composable
+private fun RowScope.ScorePart(label: String, points: Int, of: Int) {
+    Column(Modifier.weight(1f)) {
+        Text("$points/$of", style = MaterialTheme.typography.labelLarge)
+        Bar(points.toFloat() / of, MaterialTheme.colorScheme.primary)
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun Bar(share: Float, color: Color) {
+    LinearProgressIndicator(
+        progress = { share.coerceIn(0f, 1f) },
+        color = color,
+        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        drawStopIndicator = {},
+        modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.xs).height(6.dp),
+    )
+}
+
+/** The head of one side: its name, sum and, on the user's own month, the way to add to it. */
+@Composable
+private fun RowScope.SideHeader(title: String, sign: String, sum: Long, color: Color, onAdd: (() -> Unit)?) {
+    val shape = RoundedCornerShape(20.dp)
+    Column(Modifier.weight(1f).clip(shape).background(color.copy(alpha = 0.12f)).padding(Spacing.md)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(26.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
+                Text(sign, color = Color.White, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+            }
+            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(start = Spacing.sm), maxLines = 1)
+        }
+        AmountText(sum, MaterialTheme.typography.titleLarge, Modifier.padding(top = Spacing.xs))
+        if (onAdd != null) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = Spacing.sm).height(44.dp).clip(RoundedCornerShape(14.dp)).background(color).clickable(role = Role.Button, onClick = onAdd),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                Text(stringResource(R.string.finance_add), color = Color.White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = Spacing.xs))
+            }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.EntryCell(entry: EntryDto?, mine: Boolean, onOpen: (EntryDto) -> Unit) {
+    if (entry == null) {
+        Spacer(Modifier.weight(1f))
+        return
+    }
+    val day = LocalDate.parse(entry.day)
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.weight(1f)) {
+        Row(
+            (if (mine) Modifier.clickable(role = Role.Button) { onOpen(entry) } else Modifier).padding(horizontal = Spacing.sm, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(entry.side.color.copy(alpha = 0.12f)).clearAndSetSemantics { }, contentAlignment = Alignment.Center) { Text(categoryEmoji(entry.category), fontSize = 16.sp) }
+            Column(Modifier.weight(1f).padding(start = Spacing.sm)) {
+                AmountText(entry.amount, MaterialTheme.typography.titleMedium)
+                Text(
+                    entry.note.ifBlank { categoryName(entry.side, entry.category) },
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    (if (entry.side == EntryKind.SAVING) stringResource(R.string.finance_saving) + " · " else "") + "${day.dayOfMonth} " + day.month.getDisplayName(java.time.format.TextStyle.SHORT, Locale.getDefault()),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GoalCard(person: PersonFinanceDto, onEdit: (() -> Unit)?) {
+    val goal = person.goal
+    Card {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.finance_goal), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            if (onEdit != null) TextButton(onClick = onEdit) { Text(stringResource(if (goal == null) R.string.finance_goal_set else R.string.finance_goal_change)) }
+        }
+        if (goal == null) {
+            Text(stringResource(R.string.finance_goal_none), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            val saved = person.month.saved.coerceAtLeast(0)
+            Text(stringResource(if (saved >= goal) R.string.finance_goal_done else R.string.finance_goal_line, Money.text(saved), Money.text(goal)), style = MaterialTheme.typography.bodyMedium)
+            Bar(saved.toFloat() / goal, MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+@Composable
+private fun TipsCard(person: PersonFinanceDto, ai: AiDto?, asking: Boolean, onAsk: () -> Unit) {
+    val tips = person.tips
+    Card {
+        Text(stringResource(R.string.finance_tips), style = MaterialTheme.typography.titleMedium)
+        if (tips != null) {
+            Text(tips.summary, style = MaterialTheme.typography.bodyMedium)
+            tips.tips.forEachIndexed { i, t ->
+                Row(Modifier.padding(top = Spacing.xs)) {
+                    Box(Modifier.size(26.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
+                        Text("${i + 1}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
+                    Column(Modifier.weight(1f).padding(start = Spacing.md)) {
+                        Text(t.title, style = MaterialTheme.typography.titleMedium)
+                        Text(t.detail, style = MaterialTheme.typography.bodyMedium)
+                        if (t.saves > 0) Text(stringResource(R.string.finance_tip_saves, Money.text(t.saves)), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+            Text(stringResource(R.string.finance_tips_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (!person.mine) return@Card
+        if (ai == null) {
+            Text(stringResource(R.string.finance_ai_none), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            return@Card
+        }
+        PrimaryButton(
+            stringResource(if (tips == null) R.string.finance_ask else R.string.finance_ask_again),
+            onClick = onAsk,
+            enabled = ai.left > 0 && person.entries.isNotEmpty(),
+            loading = asking,
+        )
+        Text(
+            when {
+                asking -> stringResource(R.string.finance_asking)
+                ai.left == 0 -> stringResource(R.string.finance_ai_limit)
+                else -> stringResource(R.string.finance_ask_note, ai.company, ai.left)
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** Where the expenses went, largest first. */
+@Composable
+private fun SpentCard(person: PersonFinanceDto) {
+    val sums = person.entries.filter { it.side == EntryKind.EXPENSE }.groupBy { it.category }.mapValues { (_, e) -> e.sumOf { it.amount } }.toList().sortedByDescending { it.second }
+    val total = person.month.expense.coerceAtLeast(1)
+    val most = sums.firstOrNull()?.second ?: return
+    Card {
+        Text(stringResource(R.string.finance_spent), style = MaterialTheme.typography.titleMedium)
+        sums.forEach { (category, sum) ->
+            Column(Modifier.semantics(mergeDescendants = true) { }) {
+                Row {
+                    Text("${categoryEmoji(category)}  ${categoryName(EntryKind.EXPENSE, category)}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(stringResource(R.string.finance_spent_line, Money.text(sum), (sum * 100 / total).toInt()), style = MaterialTheme.typography.bodyMedium)
+                }
+                Bar(sum.toFloat() / most, DebitOrange)
+            }
+        }
+    }
+}
+
+/** Income and expenses side by side for six months; a tap opens the month. */
+@Composable
+private fun HistoryCard(history: List<HistoryDto>, onShow: (HistoryDto) -> Unit) {
+    val most = history.maxOf { maxOf(it.income, it.expense) }.coerceAtLeast(1)
+    Card {
+        Text(stringResource(R.string.finance_history), style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.lg)) {
+            Legend(stringResource(R.string.finance_income), CreditGreen)
+            Legend(stringResource(R.string.finance_expense), DebitOrange)
+        }
+        Row(Modifier.fillMaxWidth().padding(top = Spacing.sm)) {
+            history.forEachIndexed { i, m ->
+                val name = YearMonth.parse(m.month).month.getDisplayName(java.time.format.TextStyle.SHORT, Locale.getDefault())
+                val spoken = stringResource(R.string.finance_history_spoken, name, Money.text(m.income), Money.text(m.expense), Money.text(m.saved))
+                val last = i == history.lastIndex
+                Column(
+                    Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable(enabled = !last, role = Role.Button) { onShow(m) }.padding(vertical = Spacing.xs)
+                        .clearAndSetSemantics { contentDescription = spoken },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    val line = MaterialTheme.colorScheme.outlineVariant
+                    Canvas(Modifier.fillMaxWidth().height(110.dp)) {
+                        val bar = 11.dp.toPx()
+                        val gap = 2.dp.toPx()
+                        listOf(m.income to CreditGreen, m.expense to DebitOrange).forEachIndexed { side, (sum, color) ->
+                            val h = size.height * sum / most
+                            val x = size.width / 2 + if (side == 0) -gap / 2 - bar else gap / 2
+                            val r = 4.dp.toPx().coerceAtMost(h)
+                            if (h > 0f) {
+                                // Rounded only at the top: the foot stands on the line.
+                                drawRoundRect(color, Offset(x, size.height - h), Size(bar, h), CornerRadius(r, r))
+                                drawRect(color, Offset(x, size.height - (h - r).coerceAtLeast(0f)), Size(bar, (h - r).coerceAtLeast(0f)))
+                            }
+                        }
+                        drawLine(line, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
+                    }
+                    Text(name, style = MaterialTheme.typography.bodySmall.copy(fontWeight = if (last) FontWeight.Bold else FontWeight.Normal), modifier = Modifier.padding(top = Spacing.xs))
+                    Text(if (m.income + m.expense == 0L) "–" else Money.short(m.saved), style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                }
+            }
+        }
+        Text(stringResource(R.string.finance_history_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun Legend(label: String, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(color))
+        Text(label, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 6.dp))
+    }
+}
+
+@Composable
+internal fun categoryName(kind: EntryKind, category: String): String = stringResource(
+    when (category) {
+        "salary" -> R.string.finance_c_salary
+        "business" -> R.string.finance_c_business
+        "freelance" -> R.string.finance_c_freelance
+        "interest" -> R.string.finance_c_interest
+        "gift" -> R.string.finance_c_gift
+        "refund" -> R.string.finance_c_refund
+        "food" -> R.string.finance_c_food
+        "eatingout" -> R.string.finance_c_eatingout
+        "rent" -> R.string.finance_c_rent
+        "bills" -> R.string.finance_c_bills
+        "travel" -> R.string.finance_c_travel
+        "shopping" -> R.string.finance_c_shopping
+        "health" -> R.string.finance_c_health
+        "education" -> R.string.finance_c_education
+        "family" -> R.string.finance_c_family
+        "fun" -> R.string.finance_c_fun
+        "loan" -> R.string.finance_c_loan
+        "bank" -> R.string.finance_c_bank
+        "deposit" -> R.string.finance_c_deposit
+        "investment" -> R.string.finance_c_investment
+        "gold" -> R.string.finance_c_gold
+        "emergency" -> R.string.finance_c_emergency
+        else -> if (kind == EntryKind.INCOME) R.string.finance_c_other_income else R.string.finance_c_other
+    },
+)
+
+internal fun categoryEmoji(category: String): String = when (category) {
+    "salary" -> "💼"
+    "business" -> "🏪"
+    "freelance" -> "💻"
+    "interest" -> "🏦"
+    "gift" -> "🎁"
+    "refund" -> "↩️"
+    "food" -> "🥦"
+    "eatingout" -> "🍽️"
+    "rent" -> "🏠"
+    "bills" -> "💡"
+    "travel" -> "🚌"
+    "shopping" -> "🛍️"
+    "health" -> "🩺"
+    "education" -> "📚"
+    "family" -> "👪"
+    "fun" -> "🎬"
+    "loan" -> "🧾"
+    "bank" -> "🏦"
+    "deposit" -> "🔒"
+    "investment" -> "📈"
+    "gold" -> "🪙"
+    "emergency" -> "🛟"
+    else -> "✳️"
+}

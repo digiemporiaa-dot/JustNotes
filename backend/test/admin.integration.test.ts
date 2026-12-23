@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { buildAdminApp } from "../src/admin/app.js";
+import { AiService } from "../src/ai/service.js";
 import { AdminService } from "../src/admin/service.js";
 import { PasswordHasher } from "../src/auth/passwords.js";
 import { AuthService } from "../src/auth/service.js";
@@ -44,6 +45,7 @@ describe.skipIf(!TEST_DB_URL)("Admin Console (PostgreSQL)", () => {
     app = buildAdminApp({ config, prisma: database.prisma, database, auth, admin: adminService, media, pushEnabled: true, realtime: new RealtimeHub(),
       settings: new SettingsService(database.prisma, defaultSettings(45), 0),
       location: new LocationService(database.prisma),
+      ai: new AiService(database.prisma, config.ADMIN_TOTP_ENC_KEY!, async () => ({ summary: "", tips: [] })),
       logger: false });
     await app.ready();
   });
@@ -121,6 +123,27 @@ describe.skipIf(!TEST_DB_URL)("Admin Console (PostgreSQL)", () => {
     }
     const res = await app.inject({ method: "POST", url: "/admin/login", payload: { username: "root", password: ADMIN_PASSWORD, totp: code() } });
     expect(res.statusCode).toBe(429);
+  });
+
+  it("takes AI keys and never shows them again (D-39)", async () => {
+    await createAdmin();
+    await database.prisma.aiProvider.deleteMany();
+    expect((await app.inject({ method: "GET", url: "/admin/ai" })).statusCode).toBe(303);
+    const { cookie, csrf } = await loginCookie();
+    const show = async () => (await app.inject({ method: "GET", url: "/admin/ai", headers: { cookie } })).body;
+    const key = "sk-admin-0123456789-WXYZ";
+    expect((await post("/admin/ai", cookie, { csrf: "forged", provider: "openai", model: "", key })).statusCode).toBe(403);
+    expect((await post("/admin/ai", cookie, { csrf, provider: "openai", model: "", key })).statusCode).toBe(303);
+    let body = await show();
+    expect(body).toContain("ends in WXYZ");
+    expect(body).toContain("(in use)");
+    expect(body).not.toContain("sk-admin");
+    expect((await post("/admin/ai/test", cookie, { csrf, provider: "openai" })).body).toContain("It works.");
+    expect((await post("/admin/ai", cookie, { csrf, provider: "gemini", model: "gemini-3.8-flash", key })).statusCode).toBe(303);
+    expect((await post("/admin/ai/use", cookie, { csrf, provider: "gemini" })).statusCode).toBe(303);
+    for (const provider of ["openai", "gemini"]) expect((await post("/admin/ai/remove", cookie, { csrf, provider })).statusCode).toBe(303);
+    body = await show();
+    expect(body).not.toMatch(/ends in|in use\)/);
   });
 
   it("redirects unauthenticated requests to login", async () => {

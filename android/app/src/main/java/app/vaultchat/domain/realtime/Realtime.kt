@@ -21,6 +21,9 @@ sealed interface RealtimeSignal {
     data class NotesChanged(val noteId: String) : RealtimeSignal
     /** Water or medicine reminders (D-37) of this user or a connected person changed. */
     data object WellnessChanged : RealtimeSignal
+
+    /** Someone's month changed (D-39): the user's own on another phone, or a connected person's. */
+    data object FinanceChanged : RealtimeSignal
     /** A game (Arrow Duel or Jet Duel, D-33) on this connection was offered, accepted, declined, left or finished. */
     data class GameChanged(val connectionId: String) : RealtimeSignal
 

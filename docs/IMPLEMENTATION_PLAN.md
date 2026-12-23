@@ -772,6 +772,20 @@ the deployed system.
 - **Not checked on a phone:** how it sounds, shaking, full screen on a locked phone, smoothness, the screens' look.
 - Status: **needs a backend redeploy (runs the migration) and a new APK.**
 
+## Monthly finance with a score and AI tips (owner 2026-12-23, D-39)
+
+- **Backend:** migration `20261223060000_finance`; `src/finance` (entries, goal, fixed score, tips), `src/ai` (Claude through the
+  official SDK, OpenAI and Gemini by HTTPS; keys encrypted in the database), routes in docs/14 §16, Admin Console page `/admin/ai`.
+- **App:** `domain/finance` (paise, ₹ the Indian way, categories), `data/finance`, `ui/finance` (month, credit and debit sides, score,
+  goal, AI tips, where it went, six months; other people's months to look at). The cards on the notes screen are now two by two.
+  Needs a connection: the server keeps the months, nothing waits on the phone.
+- **Checked:** `test/finance.integration.test.ts` (5), `test/ai.test.ts` (6), one more in `test/admin.integration.test.ts`; whole suite 202
+  tests pass locally against PostgreSQL 16, with typecheck and lint. App: `FinanceTest` (4), `FinanceViewModelTest` (4); all 195 unit
+  tests, `assembleDebug` and `lintDebug` pass locally. Chart colours checked for colour-blind eyes.
+- **Not checked:** a real answer from any AI company (tests use stand-ins; the default OpenAI and Gemini model names come from their
+  SDK packages, use "Test" in the Admin Console), the screens on a phone.
+- Status: **needs a backend redeploy (runs the migration), a new APK, and an AI key saved in the Admin Console for the tips.**
+
 ## Next task
 
 1. **Owner: first two-phone test** following `docs/PHONE_TEST_GUIDE.md` (no Firebase needed for it);

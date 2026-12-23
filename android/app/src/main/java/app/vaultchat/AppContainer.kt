@@ -93,6 +93,13 @@ class AppContainer(context: Context) {
     val notesApi = NotesApi(httpJson, caller)
     val profileApi = ProfileApi(httpJson, caller)
 
+    /** Monthly finance (D-39). An AI answer can take the server up to two minutes. */
+    val financeApi = app.vaultchat.data.finance.FinanceApi(
+        httpJson,
+        HttpJson(BuildConfig.API_BASE_URL, http.newBuilder().readTimeout(130, java.util.concurrent.TimeUnit.SECONDS).callTimeout(140, java.util.concurrent.TimeUnit.SECONDS).build()),
+        caller,
+    )
+
     /** Arrow Duel (D-33): live games, held only in the server's memory. */
     val gameApi = GameApi(httpJson, caller)
 

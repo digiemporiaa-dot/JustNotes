@@ -86,6 +86,7 @@ import kotlin.math.sin
 internal val WaterBlue = Color(0xFF1677C8)
 internal val HealGreen = Color(0xFF1F8A5B)
 internal val SunOrange = Color(0xFFE07A1F)
+internal val MoneyPurple = Color(0xFF6A4FB3)
 
 /** Minutes after midnight as the phone writes times (12 or 24 hours). */
 internal fun minuteText(context: Context, minute: Int): String {
@@ -110,10 +111,10 @@ internal fun rememberNow(): LocalDateTime {
 
 /**
  * The cards over the notes (D-37, owner 2026-12-22: on the notes screen): water, filled like a glass to today's share, medicine
- * with its next time, and the clock (D-38) with its next alarm. They open the three modules.
+ * with its next time, the clock (D-38) with its next alarm, and finance (D-39), which shows no amounts here. They open the modules.
  */
 @Composable
-fun WellnessCards(own: OwnWellness, onWater: () -> Unit, onMedicine: () -> Unit, onClock: () -> Unit, modifier: Modifier = Modifier) {
+fun WellnessCards(own: OwnWellness, onWater: () -> Unit, onMedicine: () -> Unit, onClock: () -> Unit, onFinance: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val now = rememberNow()
     val today = now.toLocalDate()
@@ -122,52 +123,65 @@ fun WellnessCards(own: OwnWellness, onWater: () -> Unit, onMedicine: () -> Unit,
     val left = slots.count { it.status == null }
     val next = ReminderTimes.nextDose(own, now)
     val late = slots.firstOrNull { it.status == null && it.minute <= now.hour * 60 + now.minute }
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-        ModuleCard(
-            title = stringResource(R.string.water_title),
-            line = if (own.plan.enabled || drinks > 0) stringResource(R.string.water_short, drinks, own.plan.goal) else stringResource(R.string.wellness_set_up),
-            icon = painterResource(R.drawable.ic_water),
-            color = WaterBlue,
-            fill = (drinks.toFloat() / own.plan.goal).coerceIn(0f, 1f),
-            onClick = onWater,
-            modifier = Modifier.weight(1f),
-        )
-        ModuleCard(
-            title = stringResource(R.string.medicine_title),
-            line = when {
-                own.medicines.isEmpty() -> stringResource(R.string.wellness_set_up)
-                late != null -> stringResource(R.string.medicine_due_short, minuteText(context, late.minute))
-                left == 0 -> stringResource(R.string.medicine_all_done)
-                next != null -> stringResource(R.string.medicine_next_short, minuteText(context, next.minute))
-                else -> stringResource(R.string.medicine_all_done)
-            },
-            icon = painterResource(R.drawable.ic_medicine),
-            color = HealGreen,
-            fill = if (slots.isEmpty()) 0f else (slots.size - left).toFloat() / slots.size,
-            onClick = onMedicine,
-            modifier = Modifier.weight(1f),
-        )
-        val ring = ClockTimes.next(own.alarms, now)?.at
-        ModuleCard(
-            title = stringResource(R.string.clock_title),
-            line = when {
-                own.alarms.isEmpty() -> stringResource(R.string.wellness_set_up)
-                ring == null -> stringResource(R.string.clock_none_on)
-                else -> minuteText(context, ring.hour * 60 + ring.minute)
-            },
-            icon = painterResource(R.drawable.ic_alarm),
-            color = SunOrange,
-            fill = if (ring == null) 0f else 0.34f,
-            onClick = onClock,
-            modifier = Modifier.weight(1f),
-        )
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            ModuleCard(
+                title = stringResource(R.string.water_title),
+                line = if (own.plan.enabled || drinks > 0) stringResource(R.string.water_short, drinks, own.plan.goal) else stringResource(R.string.wellness_set_up),
+                icon = painterResource(R.drawable.ic_water),
+                color = WaterBlue,
+                fill = (drinks.toFloat() / own.plan.goal).coerceIn(0f, 1f),
+                onClick = onWater,
+                modifier = Modifier.weight(1f),
+            )
+            ModuleCard(
+                title = stringResource(R.string.medicine_title),
+                line = when {
+                    own.medicines.isEmpty() -> stringResource(R.string.wellness_set_up)
+                    late != null -> stringResource(R.string.medicine_due_short, minuteText(context, late.minute))
+                    left == 0 -> stringResource(R.string.medicine_all_done)
+                    next != null -> stringResource(R.string.medicine_next_short, minuteText(context, next.minute))
+                    else -> stringResource(R.string.medicine_all_done)
+                },
+                icon = painterResource(R.drawable.ic_medicine),
+                color = HealGreen,
+                fill = if (slots.isEmpty()) 0f else (slots.size - left).toFloat() / slots.size,
+                onClick = onMedicine,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            val ring = ClockTimes.next(own.alarms, now)?.at
+            ModuleCard(
+                title = stringResource(R.string.clock_title),
+                line = when {
+                    own.alarms.isEmpty() -> stringResource(R.string.wellness_set_up)
+                    ring == null -> stringResource(R.string.clock_none_on)
+                    else -> minuteText(context, ring.hour * 60 + ring.minute)
+                },
+                icon = painterResource(R.drawable.ic_alarm),
+                color = SunOrange,
+                fill = if (ring == null) 0f else 0.34f,
+                onClick = onClock,
+                modifier = Modifier.weight(1f),
+            )
+            ModuleCard(
+                title = stringResource(R.string.finance_title),
+                line = stringResource(R.string.finance_card),
+                icon = painterResource(R.drawable.ic_finance),
+                color = MoneyPurple,
+                fill = 0f,
+                onClick = onFinance,
+                modifier = Modifier.weight(1f),
+            )
+        }
     }
 }
 
 @Composable
 private fun ModuleCard(title: String, line: String, icon: Painter, color: Color, fill: Float, onClick: () -> Unit, modifier: Modifier) {
     val shape = RoundedCornerShape(20.dp)
-    Box(modifier.height(104.dp).clip(shape).background(color.copy(alpha = 0.10f)).clickable(role = Role.Button, onClick = onClick)) {
+    Box(modifier.height(72.dp).clip(shape).background(color.copy(alpha = 0.10f)).clickable(role = Role.Button, onClick = onClick)) {
         // Today's share, rising from the bottom with a still wave on top.
         Canvas(Modifier.fillMaxSize()) {
             if (fill <= 0f) return@Canvas
@@ -181,10 +195,11 @@ private fun ModuleCard(title: String, line: String, icon: Painter, color: Color,
             }
             drawPath(path, Brush.verticalGradient(listOf(color.copy(alpha = 0.22f), color.copy(alpha = 0.34f)), startY = top))
         }
-        Column(Modifier.fillMaxSize().padding(Spacing.md), verticalArrangement = Arrangement.SpaceBetween) {
-            Box(Modifier.size(34.dp).clip(RoundedCornerShape(12.dp)).background(color), contentAlignment = Alignment.Center) {
-                Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+        Row(Modifier.fillMaxSize().padding(horizontal = Spacing.md), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(color), contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
             }
+            Spacer(Modifier.width(Spacing.md))
             Column {
                 Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
                 Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
