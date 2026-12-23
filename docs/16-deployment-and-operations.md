@@ -1,7 +1,7 @@
 # 16 — Deployment, Infrastructure and Operations
 
-Status: **Proposed runbook.** Nothing has been deployed, and this documentation work did **not** touch the
-live server. Steps marked **Verify** depend on the exact Coolify/LiveKit/Contabo versions in use.
+Status: the backend and LiveKit **run on the VPS through Coolify** since 2026-10 (redeployed by the owner); parts of this runbook that were
+written before that are still proposals. Steps marked **Verify** depend on the exact Coolify/LiveKit/Contabo versions in use.
 
 ## 1. Services on the VPS
 

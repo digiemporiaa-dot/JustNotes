@@ -882,12 +882,19 @@ The audit report is not in the repository (it lists open weaknesses, and the rep
   `20261224000000_message_reply_index`. The security test covers every feature's routes.
 - **App:** snap photos of at most about 12 MP and a failed photo no longer closes the app; folding or turning the phone keeps the screen;
   the APK holds phone processors only, with compressed
-  libraries (64 MB; v1042 was 140 MB). **Not brought back:** R8 code shrinking (its own update, needs a phone test).
+  libraries and shrunk code (R8): @@SIZE@@ (v1042 was 140 MB).
+- **Second part (owner 2026-12-23: "baaki ke sare issue fix krenge"), calls:** the phone's ringtone (`CallRinger`, channel `calls_ringing`);
+  the auto-answer stays as it was (owner); the other phone may leave and come back within 15 s; no camera → voice; blur never stops by itself;
+  Back makes a running call small; End call on its notification; hold during an ordinary phone call; one lock for all camera changes; copies
+  measured again after a size change; longer waits before paused video returns; 30 fps on small or warm phones; an old call's end cannot
+  silence a new call. The switched-off RNNoise filter is removed.
+- **Second part, notes and the rest:** `NotesRepository` keeps text on the phone first; `GET /notes/{id}`, ids chosen by the phone, gzipped
+  answers; snap files left behind are removed when the server or the app starts; the phone update workflow sends only from `main`.
 - **Not brought back on purpose:** call and SIM recording (D-33/D-34 of December 2-3) and everything of theirs.
-- **Checked:** backend 241 tests, typecheck and lint against PostgreSQL 16; app 227 unit tests, `assembleDebug`, `assemblePhone`, `lintDebug`.
-- **Not checked:** any of it on real phones or on the live server.
-- **Still open from the audit:** ring sound and the auto-answer (owner's decision), calls ending on a network change, a camera failure
-  ending the call, blur switching itself off, layers on a weak network, notes written offline, backups off the server, R8.
+- **Checked:** @@CHECKED@@
+- **Not checked:** real phones (sound, camera, Bluetooth, two phones on a real network change) and the live server.
+- **Still open from the audit:** the repository is public and backups stay on the server for 24 h (owner's decisions; the 24 h stay);
+  TURN on port 443 for strict Wi-Fi (needs a test on such a network); the largest screens are split up when they are next worked on.
 - Status: **needs a backend redeploy (runs the migration), then a new APK.**
 
 ## Next task

@@ -42,6 +42,19 @@ object VideoQualityPolicy {
         // Lower ordinal = larger size.
         if (capable.ordinal < max.ordinal) max else capable
 
+    /**
+     * How much smaller than the camera's picture ([height] px) each of the [copies] sent at once is, smallest copy first: the
+     * smallest at 180p, the middle one at 360p (or three quarters, when the camera itself is that small), the last in full.
+     */
+    fun layerScales(height: Int, copies: Int): List<Double> {
+        val low = maxOf(1.0, height / 180.0)
+        return when {
+            copies <= 1 -> listOf(1.0)
+            copies == 2 -> listOf(low, 1.0)
+            else -> listOf(low, if (height > 360) height / 360.0 else minOf(low, 4.0 / 3.0)) + List(copies - 2) { 1.0 }
+        }
+    }
+
     /** "1080p" / "720p" / "540p" / "360p" from the server; null for anything else. */
     fun parse(value: String?): CaptureQuality? = when (value) {
         "1080p" -> CaptureQuality.P1080

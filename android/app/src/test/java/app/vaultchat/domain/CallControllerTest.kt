@@ -84,11 +84,19 @@ class FakeMedia : MediaSession {
         connectedMic = micOn
     }
     override suspend fun setMicrophoneEnabled(enabled: Boolean) { log += "mic:$enabled" }
-    override suspend fun setCameraEnabled(enabled: Boolean) { log += "cam:$enabled" }
+    /** The camera cannot be opened, as when another app holds it. */
+    var cameraBroken = false
+    /** When set, the camera takes until then to open. */
+    var cameraGate: CompletableDeferred<Unit>? = null
+    override suspend fun setCameraEnabled(enabled: Boolean) {
+        if (enabled) cameraGate?.await()
+        if (enabled && cameraBroken) throw IllegalStateException("no camera")
+        log += "cam:$enabled"
+    }
     override val autoQuality = CaptureQuality.P1080
     override fun capQuality(max: CaptureQuality) { log += "cap:$max" }
     override suspend fun setVideoQuality(quality: CaptureQuality, forced: Boolean) { log += "quality:$quality" + if (forced) ":forced" else "" }
-    override fun setNoiseReduction(enabled: Boolean) { log += "noise:$enabled" }
+    override fun setRemoteSilenced(silenced: Boolean) { log += "silenced:$silenced" }
     override fun switchCamera() { log += "switch" }
     var peerSwitchRequests = 0
     override suspend fun requestPeerSwitchCamera() { peerSwitchRequests++; log += "switch-peer" }
@@ -234,7 +242,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun `incoming call can be accepted, joins media, and ends when the peer leaves`() = runTest {
+    fun `incoming call can be accepted, joins media, and ends when the peer hangs up`() = runTest {
         val c = controller()
         c.showIncoming(CallInfo("c9", CallKind.VIDEO, CallStatus.RINGING, false, "alice"))
         assertEquals(CallPhase.RINGING_IN, c.state.value.phase)
@@ -245,6 +253,7 @@ class CallControllerTest {
         media.events.emit(MediaEvent.RemoteJoined)
         runCurrent()
         assertEquals(CallPhase.ACTIVE, c.state.value.phase)
+        repo.status = CallStatus.ENDED // they hung up
         media.events.emit(MediaEvent.RemoteLeft)
         runCurrent()
         assertEquals(CallEndReason.REMOTE_HANGUP, c.state.value.endReason)
@@ -401,19 +410,6 @@ class CallControllerTest {
         media.events.emit(MediaEvent.RemoteMicrophone(on = true))
         runCurrent()
         assertTrue(c.state.value.remoteMicOn)
-    }
-
-    @Test
-    fun `the noise filter starts on and can be turned off and on again`() = runTest {
-        val c = controller()
-        c.startOutgoing("conn", CallKind.VOICE, "bob")
-        runCurrent()
-        assertTrue(c.state.value.noiseReduction)
-        c.toggleNoiseReduction()
-        assertFalse(c.state.value.noiseReduction)
-        c.toggleNoiseReduction()
-        assertTrue(c.state.value.noiseReduction)
-        assertEquals(listOf("noise:false", "noise:true"), media.log.filter { it.startsWith("noise:") })
     }
 
     @Test
@@ -641,5 +637,178 @@ class CallControllerTest {
         runCurrent()
         assertEquals(CallPhase.ENDED, c.state.value.phase)
         assertFalse(media.connected)
+    }
+
+    /** A video call that both people are in. */
+    private suspend fun TestScope.activeCall(): CallController {
+        val c = controller()
+        c.startOutgoing("conn", CallKind.VIDEO, "bob")
+        runCurrent()
+        repo.status = CallStatus.ACTIVE
+        media.events.emit(MediaEvent.RemoteJoined)
+        runCurrent()
+        assertEquals(CallPhase.ACTIVE, c.state.value.phase)
+        return c
+    }
+
+    @Test
+    fun `a phone that changes networks leaves and comes back without ending the call`() = runTest {
+        val c = activeCall()
+        media.events.emit(MediaEvent.RemoteLeft)
+        runCurrent()
+        assertEquals(CallPhase.RECONNECTING, c.state.value.phase)
+        assertTrue(c.state.value.peerAway)
+        assertTrue(media.connected)
+        advanceTimeBy(8_000)
+        media.events.emit(MediaEvent.RemoteJoined)
+        runCurrent()
+        assertEquals(CallPhase.ACTIVE, c.state.value.phase)
+        assertFalse(c.state.value.peerAway)
+        advanceTimeBy(60_000)
+        assertEquals(CallPhase.ACTIVE, c.state.value.phase)
+        assertEquals("only this phone's own reconnects are counted", 0, c.state.value.reconnects)
+    }
+
+    @Test
+    fun `a hang-up still ends the call at once, because the server says so`() = runTest {
+        val c = activeCall()
+        repo.status = CallStatus.ENDED
+        media.events.emit(MediaEvent.RemoteLeft)
+        runCurrent()
+        assertEquals(CallEndReason.REMOTE_HANGUP, c.state.value.endReason)
+        assertFalse(media.connected)
+    }
+
+    @Test
+    fun `someone who does not come back ends the call after a while`() = runTest {
+        val c = activeCall()
+        media.events.emit(MediaEvent.RemoteLeft)
+        advanceTimeBy(CallController.PEER_BACK_MS - 1_000)
+        assertEquals(CallPhase.RECONNECTING, c.state.value.phase)
+        advanceTimeBy(1_100)
+        assertEquals(CallEndReason.REMOTE_HANGUP, c.state.value.endReason)
+        assertTrue("end:hangup" in repo.calls)
+    }
+
+    @Test
+    fun `the other person left while this phone was reconnecting - the call does not stay on alone`() = runTest {
+        val c = activeCall()
+        media.events.emit(MediaEvent.Reconnecting)
+        runCurrent()
+        media.events.emit(MediaEvent.RemoteLeft)
+        runCurrent()
+        assertFalse("it is this phone that is away", c.state.value.peerAway)
+        media.events.emit(MediaEvent.Reconnected)
+        runCurrent()
+        assertTrue(c.state.value.peerAway)
+        advanceTimeBy(CallController.PEER_BACK_MS + 100)
+        assertEquals(CallPhase.ENDED, c.state.value.phase)
+    }
+
+    @Test
+    fun `someone joining while this phone is still reconnecting does not hide that`() = runTest {
+        val c = activeCall()
+        media.events.emit(MediaEvent.Reconnecting)
+        media.events.emit(MediaEvent.RemoteLeft)
+        media.events.emit(MediaEvent.RemoteJoined)
+        runCurrent()
+        assertEquals(CallPhase.RECONNECTING, c.state.value.phase)
+        advanceTimeBy(CallController.RECONNECT_GIVE_UP_MS + 100)
+        assertEquals(CallEndReason.NETWORK_LOST, c.state.value.endReason)
+    }
+
+    @Test
+    fun `a caller whose network changes while it rings goes on ringing, and the answer still counts`() = runTest {
+        val c = controller()
+        c.startOutgoing("conn", CallKind.VIDEO, "bob")
+        runCurrent()
+        media.events.emit(MediaEvent.Reconnecting)
+        media.events.emit(MediaEvent.RemoteLeft) // nobody in the room yet
+        media.events.emit(MediaEvent.Reconnected)
+        runCurrent()
+        assertEquals(CallPhase.RINGING_OUT, c.state.value.phase)
+        // Answered during a reconnect: known, and given the usual time to join.
+        media.events.emit(MediaEvent.Reconnecting)
+        repo.status = CallStatus.ACCEPTED
+        advanceTimeBy(CallController.STATUS_POLL_MS + 1)
+        media.events.emit(MediaEvent.Reconnected)
+        runCurrent()
+        assertEquals(CallPhase.CONNECTING, c.state.value.phase)
+        advanceTimeBy(CallController.JOIN_GIVE_UP_MS + 100)
+        assertEquals(CallEndReason.NETWORK_LOST, c.state.value.endReason)
+    }
+
+    @Test
+    fun `when the server closes the room the reason comes from the server`() = runTest {
+        val c = controller()
+        c.startOutgoing("conn", CallKind.VOICE, "bob")
+        runCurrent()
+        repo.status = CallStatus.DECLINED
+        media.events.emit(MediaEvent.RoomClosed)
+        runCurrent()
+        assertEquals(CallEndReason.DECLINED, c.state.value.endReason)
+
+        // A server that says nothing: over all the same.
+        repo.status = CallStatus.RINGING
+        val d = activeCall()
+        media.events.emit(MediaEvent.RoomClosed)
+        advanceTimeBy(CallController.REASON_WAIT_MS + 100)
+        assertEquals(CallEndReason.REMOTE_HANGUP, d.state.value.endReason)
+    }
+
+    @Test
+    fun `a camera that does not open leaves a voice call and a camera button that says off`() = runTest {
+        val c = activeCall()
+        media.events.emit(MediaEvent.CameraFailed)
+        runCurrent()
+        assertEquals(CallPhase.ACTIVE, c.state.value.phase)
+        assertFalse(c.state.value.cameraOn)
+        assertEquals(1, c.state.value.cameraProblems)
+        // Tried again with the button: still broken, then free again.
+        media.cameraBroken = true
+        c.toggleCamera()
+        runCurrent()
+        assertFalse(c.state.value.cameraOn)
+        assertEquals(2, c.state.value.cameraProblems)
+        media.cameraBroken = false
+        c.toggleCamera()
+        runCurrent()
+        assertTrue(c.state.value.cameraOn)
+        assertTrue("cam:true" in media.log)
+    }
+
+    @Test
+    fun `muting does not wait for a camera that is being opened`() = runTest {
+        val c = activeCall()
+        c.toggleCamera()
+        runCurrent()
+        media.cameraGate = CompletableDeferred()
+        c.toggleCamera()
+        runCurrent()
+        c.toggleMicrophone()
+        runCurrent()
+        assertTrue("mic:false" in media.log)
+        assertFalse("cam:true" in media.log)
+    }
+
+    @Test
+    fun `an ordinary phone call puts the call on hold, and afterwards everything is as it was`() = runTest {
+        val c = activeCall()
+        media.log.clear()
+        c.hold(true)
+        runCurrent()
+        assertEquals(setOf("silenced:true", "mic:false", "cam:false"), media.log.toSet())
+        assertTrue(c.state.value.onHold)
+        assertTrue("the buttons keep what the person chose", c.state.value.micOn && c.state.value.cameraOn)
+        media.log.clear()
+        c.hold(false)
+        runCurrent()
+        assertEquals(setOf("silenced:false", "mic:true", "cam:true"), media.log.toSet())
+        // Muted before the phone call: muted after it.
+        c.toggleMicrophone()
+        c.hold(true)
+        c.hold(false)
+        runCurrent()
+        assertEquals("mic:false", media.log.last { it.startsWith("mic") })
     }
 }

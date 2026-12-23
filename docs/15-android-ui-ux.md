@@ -120,7 +120,7 @@ Home ─► Settings ─► Change password · Call quality · Notifications & b
 
 ### 3.9 Incoming call
 - Over lock screen via full-screen intent (if permitted) or heads-up `CallStyle` notification with
-  **Decline** / **Answer**. Shows username and call type. Ringtone and vibration from the `calls` channel.
+  **Decline** / **Answer**. Shows username and call type. The phone's ringtone and vibration (docs/08 §4.3).
 
 ### 3.10 Active call
 - Video: remote video full screen; local preview in a draggable corner tile; tap to hide/show controls.

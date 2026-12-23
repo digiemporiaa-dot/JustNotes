@@ -113,11 +113,14 @@ android {
         // What the phones get (owner 2026-11-21: lag): the test build's package (.dev), key and server, so it
         // installs over it as an in-app update, but not debuggable. Android then compiles and optimises the app
         // instead of running it in debug mode, and Compose drops its debug-only checks, which makes every screen
-        // noticeably smoother. No code shrinking yet: that changes more and is first tried with the release build.
+        // noticeably smoother. Unused code and resources are left out (R8), which makes the download much smaller.
         create("phone") {
             initWith(getByName("debug"))
             isDebuggable = false
             isJniDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Only phone processors are packed (x86 and x86_64 are for emulators).
             ndk {
                 abiFilters.clear()
@@ -146,13 +149,6 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
-    }
-    // RNNoise noise filter for the sent voice (src/main/cpp, docs/08-calling.md §8).
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
-        }
     }
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"

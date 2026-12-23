@@ -58,7 +58,6 @@ class SystemCallSync(
     private var isIncoming = false
     private var answeredBySystem = false
     private var connected = false
-    private var mutedForHold = false
 
     fun start() {
         if (observer != null) return
@@ -117,16 +116,7 @@ class SystemCallSync(
             if (controller.state.value.phase != CallPhase.ENDED) controller.hangup()
         }
 
-        override fun hold(held: Boolean) {
-            val micOn = controller.state.value.micOn
-            if (held && micOn) {
-                mutedForHold = true
-                controller.toggleMicrophone()
-            } else if (!held && mutedForHold) {
-                mutedForHold = false
-                if (!micOn) controller.toggleMicrophone()
-            }
-        }
+        override fun hold(held: Boolean) = controller.hold(held)
 
         override fun registered() = onSystemAudio()
     }

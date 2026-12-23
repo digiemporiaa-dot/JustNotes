@@ -1,6 +1,7 @@
 package app.vaultchat.platform.push
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -19,6 +20,7 @@ import app.vaultchat.MainActivity
 import app.vaultchat.R
 import app.vaultchat.VaultChatApplication
 import app.vaultchat.data.push.PushTokenApi
+import app.vaultchat.platform.call.CallRinger
 import app.vaultchat.platform.call.TalkPlayer
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
@@ -61,12 +63,13 @@ object Push {
     @Volatile
     var onNotesScreen = false
 
-    const val CHANNEL_CALLS = "calls"
+    /** Rings with the phone's ringtone. A new channel: Android never changes the sound of one that exists. */
+    const val CHANNEL_CALLS = "calls_ringing"
     /** Android requires a notification for the call's foreground service; this channel keeps it minimised. */
     const val CHANNEL_ONGOING = "ongoing_call_quiet"
     const val CHANNEL_MESSAGES = "messages"
     /** Channels from earlier builds; removed so nothing is left in the phone's notification settings. */
-    private val OLD_CHANNELS = listOf("ongoing_call")
+    private val OLD_CHANNELS = listOf("ongoing_call", "calls")
     const val EXTRA_INCOMING_CALL_ID = "app.vaultchat.INCOMING_CALL_ID"
     private const val INCOMING_NOTIFICATION_ID = 1001
     private const val MESSAGE_NOTIFICATION_ID = 1002
@@ -120,7 +123,11 @@ object Push {
         OLD_CHANNELS.forEach(manager::deleteNotificationChannel)
         if (CALL_NOTIFICATIONS) {
             manager.createNotificationChannel(
-                NotificationChannel(CHANNEL_CALLS, context.getString(R.string.channel_calls), NotificationManager.IMPORTANCE_HIGH),
+                NotificationChannel(CHANNEL_CALLS, context.getString(R.string.channel_calls), NotificationManager.IMPORTANCE_HIGH).apply {
+                    setSound(Settings.System.DEFAULT_RINGTONE_URI, CallRinger.ATTRIBUTES)
+                    enableVibration(true)
+                    vibrationPattern = CallRinger.PATTERN
+                },
             )
         } else {
             manager.deleteNotificationChannel(CHANNEL_CALLS)
@@ -199,7 +206,10 @@ object Push {
             .setFullScreenIntent(openPending, true)
             .setContentIntent(openPending)
             .build()
-        NotificationManagerCompat.from(context).notify(INCOMING_NOTIFICATION_ID, notification)
+        // Rings on, not just once, until it is answered, declined, over or a minute old.
+        notification.flags = notification.flags or Notification.FLAG_INSISTENT
+        // By call id, so the end of an older call cannot silence this one.
+        NotificationManagerCompat.from(context).notify(callId, INCOMING_NOTIFICATION_ID, notification)
         // Owner request 2026-11-13: the call opens full screen, not as a small pop-up. Android shows the
         // full-screen notification only on a locked or dark phone; while the phone is in use it allows an
         // app to open its own screen only with "Display over other apps", so with that the call is opened
@@ -214,8 +224,11 @@ object Push {
     fun canUseFullScreenCalls(context: Context): Boolean =
         Build.VERSION.SDK_INT < 34 || context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
 
-    fun cancelIncomingCall(context: Context) {
-        NotificationManagerCompat.from(context).cancel(INCOMING_NOTIFICATION_ID)
+    /** Stops announcing call [callId], or every call when null (the call screen is open now). */
+    fun cancelIncomingCall(context: Context, callId: String? = null) {
+        val manager = NotificationManagerCompat.from(context)
+        if (callId != null) return manager.cancel(callId, INCOMING_NOTIFICATION_ID)
+        for (n in manager.activeNotifications) if (n.id == INCOMING_NOTIFICATION_ID) manager.cancel(n.tag, n.id)
     }
 }
 
@@ -229,7 +242,7 @@ class VaultChatMessagingService : FirebaseMessagingService() {
             "call" -> if (id != null) Push.showIncomingCall(applicationContext, id)
             // Walkie-talkie (D-26): played aloud at once, no notification to tap.
             "talk" -> if (id != null && container().authRepository.currentUser() != null) TalkPlayer.play(applicationContext, id)
-            "call_end" -> Push.cancelIncomingCall(applicationContext)
+            "call_end" -> Push.cancelIncomingCall(applicationContext, id)
             "msg" -> Push.showNewMessage(applicationContext)
             // A snap (D-27): "New snap", no sender or picture.
             "snap" -> Push.showNewMessage(applicationContext, R.string.snap_new_notification)
@@ -257,7 +270,7 @@ class VaultChatMessagingService : FirebaseMessagingService() {
 class DeclineCallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getStringExtra(Push.EXTRA_INCOMING_CALL_ID) ?: return
-        Push.cancelIncomingCall(context)
+        Push.cancelIncomingCall(context, id)
         val pending = goAsync()
         val container = (context.applicationContext as VaultChatApplication).container
         CoroutineScope(Dispatchers.IO).launch {

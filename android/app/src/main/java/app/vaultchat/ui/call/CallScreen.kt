@@ -183,10 +183,11 @@ fun CallScreen(
     // warm white glow around the screen at full brightness, which lights the face.
     var light by rememberSaveable { mutableStateOf(false) }
     // Night mode of the sent video (owner, 2026-11-21): dark parts of the picture are brightened.
-    var nightVideo by rememberSaveable { mutableStateOf(false) }
+    var nightVideo by rememberSaveable { mutableStateOf(viewModel.media.nightVideo) }
     LaunchedEffect(nightVideo) { if (kind == CallKind.VIDEO) viewModel.controller.setNightVideo(nightVideo) }
     // Background blur of the sent video (owner 2026-12-04), on this phone with ML Kit; off by default.
-    var blur by rememberSaveable { mutableStateOf(false) }
+    // Read from the call, not started over: coming back from the small picture must not switch it off.
+    var blur by rememberSaveable { mutableStateOf(viewModel.media.blurOn) }
     var blurFailed by remember { mutableStateOf(false) }
     LaunchedEffect(blur) {
         if (kind == CallKind.VIDEO && !viewModel.media.setBackgroundBlur(blur)) {
@@ -301,8 +302,8 @@ fun CallScreen(
         onDispose { if (inCall) CallForegroundService.stop(context) }
     }
 
-    // Back hangs up rather than leaving a call running behind the app.
-    BackHandler(enabled = state.phase != CallPhase.ENDED) { viewModel.controller.hangup() }
+    // Back (often a swipe by accident) makes a running call small; one that only rings is called off.
+    BackHandler(enabled = state.phase != CallPhase.ENDED) { if (inCall && onMinimize != null) onMinimize() else viewModel.controller.hangup() }
 
     // In a connected video call the controls fade out after 4 s without a touch and come back on
     // any touch. Not with TalkBack on: its users must always be able to reach the buttons.
@@ -353,6 +354,14 @@ fun CallScreen(
     val receivedZoomText = stringResource(R.string.call_peer_zoomed_your_camera, peerName, zoomLabel(state.cameraZoom))
     LaunchedEffect(sentZooms) { if (sentZooms > 0) { flipNotice = sentZoomText; delay(2_500); flipNotice = null } }
     LaunchedEffect(state.cameraZoomedByPeer) { if (state.cameraZoomedByPeer > 0) { flipNotice = receivedZoomText; delay(3_000); flipNotice = null } }
+
+    // The camera did not open: said once each time; the call goes on by voice.
+    var cameraFailed by remember { mutableStateOf(false) }
+    LaunchedEffect(state.cameraProblems) { if (state.cameraProblems > 0) { cameraFailed = true; delay(6_000); cameraFailed = false } }
+
+    // Said only after a moment: after an ordinary hang-up the server's word comes right behind.
+    var peerAway by remember { mutableStateOf(false) }
+    LaunchedEffect(state.peerAway) { if (state.peerAway) delay(1_500); peerAway = state.peerAway }
 
     var selfBig by remember { mutableStateOf(false) }
     var pipOffset by remember { mutableStateOf(Offset.Zero) }
@@ -555,6 +564,15 @@ fun CallScreen(
                         modifier = Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 128.dp, start = 16.dp, end = 16.dp),
                     )
                 }
+                val news = when {
+                    state.onHold -> stringResource(R.string.call_on_hold)
+                    cameraFailed -> stringResource(R.string.call_camera_failed)
+                    peerAway && state.phase == CallPhase.RECONNECTING -> stringResource(R.string.call_peer_back, peerName)
+                    else -> null
+                }
+                if (news != null && state.phase != CallPhase.ENDED) {
+                    MutedPill(news, Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 72.dp, start = 16.dp, end = 16.dp))
+                }
                 if (blurFailed) {
                     MutedPill(
                         stringResource(R.string.call_blur_unavailable),
@@ -686,13 +704,6 @@ fun CallScreen(
                                         onClick = { dismiss(); blur = !blur },
                                         trailingIcon = { if (blur) Icon(Icons.Filled.Check, contentDescription = stringResource(R.string.state_on)) },
                                     )
-                                    if (viewModel.controller.noiseReductionAvailable) {
-                                        HorizontalDivider()
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(if (state.noiseReduction) R.string.call_noise_filter_on else R.string.call_noise_filter_off)) },
-                                            onClick = { dismiss(); viewModel.controller.toggleNoiseReduction() },
-                                        )
-                                    }
                                 },
                                 onMenuOpen = { switchMenuOpen = it },
                             )
@@ -809,8 +820,6 @@ fun CallScreen(
                             onSwitch = viewModel.controller::switchCamera,
                             onSpeaker = onSpeakerTap,
                                 output = outputButton,
-                            noiseFilter = if (viewModel.controller.noiseReductionAvailable) state.noiseReduction else null,
-                            onNoiseFilter = viewModel.controller::toggleNoiseReduction,
                             endLabel = stringResource(
                                 if (state.phase == CallPhase.STARTING || state.phase == CallPhase.RINGING_OUT) R.string.action_cancel else R.string.call_end,
                             ),
@@ -1476,9 +1485,6 @@ private fun Controls(
     onCamera: () -> Unit,
     onSwitch: () -> Unit,
     onSpeaker: () -> Unit,
-    /** Null when the phone cannot run the noise filter. */
-    noiseFilter: Boolean?,
-    onNoiseFilter: () -> Unit,
     endLabel: String,
     onEnd: () -> Unit,
 ) {
@@ -1532,11 +1538,6 @@ private fun Controls(
                 onClick = onSpeaker,
                 state = output?.label ?: stringResource(if (speakerOn) R.string.state_on else R.string.state_off),
             )
-        }
-        if (noiseFilter != null) {
-            FilledTonalButton(onClick = onNoiseFilter) {
-                Text(stringResource(if (noiseFilter) R.string.call_noise_filter_on else R.string.call_noise_filter_off))
-            }
         }
         // End call is set apart and coloured so it is hard to hit by accident (docs/15 §4).
         Button(

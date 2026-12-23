@@ -33,11 +33,12 @@ import io.livekit.android.LiveKit
 import io.livekit.android.LiveKitOverrides
 import io.livekit.android.RoomOptions
 import io.livekit.android.audio.AudioHandler
-import io.livekit.android.audio.AudioProcessorOptions
 import io.livekit.android.audio.AudioSwitchHandler
+import io.livekit.android.events.DisconnectReason
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.room.Room
 import io.livekit.android.room.track.LocalVideoTrack
+import io.livekit.android.room.track.RemoteAudioTrack
 import io.livekit.android.room.track.Track
 import io.livekit.android.room.track.VideoTrack
 import kotlinx.coroutines.CancellationException
@@ -98,6 +99,9 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
      * higher frame rate in video calls), else 30. Used for sizes up to 720p; 1080p stays at 30.
      */
     private val smoothFps: Int = chooseFrameRate(appContext)
+
+    /** The phone got warm during this call: 30 fps from then on, so it does not go back and forth. */
+    @Volatile private var warm = false
     var quality: CaptureQuality = capable
         private set
 
@@ -127,7 +131,6 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
 
     /** After the Bluetooth permission was granted mid-call, looks for earbuds again. */
     fun bluetoothPermissionGranted() = audio.restart()
-    private val denoiser = RnNoiseProcessor()
 
     val room: Room = LiveKit.create(
         appContext,
@@ -139,10 +142,7 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
             videoTrackPublishDefaults = publishDefaults(quality),
         ),
         LiveKitOverrides(
-            audioOptions = AudioOptions(
-                audioHandler = audio,
-                audioProcessorOptions = if (NOISE_FILTER) AudioProcessorOptions(capturePostProcessor = denoiser) else null,
-            ),
+            audioOptions = AudioOptions(audioHandler = audio),
         ),
     )
 
@@ -171,15 +171,17 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
     private fun zoomProcessor() = ZoomVideoProcessor(
         level = { zoom },
         night = { nightVideo && !effectsHeld },
-        blur = { if (blurOn && !effectsHeld) blurrer else null },
+        blurOn = { blurOn },
+        blur = { blurrer },
     )
 
     // ---- Smooth video on a weak network (owner 2026-12-04), driven by CallController's LinkPolicy ----------------
 
     private val power: PowerManager? = appContext.getSystemService(PowerManager::class.java)
 
-    /** Blur and night mode held back because the phone cannot encode in time, or is hot. */
+    /** Night mode held back, and a smaller picture with blur on, because the phone cannot encode in time or is hot. */
     @Volatile private var effectsHeld = false
+    private var hotUntilMs = 0L
     private val _effectsPaused = MutableStateFlow(false)
     val effectsPaused: StateFlow<Boolean> = _effectsPaused.asStateFlow()
 
@@ -200,27 +202,34 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
 
     override fun applyLink(advice: LinkAdvice) {
         if (released) return
-        lastAdviceAtMs = android.os.SystemClock.elapsedRealtime()
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        lastAdviceAtMs = nowMs
         _receiveCap.value = when (advice.receiveCap) {
             ReceiveCap.NONE -> null
             ReceiveCap.MEDIUM -> 360
             ReceiveCap.LOW -> 180
         }
-        val hot = (power?.currentThermalStatus ?: 0) >= PowerManager.THERMAL_STATUS_SEVERE
-        effectsHeld = advice.effectsPaused || hot
+        val heat = power?.currentThermalStatus ?: 0
+        if (heat >= PowerManager.THERMAL_STATUS_MODERATE) warm = true
+        if (heat >= PowerManager.THERMAL_STATUS_SEVERE) hotUntilMs = nowMs + HOT_HOLD_MS
+        effectsHeld = advice.effectsPaused || nowMs < hotUntilMs
         _effectsPaused.value = effectsHeld && (blurOn || nightVideo)
-        if (!userPicked && advice.sendSmall != slowNetwork) {
-            slowJob?.cancel()
-            retarget(slow = advice.sendSmall, afterMs = 0)
-        }
+        slowJob?.cancel()
+        if (!userPicked) slowNetwork = advice.sendSmall
+        // Nothing happens unless the size or the frame rate really changes.
+        if (!userPicked && !adapting) scope.launch { adaptCamera() }
         if (isVideoCall && autoAudioOnly && advice.audioOnly != _audioOnly.value) {
             audioOnlyJob?.cancel()
             scope.launch { setAudioOnly(advice.audioOnly) }
         }
     }
 
-    /** Background blur of the sent video (owner 2026-12-04); read by [ZoomVideoProcessor] on every frame. */
-    @Volatile private var blurOn = false
+    /**
+     * Background blur of the sent video (owner 2026-12-04); read by [ZoomVideoProcessor] on every frame. Only the person turns
+     * it off: a frame that cannot be blurred is not sent at all.
+     */
+    @Volatile var blurOn = false
+        private set
     @Volatile private var blurrer: BackgroundBlur? = null
 
     /** Turns the background blur on or off; false when it could not start on this phone. */
@@ -292,11 +301,12 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
         if (!joined || released || _audioOnly.value == on) return
         _audioOnly.value = on
         try {
-            if (wantCamera) applyCamera(!on)
+            applyCamera()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
-            // The camera could not change; the call goes on.
+            // The camera did not come back; the call goes on by voice.
+            if (!on) _events.emit(MediaEvent.CameraFailed)
         }
         // The other person's video stops coming too: the call screen hides it, and with adaptive stream a hidden view
         // tells the server to stop sending it (RemoteTrackPublication.setEnabled is ignored on such tracks).
@@ -308,7 +318,8 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
     }
 
     /** Night mode of the sent camera video (owner, 2026-11-21); read by [ZoomVideoProcessor] on every frame. */
-    @Volatile private var nightVideo = false
+    @Volatile var nightVideo = false
+        private set
 
     override fun setNightVideo(on: Boolean) {
         nightVideo = on
@@ -375,10 +386,13 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
                         _remoteVideo.value = null
                         _events.emit(MediaEvent.RemoteLeft)
                     }
-                    is RoomEvent.TrackSubscribed -> (e.track as? VideoTrack)?.let {
-                        remoteVideoGone?.cancel()
-                        _remoteVideo.value = it
-                        updateRemoteCamera()
+                    is RoomEvent.TrackSubscribed -> {
+                        if (remoteSilenced) (e.track as? RemoteAudioTrack)?.setVolume(0.0)
+                        (e.track as? VideoTrack)?.let {
+                            remoteVideoGone?.cancel()
+                            _remoteVideo.value = it
+                            updateRemoteCamera()
+                        }
                     }
                     // A flip or a size change on the other phone replaces its camera track: the old one goes, the new
                     // one follows within a moment. Keep the last picture that long instead of flashing the avatar.
@@ -408,8 +422,18 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
                             }
                         }
                     is RoomEvent.Reconnecting -> _events.emit(MediaEvent.Reconnecting)
-                    is RoomEvent.Reconnected -> _events.emit(MediaEvent.Reconnected)
-                    is RoomEvent.Disconnected -> if (!released) _events.emit(MediaEvent.Disconnected)
+                    is RoomEvent.Reconnected -> {
+                        // LiveKit tells nothing about who came or went while this phone was away.
+                        _events.emit(if (room.remoteParticipants.isEmpty()) MediaEvent.RemoteLeft else MediaEvent.RemoteJoined)
+                        _events.emit(MediaEvent.Reconnected)
+                        emitRemoteMicrophone()
+                        updateRemoteCamera()
+                    }
+                    is RoomEvent.Disconnected -> if (!released) {
+                        val closed = e.reason == DisconnectReason.ROOM_DELETED || e.reason == DisconnectReason.ROOM_CLOSED ||
+                            e.reason == DisconnectReason.PARTICIPANT_REMOVED
+                        _events.emit(if (closed) MediaEvent.RoomClosed else MediaEvent.Disconnected)
+                    }
                     else -> Unit
                 }
             }
@@ -444,7 +468,15 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
             if (released) return
             isVideoCall = true
             wantCamera = cameraOn
-            applyCamera(cameraOn)
+            // Without a camera (no permission, another app holds it) the call goes on by voice instead of failing.
+            try {
+                applyCamera()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                wantCamera = false
+                _events.emit(MediaEvent.CameraFailed)
+            }
         }
     }
 
@@ -469,15 +501,28 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
             if (enabled) resumeVideo()
             return
         }
-        applyCamera(enabled)
+        try {
+            applyCamera()
+        } catch (e: Throwable) {
+            if (enabled) wantCamera = false
+            throw e as? Exception ?: IllegalStateException(e)
+        }
     }
 
-    private suspend fun applyCamera(enabled: Boolean) {
+    /**
+     * Everything that opens, closes, turns or resizes the camera waits here for the one before it. With a lock for each,
+     * two at the same moment could publish two camera tracks or leave none.
+     */
+    private val cameraLock = Mutex()
+
+    /** Brings the camera in line with what the person wants and the network allows at this moment. */
+    private suspend fun applyCamera() = cameraLock.withLock {
+        val enabled = wantCamera && !_audioOnly.value
         val camera = room.localParticipant.getTrackPublication(Track.Source.CAMERA)
         if (enabled && camera == null) {
             // The first camera track is ours, not LiveKit's default, so it carries the zoom processor.
             publishOwnCamera()
-        } else {
+        } else if (camera != null) {
             room.localParticipant.setCameraEnabled(enabled)
         }
         val wanted = pending
@@ -494,7 +539,7 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
     }
 
     /** One flip at a time: a second tap while the camera is being reopened is ignored. */
-    private val flipLock = Mutex()
+    private var flipping = false
 
     /**
      * Front to back or back to front, on a camera that is on. Returns whether it flipped.
@@ -505,25 +550,28 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
      * the owner's phone (v123), so neither is used.
      */
     private suspend fun flipFrontBack(): Boolean {
-        if (!joined || !flipLock.tryLock()) return false
-        try {
-            val publication = room.localParticipant.getTrackPublication(Track.Source.CAMERA) ?: return false
-            val old = publication.track as? LocalVideoTrack ?: return false
-            // A turned-off camera stays off: publishing a new track would switch it on.
-            if (publication.muted) return false
-            val target = if (old.options.position == CameraPosition.BACK) CameraPosition.FRONT else CameraPosition.BACK
-            if (!hasCamera(target)) return false
-            val flipped = republishCamera(old, quality, forced = false, position = target)
-            if (flipped) _localFront.value = target == CameraPosition.FRONT
-            return flipped
+        if (!joined || flipping) return false
+        flipping = true
+        return try {
+            cameraLock.withLock {
+                val publication = room.localParticipant.getTrackPublication(Track.Source.CAMERA) ?: return@withLock false
+                val old = publication.track as? LocalVideoTrack ?: return@withLock false
+                // A turned-off camera stays off: publishing a new track would switch it on.
+                if (publication.muted) return@withLock false
+                val target = if (old.options.position == CameraPosition.BACK) CameraPosition.FRONT else CameraPosition.BACK
+                if (!hasCamera(target)) return@withLock false
+                val flipped = republishCamera(old, publishedQuality ?: quality, forced = userPicked, position = target)
+                if (flipped) _localFront.value = target == CameraPosition.FRONT
+                flipped
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
             // Any failure (an Error from the SDK included) leaves the call as it was instead of
             // closing the app.
-            return false
+            false
         } finally {
-            flipLock.unlock()
+            flipping = false
         }
     }
 
@@ -546,7 +594,7 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
     override suspend fun setTorch(on: Boolean): Boolean {
         if (!joined) return false
         return try {
-            flipLock.withLock {
+            cameraLock.withLock {
                 val publication = room.localParticipant.getTrackPublication(Track.Source.CAMERA) ?: return@withLock !on
                 var track = publication.track as? LocalVideoTrack ?: return@withLock !on
                 if (publication.muted || track.options.position == CameraPosition.FRONT) return@withLock !on
@@ -554,7 +602,7 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
                 if (camera == null) {
                     if (!on) return@withLock true
                     useCameraX()
-                    if (!republishCamera(track, quality, forced = false, position = CameraPosition.BACK)) return@withLock false
+                    if (!republishCamera(track, publishedQuality ?: quality, forced = userPicked, position = CameraPosition.BACK)) return@withLock false
                     track = _localVideo.value as? LocalVideoTrack ?: return@withLock false
                     camera = withTimeoutOrNull(4_000) { track.capturer.getCameraX()?.first { it != null } } ?: return@withLock false
                 }
@@ -588,7 +636,7 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
         cameraXProvider = null
     }
 
-        override suspend fun requestPeerSwitchCamera() {
+    override suspend fun requestPeerSwitchCamera() {
         if (!joined) return
         // Tiny reliable message on our own topic; the payload is unused, the topic carries the meaning.
         room.localParticipant.publishData(SWITCH_CAMERA_PAYLOAD, DataPublishReliability.RELIABLE, topic = TOPIC_SWITCH_CAMERA)
@@ -645,25 +693,40 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
         val participant = room.localParticipant
         // The capture defaults already carry this call's size (set at creation and by capQuality).
         val track = participant.createVideoTrack(videoProcessor = zoomProcessor())
-        track.startCapture()
-        val published = participant.publishVideoTrack(
-            track,
-            VideoTrackPublishOptions(
-                videoEncoding = p.encoding,
-                simulcast = true,
-                simulcastLayers = layersBelow(quality),
-                source = Track.Source.CAMERA,
-                degradationPreference = AUTO_DEGRADATION,
-            ),
-        )
+        val published = try {
+            track.startCapture()
+            participant.publishVideoTrack(
+                track,
+                VideoTrackPublishOptions(
+                    videoEncoding = p.encoding,
+                    simulcast = true,
+                    simulcastLayers = layersBelow(quality),
+                    source = Track.Source.CAMERA,
+                    degradationPreference = AUTO_DEGRADATION,
+                ),
+            )
+        } catch (e: Throwable) {
+            // The camera must not stay open behind a call that shows none.
+            track.stopCapture()
+            track.dispose()
+            throw e
+        }
         if (published) {
             tuneCamera(track)
         } else {
             track.stopCapture()
             track.dispose()
-            // Fall back to LiveKit's own camera track (no zoom) rather than no video.
-            participant.setCameraEnabled(true)
+            useLiveKitCamera()
         }
+    }
+
+    /**
+     * LiveKit's own camera track, without zoom, rather than no video. Not with the background blurred: that track cannot blur,
+     * and the room would show; then the call goes on by voice.
+     */
+    private suspend fun useLiveKitCamera() {
+        check(!blurOn) { "the camera cannot open with the background blurred" }
+        room.localParticipant.setCameraEnabled(true)
     }
 
     /** The other person's microphone: on only while it is published and not muted. */
@@ -675,6 +738,16 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
 
     /** The system call (core-telecom) routes audio from now on; see [HandoverAudioHandler]. */
     fun handAudioToSystem() = audio.handOver()
+
+    /** The other person is silenced here while an ordinary phone call is on. */
+    private var remoteSilenced = false
+
+    override fun setRemoteSilenced(silenced: Boolean) {
+        remoteSilenced = silenced
+        for (p in room.remoteParticipants.values) {
+            (p.getTrackPublication(Track.Source.MICROPHONE)?.track as? RemoteAudioTrack)?.setVolume(if (silenced) 0.0 else 1.0)
+        }
+    }
 
     override fun setSpeakerphone(enabled: Boolean) {
         // With a system call the speaker goes through telecom instead (SystemCallSync).
@@ -691,14 +764,14 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
 
     private fun preset(q: CaptureQuality): VideoPreset {
         // A slow network (see onLocalConnectionQuality): 360p at 30 fps, whatever the size would be otherwise.
-        if (slowNetwork) return Sharp.P360
+        if (slowNetwork || (effectsHeld && blurOn && !userPicked)) return Sharp.P360
         val sharp = when (q) {
             CaptureQuality.P1080 -> return Sharp.P1080
             CaptureQuality.P720 -> Sharp.P720
             CaptureQuality.P540 -> Sharp.P540
             CaptureQuality.P360 -> Sharp.P360
         }
-        return if (smoothFps > 30) Smooth(sharp, smoothFps) else sharp
+        return if (smoothFps > 30 && !warm) Smooth(sharp, smoothFps) else sharp
     }
 
     /**
@@ -768,7 +841,9 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
     /** Sending 360p at 30 fps because this phone's connection is poor (owner 2026-11-23). */
     @Volatile private var slowNetwork = false
     private var slowJob: Job? = null
-    private val adaptLock = Mutex()
+
+    /** A size change is on its way. */
+    private var adapting = false
 
     /**
      * Follows the network (owner 2026-11-23: "agar network slow hai toh 360p and 30 pr dedo … network ke according
@@ -797,23 +872,37 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
         if (slowJob?.isActive == true) return
         slowJob = scope.launch {
             delay(afterMs)
-            adaptLock.withLock {
-                if (userPicked || slowNetwork == slow) return@withLock
+            slowNetwork = slow
+            adaptCamera()
+        }
+    }
+
+    /**
+     * Brings the camera's size and frame rate in line with [preset] (the network, the phone's heat, the blur). Same track,
+     * same publication: the other phone keeps the picture (at most a short freeze).
+     */
+    private suspend fun adaptCamera() {
+        if (adapting) return
+        adapting = true
+        try {
+            cameraLock.withLock {
                 val publication = room.localParticipant.getTrackPublication(Track.Source.CAMERA)
-                val old = publication?.track as? LocalVideoTrack
-                slowNetwork = slow
-                // A turned-off camera picks the size up when it is turned on (preset reads slowNetwork).
-                if (!joined || old == null || publication?.muted == true) return@withLock
+                val track = publication?.track as? LocalVideoTrack
+                // A turned-off camera picks the size up when it is turned on.
+                if (userPicked || !joined || released || track == null || publication.muted) return@withLock
                 val capture = preset(quality).capture
-                try {
-                    // Same track, same publication: the other phone keeps the picture (at most a short freeze).
-                    old.capturer.changeCaptureFormat(capture.width, capture.height, capture.maxFps)
-                    // Turning the camera off and on restarts capture from these options; keep them at this size.
-                    old.options = old.options.copy(captureParams = capture)
-                } catch (_: Throwable) {
-                    // The camera could not change size; it keeps sending as it was.
-                }
+                if (track.options.captureParams == capture) return@withLock
+                track.capturer.changeCaptureFormat(capture.width, capture.height, capture.maxFps)
+                // Turning the camera off and on restarts capture from these options; keep them at this size.
+                track.options = track.options.copy(captureParams = capture)
+                SimulcastLayers.apply(track) { copies -> VideoQualityPolicy.layerScales(capture.height, copies) }
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            // The camera could not change size; it keeps sending as it was.
+        } finally {
+            adapting = false
         }
     }
 
@@ -822,10 +911,11 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
 
     /**
      * Republishes the camera in use at the same size and facing (a fresh capture), for a camera that stopped delivering
-     * frames, e.g. when a foldable phone was folded or unfolded (owner 2026-11-30). Same lock as the front/back flip.
+     * frames, e.g. when a foldable phone was folded or unfolded (owner 2026-11-30). Not while the camera is being changed
+     * anyway.
      */
     override suspend fun restartCamera(): Boolean {
-        if (!joined || released || !flipLock.tryLock()) return false
+        if (!joined || released || !cameraLock.tryLock()) return false
         try {
             val publication = room.localParticipant.getTrackPublication(Track.Source.CAMERA) ?: return false
             val old = publication.track as? LocalVideoTrack ?: return false
@@ -836,7 +926,7 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
         } catch (_: Throwable) {
             return false
         } finally {
-            flipLock.unlock()
+            cameraLock.unlock()
         }
     }
 
@@ -858,15 +948,13 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
             slowJob?.cancel()
             slowNetwork = false
         }
-        val publication = room.localParticipant.getTrackPublication(Track.Source.CAMERA)
-        val old = publication?.track as? LocalVideoTrack
-        if (!joined || old == null) return
-        // Republishing a turned-off camera would start sending again; wait until it is turned on.
-        if (publication?.muted == true) {
-            pending = quality to forced
-            return
+        cameraLock.withLock {
+            val publication = room.localParticipant.getTrackPublication(Track.Source.CAMERA)
+            val old = publication?.track as? LocalVideoTrack
+            if (!joined || old == null) return
+            // Republishing a turned-off camera would start sending again; wait until it is turned on.
+            if (publication.muted) pending = quality to forced else republishCamera(old, quality, forced)
         }
-        republishCamera(old, quality, forced)
     }
 
     private suspend fun republishCamera(
@@ -905,23 +993,18 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
             fresh.stopCapture()
             fresh.dispose()
             // The old camera is already unpublished: without this the call would go on with no camera at all (owner
-            // 2026-12-01: "camera band ho jata hai"). LiveKit's own camera track, as in publishOwnCamera.
+            // 2026-12-01: "camera band ho jata hai").
             try {
-                participant.setCameraEnabled(true)
+                useLiveKitCamera()
                 _localVideo.value = participant.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
                 // Nothing more to try; the camera button can still turn it on again.
+                _events.emit(MediaEvent.CameraFailed)
             }
         }
         return published
-    }
-
-    override val noiseReductionAvailable: Boolean get() = NOISE_FILTER && RnNoiseProcessor.available
-
-    override fun setNoiseReduction(enabled: Boolean) {
-        denoiser.enabled = enabled
     }
 
     override fun disconnect() {
@@ -934,7 +1017,6 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
         _remoteVideo.value = null
         room.disconnect()
         room.release()
-        denoiser.release()
         audioOnlyJob?.cancel()
         _audioOnly.value = false
         _remoteCameraOff.value = false
@@ -968,12 +1050,6 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
 }
 
 /**
- * Noise filter off while calls that stopped connecting after it was added (v114, 2026-10-29) are
- * investigated; the button is hidden and audio goes straight through, as before.
- */
-private const val NOISE_FILTER = false
-
-/**
  * What Auto gives up first when the network or the phone cannot keep up: picture size, not smoothness
  * (owner request 2026-11-12: do not fall below 25 fps quickly). WebRTC keeps the frame rate and sends a
  * smaller picture. From 2026-11-03 to then it was BALANCED, which lowered both together.
@@ -990,6 +1066,9 @@ private const val EXPOSURE_BOOST_EV = 0.67f
 private const val AUDIO_ONLY_AFTER_MS = 15_000L
 private const val VIDEO_BACK_AFTER_MS = 20_000L
 
+/** A very hot phone keeps the lighter video this long after it was last that hot. */
+private const val HOT_HOLD_MS = 60_000L
+
 /** Highest camera zoom (digital); matches CallController.MAX_CAMERA_ZOOM. */
 private const val MAX_ZOOM = 3f
 
@@ -1001,7 +1080,7 @@ private const val MAX_ZOOM = 3f
  */
 private fun chooseFrameRate(context: Context): Int {
     val power = context.getSystemService(PowerManager::class.java)
-    if (power?.isPowerSaveMode == true || (power?.currentThermalStatus ?: 0) >= PowerManager.THERMAL_STATUS_MODERATE) return 30
+    if (lowEndPhone(context) || power?.isPowerSaveMode == true || (power?.currentThermalStatus ?: 0) >= PowerManager.THERMAL_STATUS_MODERATE) return 30
     val hd = Size(1280, 720)
     val sixty = try {
         val cameras = context.getSystemService(CameraManager::class.java)
@@ -1035,15 +1114,16 @@ private fun chooseQuality(context: Context): CaptureQuality {
     } catch (_: Exception) {
         false
     }
-    // Little memory (Android Go, or under 3 GB): 540p at most, so every frame is encoded in time (owner 2026-12-04).
-    val lowEnd = try {
-        val am = context.getSystemService(android.app.ActivityManager::class.java)
-        val info = android.app.ActivityManager.MemoryInfo().also { am?.getMemoryInfo(it) }
-        am?.isLowRamDevice == true || (info.totalMem in 1 until 3_000_000_000L)
-    } catch (_: Exception) {
-        false
-    }
-    return VideoQualityPolicy.choose(supports1080p30, power?.currentThermalStatus ?: 0, power?.isPowerSaveMode == true, lowEnd)
+    return VideoQualityPolicy.choose(supports1080p30, power?.currentThermalStatus ?: 0, power?.isPowerSaveMode == true, lowEndPhone(context))
+}
+
+/** Little memory (Android Go, or under 3 GB): 540p at 30 fps at most, so every frame is encoded in time (owner 2026-12-04). */
+private fun lowEndPhone(context: Context): Boolean = try {
+    val am = context.getSystemService(android.app.ActivityManager::class.java)
+    val info = android.app.ActivityManager.MemoryInfo().also { am?.getMemoryInfo(it) }
+    am?.isLowRamDevice == true || (info.totalMem in 1 until 3_000_000_000L)
+} catch (_: Exception) {
+    false
 }
 
 /**

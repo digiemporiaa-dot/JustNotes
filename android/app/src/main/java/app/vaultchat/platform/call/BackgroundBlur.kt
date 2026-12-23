@@ -46,12 +46,16 @@ class BackgroundBlur {
         runCatching { segmenter.close() }
     }
 
-    /** Blurs the background of [frame] in place (rotation: the frame's, to stand the picture up for ML Kit). */
-    fun apply(frame: VideoFrame.I420Buffer, rotation: Int) {
-        if (closed) return
+    /**
+     * Blurs the background of [frame] in place (rotation: the frame's, to stand the picture up for ML Kit). Until it is known
+     * where the person is (the first moment, or after the picture turned or changed size) all of it is blurred. Returns false
+     * when nothing was blurred.
+     */
+    fun apply(frame: VideoFrame.I420Buffer, rotation: Int): Boolean {
+        if (closed) return false
         val w = frame.width
         val h = frame.height
-        if (w < 16 || h < 16 || frame.dataY.isReadOnly || frame.dataU.isReadOnly || frame.dataV.isReadOnly) return
+        if (w < 16 || h < 16 || frame.dataY.isReadOnly || frame.dataU.isReadOnly || frame.dataV.isReadOnly) return false
         val sw = w / SCALE
         val sh = h / SCALE
         val cw = sw / 2
@@ -72,9 +76,8 @@ class BackgroundBlur {
         // A new mask from this frame, unless ML Kit is still busy with an earlier one.
         if (working.compareAndSet(false, true)) segment(sw, sh, cw, rotation, w, h)
 
-        val m = mask ?: return
-        if (m.frameWidth != w || m.frameHeight != h || m.rotation != rotation) return
-        personAlpha(m, sw, sh, w, h, rotation)
+        val m = mask?.takeIf { it.frameWidth == w && it.frameHeight == h && it.rotation == rotation }
+        if (m != null) personAlpha(m, sw, sh, w, h, rotation) else person.fill(0)
 
         boxBlur(smallY, sw, sh, BLUR_RADIUS)
         boxBlur(smallU, cw, ch, BLUR_RADIUS / 2)
@@ -83,6 +86,7 @@ class BackgroundBlur {
         blendLuma(frame.dataY, frame.strideY, w, h, sw)
         blendChroma(frame.dataU, frame.strideU, w / 2, h / 2, sw, cw, smallU)
         blendChroma(frame.dataV, frame.strideV, w / 2, h / 2, sw, cw, smallV)
+        return true
     }
 
     /** Every [step]-th pixel of a plane into [out] (out width × height). */

@@ -53,8 +53,6 @@ data class CallState(
     val videoQuality: VideoQualityChoice = VideoQualityChoice.AUTO,
     /** What this call's measured connection supports; null until measured. */
     val recommendedQuality: CaptureQuality? = null,
-    /** On-device background-noise filter for the sent voice (docs/08 §8); on by default. */
-    val noiseReduction: Boolean = true,
     /** The other person's microphone as the server sees it; shown as "<name> is muted" when off. */
     val remoteMicOn: Boolean = true,
     /** Bumped each time the other person flips this phone's camera, so the UI can show a brief notice. */
@@ -65,6 +63,12 @@ data class CallState(
     val peerCameraZoom: Float = 1f,
     /** Bumped each time the other person zooms this phone's camera, so the UI can show a brief notice. */
     val cameraZoomedByPeer: Int = 0,
+    /** Bumped each time this phone's camera could not be opened; the call goes on by voice and the UI says so. */
+    val cameraProblems: Int = 0,
+    /** The other person's phone left without hanging up; it is waited for ([CallController.PEER_BACK_MS]). */
+    val peerAway: Boolean = false,
+    /** An ordinary phone call is on: nothing is sent or heard here until it is over. */
+    val onHold: Boolean = false,
 )
 
 /**
@@ -80,13 +84,22 @@ class CallController(
     /** Live "call changed" signals: the status is re-read at once and polled slowly while connected. */
     private val signals: RealtimeSignals? = null,
 ) {
-    private val deviceLock = Mutex()
+    /** The microphone has a lock of its own, so muting never waits for a camera that is being opened. */
+    private val micLock = Mutex()
+    private val cameraLock = Mutex()
 
     companion object {
         const val STATUS_POLL_MS = 2_000L
         const val SIGNALLED_STATUS_POLL_MS = 10_000L
         /** Give up if media cannot reconnect within this time (docs/08 §9). */
         const val RECONNECT_GIVE_UP_MS = 30_000L
+        /**
+         * The other person's phone left the room without hanging up: how long to wait for it. A phone that goes from Wi-Fi to
+         * mobile data leaves and comes back within seconds; a hang-up is told by the server and ends the call at once.
+         */
+        const val PEER_BACK_MS = 15_000L
+        /** The server closed the room: how long to wait for its reason before just ending the call. */
+        const val REASON_WAIT_MS = 3_000L
         /** After accepting, how long to wait for the other side's media before failing. */
         const val JOIN_GIVE_UP_MS = 30_000L
         /** An unanswered incoming call is answered by the phone itself after this long (owner request). */
@@ -136,6 +149,12 @@ class CallController(
     /** Automatic camera restarts in this call (sent with the diagnostics, so the Calls page shows them). */
     private var cameraRestarts = 0
     private var startedAtMs: Long? = null
+    /** The other person answered (caller side); always true for the one who accepted. */
+    private var answered = false
+    /** This phone's own media connection is being set up again, or gone. */
+    private var mediaDown = false
+    /** Reads the call's status from the server now. */
+    private val wake = Channel<Unit>(Channel.CONFLATED)
 
     /** Caller side: create the call, join the room while it rings. */
     fun startOutgoing(connectionId: String, kind: CallKind, peerUsername: String) {
@@ -190,6 +209,7 @@ class CallController(
         val id = s.callId ?: return
         if (s.phase != CallPhase.RINGING_IN) return
         autoAnswer?.cancel()
+        answered = true
         _state.update { it.copy(phase = CallPhase.CONNECTING) }
         scope.launch {
             when (val r = repo.accept(id)) {
@@ -249,6 +269,7 @@ class CallController(
     }
 
     fun toggleMicrophone() {
+        if (_state.value.onHold) return
         _state.update { it.copy(micOn = !it.micOn) }
         applyDevice(microphone = true)
     }
@@ -259,12 +280,17 @@ class CallController(
         applyDevice(microphone = false)
     }
 
-    /** Whether this phone can run the noise filter (its native library loaded). */
-    val noiseReductionAvailable: Boolean get() = media.noiseReductionAvailable
-
-    fun toggleNoiseReduction() {
-        _state.update { it.copy(noiseReduction = !it.noiseReduction) }
-        media.setNoiseReduction(_state.value.noiseReduction)
+    /**
+     * An ordinary phone call was answered ([held]) or is over. Meanwhile the other person hears and sees nothing from here and
+     * is not heard; afterwards the microphone and the camera are as they were.
+     */
+    fun hold(held: Boolean) {
+        val s = _state.value
+        if (s.phase == CallPhase.ENDED || s.onHold == held) return
+        _state.update { it.copy(onHold = held) }
+        media.setRemoteSilenced(held)
+        applyDevice(microphone = true)
+        if (s.kind == CallKind.VIDEO) applyDevice(microphone = false)
     }
 
     /** Switches the sent video size mid-call; AUTO goes back to the size the phone chose itself. */
@@ -272,7 +298,7 @@ class CallController(
         if (_state.value.kind != CallKind.VIDEO || _state.value.videoQuality == choice) return
         _state.update { it.copy(videoQuality = choice) }
         scope.launch {
-            deviceLock.withLock {
+            cameraLock.withLock {
                 val wanted = _state.value.videoQuality
                 try {
                     val fixed = wanted.capture
@@ -292,18 +318,21 @@ class CallController(
      */
     private fun applyDevice(microphone: Boolean) {
         scope.launch {
-            deviceLock.withLock {
+            (if (microphone) micLock else cameraLock).withLock {
                 val s = _state.value
                 try {
-                    if (microphone) media.setMicrophoneEnabled(s.micOn) else media.setCameraEnabled(s.cameraOn)
+                    if (microphone) media.setMicrophoneEnabled(s.micOn && !s.onHold) else media.setCameraEnabled(s.cameraOn && !s.onHold)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    // Not connected yet, or the device refused: connect() applies the wish later.
+                    // The camera did not open: the button must not say it is on.
+                    if (!microphone && s.cameraOn) cameraFailed()
                 }
             }
         }
     }
+
+    private fun cameraFailed() = _state.update { it.copy(cameraOn = false, cameraProblems = it.cameraProblems + 1) }
 
     fun switchCamera() = media.switchCamera()
 
@@ -367,7 +396,7 @@ class CallController(
 
     private suspend fun joinMedia(join: JoinInfo, kind: CallKind): Boolean = try {
         join.maxQuality?.let(media::capQuality)
-        media.connect(join.livekitUrl, join.livekitToken, video = kind == CallKind.VIDEO, micOn = _state.value.micOn, cameraOn = _state.value.cameraOn)
+        media.connect(join.livekitUrl, join.livekitToken, video = kind == CallKind.VIDEO, micOn = _state.value.run { micOn && !onHold }, cameraOn = _state.value.run { cameraOn && !onHold })
         // Hung up while it connected: nothing may stay open.
         if (_state.value.phase == CallPhase.ENDED) {
             media.disconnect()
@@ -389,21 +418,32 @@ class CallController(
             media.events.collect { e ->
                 when (e) {
                     MediaEvent.RemoteJoined -> {
-                        watchdog?.cancel()
                         if (startedAtMs == null) startedAtMs = nowMs()
-                        _state.update { it.copy(remotePresent = true, phase = CallPhase.ACTIVE) }
+                        answered = true
+                        _state.update { it.copy(remotePresent = true) }
+                        settle()
                         collectStats()
                     }
                     MediaEvent.RemoteLeft -> {
-                        if (_state.value.phase == CallPhase.ACTIVE) finishAndEnd(CallEndReason.REMOTE_HANGUP)
+                        _state.update { it.copy(remotePresent = false) }
+                        settle()
+                        // Did they hang up? The server knows.
+                        wake.trySend(Unit)
                     }
                     MediaEvent.Reconnecting -> {
-                        _state.update { it.copy(phase = CallPhase.RECONNECTING, reconnects = it.reconnects + 1) }
-                        startWatchdog(RECONNECT_GIVE_UP_MS) { _state.value.phase == CallPhase.RECONNECTING }
+                        mediaDown = true
+                        _state.update { it.copy(phase = CallPhase.RECONNECTING, peerAway = false, reconnects = it.reconnects + 1) }
+                        startWatchdog(RECONNECT_GIVE_UP_MS) { mediaDown }
                     }
                     MediaEvent.Reconnected -> {
-                        watchdog?.cancel()
-                        _state.update { it.copy(phase = if (it.remotePresent) CallPhase.ACTIVE else CallPhase.CONNECTING) }
+                        mediaDown = false
+                        settle()
+                    }
+                    MediaEvent.CameraFailed -> cameraFailed()
+                    MediaEvent.RoomClosed -> {
+                        mediaDown = true
+                        wake.trySend(Unit)
+                        startWatchdog(REASON_WAIT_MS, CallEndReason.REMOTE_HANGUP) { true }
                     }
                     is MediaEvent.RemoteMicrophone -> _state.update { it.copy(remoteMicOn = e.on) }
                     MediaEvent.CameraSwitchedByPeer -> _state.update { it.copy(cameraFlippedByPeer = it.cameraFlippedByPeer + 1) }
@@ -419,11 +459,35 @@ class CallController(
         }
     }
 
+    /** The phase that follows from who is in the room now, and how long to wait for whoever is missing. */
+    private fun settle() {
+        val s = _state.value
+        if (s.phase == CallPhase.ENDED || mediaDown) return
+        when {
+            s.remotePresent -> {
+                watchdog?.cancel()
+                _state.update { it.copy(phase = CallPhase.ACTIVE, peerAway = false) }
+            }
+            // They were here: their phone is probably changing networks.
+            startedAtMs != null -> {
+                _state.update { it.copy(phase = CallPhase.RECONNECTING, peerAway = true) }
+                startWatchdog(PEER_BACK_MS, CallEndReason.REMOTE_HANGUP) { !_state.value.remotePresent }
+            }
+            answered -> {
+                _state.update { it.copy(phase = CallPhase.CONNECTING) }
+                startWatchdog(JOIN_GIVE_UP_MS) { !_state.value.remotePresent }
+            }
+            else -> {
+                watchdog?.cancel()
+                _state.update { it.copy(phase = CallPhase.RINGING_OUT) }
+            }
+        }
+    }
+
     /** Follows the server's view: answered, declined, missed, cancelled or ended elsewhere. */
     private fun pollStatus() {
         poller?.cancel()
         poller = scope.launch {
-            val wake = Channel<Unit>(Channel.CONFLATED)
             signals?.let { live ->
                 launch { live.signals.collect { if (it is RealtimeSignal.CallChanged && it.callId == _state.value.callId) wake.trySend(Unit) } }
             }
@@ -440,9 +504,9 @@ class CallController(
                 val phase = _state.value.phase
                 when (info.status) {
                     CallStatus.RINGING -> Unit
-                    CallStatus.ACCEPTED, CallStatus.ACTIVE -> if (phase == CallPhase.RINGING_OUT) {
-                        _state.update { it.copy(phase = if (it.remotePresent) CallPhase.ACTIVE else CallPhase.CONNECTING) }
-                        startWatchdog(JOIN_GIVE_UP_MS) { !_state.value.remotePresent }
+                    CallStatus.ACCEPTED, CallStatus.ACTIVE -> if (!answered && phase != CallPhase.RINGING_IN) {
+                        answered = true
+                        settle()
                     } else if (phase == CallPhase.RINGING_IN) {
                         // Answered on another device of this user: nothing left to do here.
                         finish(CallEndReason.CANCELLED)
@@ -494,7 +558,7 @@ class CallController(
     private fun restartFrozenCamera() {
         val s = _state.value
         // With the video paused for a weak network the camera stands still on purpose.
-        if (!s.cameraOn || s.phase != CallPhase.ACTIVE || _linkAdvice.value.audioOnly || !CameraStall.stalled(recent)) return
+        if (!s.cameraOn || s.onHold || s.phase != CallPhase.ACTIVE || _linkAdvice.value.audioOnly || !CameraStall.stalled(recent)) return
         val now = nowMs()
         lastCameraRestartMs?.let { if (now - it < CAMERA_RESTART_COOLDOWN_MS) return }
         lastCameraRestartMs = now
@@ -503,12 +567,12 @@ class CallController(
         scope.launch { if (media.restartCamera()) cameraRestarts++ }
     }
 
-    private fun startWatchdog(timeoutMs: Long, stillBad: () -> Boolean) {
+    private fun startWatchdog(timeoutMs: Long, reason: CallEndReason = CallEndReason.NETWORK_LOST, stillBad: () -> Boolean) {
         watchdog?.cancel()
         watchdog = scope.launch {
             delay(timeoutMs)
             if (stillBad() && _state.value.phase != CallPhase.ENDED) {
-                finishAndEnd(CallEndReason.NETWORK_LOST, "network_lost")
+                finishAndEnd(reason, if (reason == CallEndReason.NETWORK_LOST) "network_lost" else "hangup")
             }
         }
     }

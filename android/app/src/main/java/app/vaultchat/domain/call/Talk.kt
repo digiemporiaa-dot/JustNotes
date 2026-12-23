@@ -73,7 +73,7 @@ class TalkSender(
             callId = join.callId
             try {
                 val peerJoined = scope.launch(start = CoroutineStart.UNDISPATCHED) { media.events.first { it is MediaEvent.RemoteJoined } }
-                val peerGone = scope.launch(start = CoroutineStart.UNDISPATCHED) { media.events.first { it is MediaEvent.RemoteLeft || it is MediaEvent.Disconnected } }
+                val peerGone = scope.launch(start = CoroutineStart.UNDISPATCHED) { media.events.first { it is MediaEvent.RemoteLeft || it is MediaEvent.RoomClosed || it is MediaEvent.Disconnected } }
                 try {
                     media.connect(join.livekitUrl, join.livekitToken, video = false, micOn = true, cameraOn = false)
                     if (withTimeoutOrNull(Talk.WAIT_FOR_PEER_MS) { peerJoined.join() } == null) {
@@ -134,7 +134,7 @@ suspend fun listenToTalk(repo: CallRepository, media: MediaSession, callId: Stri
         withTimeoutOrNull(Talk.LISTEN_LIMIT_MS) {
             kotlinx.coroutines.coroutineScope {
                 // Subscribed before connecting, so an early "left" is not missed.
-                val over = launch(start = CoroutineStart.UNDISPATCHED) { media.events.first { it is MediaEvent.RemoteLeft || it is MediaEvent.Disconnected } }
+                val over = launch(start = CoroutineStart.UNDISPATCHED) { media.events.first { it is MediaEvent.RemoteLeft || it is MediaEvent.RoomClosed || it is MediaEvent.Disconnected } }
                 media.connect(join.livekitUrl, join.livekitToken, video = false, micOn = false, cameraOn = false)
                 media.setSpeakerphone(true)
                 over.join()

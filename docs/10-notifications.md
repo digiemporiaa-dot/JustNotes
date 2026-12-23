@@ -74,7 +74,8 @@ Because there is one active session per user (D-04), each user has at most one p
   show the call UI or a missed-call notification.
 - On Android 14+, full-screen intents need the `USE_FULL_SCREEN_INTENT` permission to be granted; the app
   checks `canUseFullScreenIntent()` and guides the user to enable it.
-- Notification channels: `calls` (high importance, ringtone), `messages` (default), `system` (low).
+- Notification channels: `calls_ringing` (high importance, the phone's ringtone and vibration, repeated until answered, declined or over;
+  replaced the silent-after-one-sound `calls` on 2026-12-23), `messages` (default), `ongoing_call_quiet` (minimal).
 
 ## 6. Limitations (stated honestly)
 

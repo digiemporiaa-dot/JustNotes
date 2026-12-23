@@ -145,4 +145,51 @@ class LinkPolicyTest {
         assertEquals(CaptureQuality.P540, VideoQualityPolicy.choose(true, VideoQualityPolicy.THERMAL_NONE, false, lowEndPhone = true))
         assertEquals(CaptureQuality.P1080, VideoQualityPolicy.choose(true, VideoQualityPolicy.THERMAL_NONE, false, lowEndPhone = false))
     }
+
+    @Test
+    fun `video that keeps failing comes back later each time, and a calm stretch starts over`() {
+        val p = LinkPolicy()
+        /** Samples of a good link until the video is back. */
+        fun back(from: Long): Pair<Int, Long> {
+            var t = from
+            var n = 0
+            while (p.current.audioOnly) { t = p.feed(1, reading(), t); n++ }
+            return n to t
+        }
+        var t = 0L
+        val waits = mutableListOf<Int>()
+        repeat(4) {
+            t = p.feed(LinkPolicy.AUDIO_ONLY_AFTER, reading(down = LinkLevel.BAD), t)
+            val (n, at) = back(t)
+            waits += n
+            t = at
+        }
+        assertEquals("20 s, 1 min, 3 min, 3 min", listOf(10, 30, 90, 90), waits)
+        t = p.feed(160, reading(), t)
+        t = p.feed(LinkPolicy.AUDIO_ONLY_AFTER, reading(down = LinkLevel.BAD), t)
+        assertEquals(10, back(t).first)
+    }
+
+    @Test
+    fun `a link that carries only the voice changes a few times in ten minutes, not every half minute`() {
+        val p = LinkPolicy()
+        var changes = 0
+        var t = 0L
+        repeat(300) {
+            val before = p.current.audioOnly
+            t = p.feed(1, if (before) reading() else reading(up = LinkLevel.BAD), t)
+            if (p.current.audioOnly != before) changes++
+        }
+        assertTrue("$changes changes", changes <= 9)
+    }
+
+    @Test
+    fun `the smallest copy stays a real picture whatever size the camera sends`() {
+        assertEquals(listOf(4.0, 2.0, 1.0), VideoQualityPolicy.layerScales(720, 3))
+        assertEquals(listOf(6.0, 3.0, 1.0), VideoQualityPolicy.layerScales(1080, 3))
+        // 180p, 270p, 360p: it was 90p, 180p, 360p.
+        assertEquals(listOf(2.0, 4.0 / 3.0, 1.0), VideoQualityPolicy.layerScales(360, 3))
+        assertEquals(listOf(2.0, 1.0), VideoQualityPolicy.layerScales(360, 2))
+        assertEquals(listOf(1.0), VideoQualityPolicy.layerScales(360, 1))
+    }
 }

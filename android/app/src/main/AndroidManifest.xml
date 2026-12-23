@@ -78,6 +78,9 @@
         <receiver
             android:name=".platform.push.DeclineCallReceiver"
             android:exported="false" />
+        <receiver
+            android:name=".platform.call.EndCallReceiver"
+            android:exported="false" />
 
         <!-- Water and medicine reminders (D-37). -->
         <receiver
