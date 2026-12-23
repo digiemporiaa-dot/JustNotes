@@ -109,7 +109,7 @@ fun WaterScreen(repository: WellnessRepository, onBack: () -> Unit) {
             Spacer(Modifier.width(Spacing.sm))
             Text(stringResource(R.string.water_drink))
         }
-        if (state.own.waterPlans.isNotEmpty()) ReminderPermissions(fullScreen = false)
+        if (state.own.waterPlans.isNotEmpty()) ReminderPermissions(fullScreen = true)
         val next = ReminderTimes.nextWater(state.own.copy(givenWater = emptyList()), now)
         Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainer, onClick = { editing = true }) {
             Row(Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.md), verticalAlignment = Alignment.CenterVertically) {
@@ -270,6 +270,7 @@ private fun WaterPlanSheet(
                 }
             }
             val valid = edited.startMinute < edited.endMinute
+            Text(stringResource(R.string.water_spoken), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (!valid) Text(stringResource(R.string.water_plan_order), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             PrimaryButton(stringResource(R.string.wellness_save), onClick = { onSave(edited.copy(enabled = true)) }, enabled = valid, loading = busy)
             if (onRemove != null) {

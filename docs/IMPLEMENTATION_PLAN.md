@@ -755,6 +755,14 @@ the deployed system.
 - Status: **needs a backend redeploy (runs the migration) and a new APK.** An app newer than the server loses nothing: its
   changes wait on the phone.
 
+### Spoken reminders (owner 2026-12-23, D-37 changed)
+
+- **App only:** `platform/reminder/SpokenReminderService` (a `mediaPlayback` foreground service using the phone's text-to-speech on the
+  alarm stream, volume raised to full and put back), `WaterAlarmActivity` / `ui/wellness/WaterAlarmScreen`, `domain/wellness/SpokenName`.
+  Falls back to the alarm tone without a voice, and to the earlier notifications during a call or when Android refuses the service.
+- **Not checked on a phone:** the voice, the volume and the full screen, also locked and with the app closed.
+- Status: **needs a new APK.**
+
 ## Clock alarms with a sunrise valley (owner 2026-12-22, D-38)
 
 - **Backend:** migration `20261222120000_clock_alarms`, `/wellness/alarms/{id}`, `alarms` in `GET /wellness` (docs/14 §15). One more
