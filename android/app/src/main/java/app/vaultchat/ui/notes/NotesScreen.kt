@@ -405,7 +405,9 @@ private fun LineAccent(mine: Boolean, content: @Composable () -> Unit) {
 }
 
 private fun relativeTime(iso: String): String = runCatching {
-    DateUtils.getRelativeTimeSpanString(Instant.parse(iso).toEpochMilli(), System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()
+    val now = System.currentTimeMillis()
+    // A server clock a little ahead of the phone's would say "In 0 minutes".
+    DateUtils.getRelativeTimeSpanString(minOf(Instant.parse(iso).toEpochMilli(), now), now, DateUtils.MINUTE_IN_MILLIS).toString()
 }.getOrDefault("")
 
 /** Reading or writing one note; saved on its own while typing (D-31). */

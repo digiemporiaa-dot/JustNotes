@@ -46,6 +46,8 @@ class NotesViewModel(private val repo: NotesRepository, signals: RealtimeSignals
         // Live notes (owner 2026-11-26): a note or a line added by anyone shows at once, without pulling to refresh.
         signals?.let { live ->
             viewModelScope.launch { live.signals.filterIsInstance<RealtimeSignal.NotesChanged>().collect { repo.refreshOne(it.noteId) } }
+            // The network is back: the list is read again and the "No connection" line goes.
+            viewModelScope.launch { live.connected.collect { if (it && _state.value.offline) refresh() } }
         }
     }
 
