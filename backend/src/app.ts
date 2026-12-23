@@ -27,6 +27,7 @@ import type { LocationService } from "./location/service.js";
 import { snapRoutes } from "./routes/snaps.js";
 import { noteRoutes } from "./routes/notes.js";
 import { wellnessRoutes } from "./routes/wellness.js";
+import { financeRoutes } from "./routes/finance.js";
 import { profileRoutes } from "./routes/profile.js";
 import { gameRoutes } from "./routes/games.js";
 import { treatRoutes } from "./routes/treats.js";
@@ -34,6 +35,7 @@ import type { TreatService } from "./treats/service.js";
 import type { ProfileService } from "./profile/service.js";
 import type { NoteService } from "./notes/service.js";
 import type { WellnessService } from "./wellness/service.js";
+import type { FinanceService } from "./finance/service.js";
 import type { SnapService } from "./snaps/service.js";
 import type { GameService } from "./games/service.js";
 import { AppError, appError } from "./errors.js";
@@ -62,6 +64,7 @@ export interface AppDeps {
   notes?: NoteService;
   /** Daily water and medicine reminders (D-37). */
   wellness?: WellnessService;
+  finance?: FinanceService;
   profile?: ProfileService;
   /** Arrow Duel (D-33): live games between paired people, in memory. */
   games?: GameService;
@@ -71,7 +74,7 @@ export interface AppDeps {
   logger?: FastifyServerOptions["logger"];
 }
 
-export function buildApp({ config, database, auth, connections, calls, chat, media, push, realtime, settings, updates, location, snaps, notes, wellness, profile, games, treats, logger }: AppDeps): FastifyInstance {
+export function buildApp({ config, database, auth, connections, calls, chat, media, push, realtime, settings, updates, location, snaps, notes, wellness, finance, profile, games, treats, logger }: AppDeps): FastifyInstance {
   const app = Fastify({
     logger: logger ?? buildLoggerOptions(config),
     // Client-supplied request IDs are not trusted; every request gets a fresh one.
@@ -166,6 +169,7 @@ export function buildApp({ config, database, auth, connections, calls, chat, med
       if (location) await api.register(locationRoutes, { auth, location });
       if (snaps) await api.register(snapRoutes, { auth, snaps });
       if (notes) await api.register(noteRoutes, { auth, notes });
+      if (finance) await api.register(financeRoutes, { auth, finance });
       if (wellness) await api.register(wellnessRoutes, { auth, wellness });
       if (profile) await api.register(profileRoutes, { auth, profile });
       if (games) await api.register(gameRoutes, { auth, games });

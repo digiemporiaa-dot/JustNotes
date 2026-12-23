@@ -1,0 +1,168 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
+import { z } from "zod";
+
+export const AI_PROVIDERS = ["claude", "openai", "gemini"] as const;
+export type AiProviderName = (typeof AI_PROVIDERS)[number];
+
+/** What the Admin Console offers; the model names come from each company's official SDK (checked 2026-12-23). */
+export const AI_PROVIDER_INFO: Record<AiProviderName, { label: string; company: string; defaultModel: string }> = {
+  claude: { label: "Claude (Anthropic)", company: "Anthropic", defaultModel: "claude-opus-5-6" },
+  openai: { label: "ChatGPT (OpenAI)", company: "OpenAI", defaultModel: "gpt-6.1-terra" },
+  gemini: { label: "Gemini (Google)", company: "Google", defaultModel: "gemini-3.8-flash" },
+};
+
+export const tipsSchema = z.object({
+  summary: z.string().describe("Two or three sentences on how the month went"),
+  tips: z
+    .array(
+      z.object({
+        title: z.string().describe("At most eight words"),
+        detail: z.string().describe("One to three sentences"),
+        savesRupees: z.number().describe("Whole rupees a month this could save, 0 when it cannot be estimated"),
+      }),
+    )
+    .describe("Three to five tips, the most useful first"),
+});
+export type AiTips = z.infer<typeof tipsSchema>;
+
+export interface AiRequest {
+  provider: AiProviderName;
+  model: string;
+  key: string;
+  system: string;
+  prompt: string;
+}
+
+/** Why a request failed, in words that are safe to log and to show the administrator: never the key or what was sent. */
+export class AiError extends Error {
+  constructor(
+    public readonly reason: "key" | "model" | "limit" | "answer" | "network" | "other",
+    public readonly status: number | null = null,
+  ) {
+    super(`AI request failed: ${reason}`);
+    this.name = "AiError";
+  }
+}
+
+export type AiClient = (request: AiRequest) => Promise<AiTips>;
+
+const TIMEOUT_MS = 60_000;
+const MAX_TOKENS = 16_000;
+
+/** Asks the chosen company once for tips in the shape of [tipsSchema]. */
+export function createAiClient(fetchFn: typeof fetch = fetch): AiClient {
+  return async (r) => {
+    const raw = r.provider === "claude" ? await askClaude(r, fetchFn) : parseJson(r.provider === "openai" ? await askOpenAi(r, fetchFn) : await askGemini(r, fetchFn));
+    const parsed = tipsSchema.safeParse(raw);
+    if (!parsed.success) throw new AiError("answer");
+    return parsed.data;
+  };
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new AiError("answer");
+  }
+}
+
+function forStatus(status: number): AiError {
+  if (status === 401 || status === 403) return new AiError("key", status);
+  if (status === 404) return new AiError("model", status);
+  // 402: OpenAI and others without credit.
+  if (status === 429 || status === 402) return new AiError("limit", status);
+  return new AiError("other", status);
+}
+
+async function askClaude(r: AiRequest, fetchFn: typeof fetch): Promise<unknown> {
+  const client = new Anthropic({ apiKey: r.key, authToken: null, baseURL: "https://api.anthropic.com", fetch: fetchFn, timeout: TIMEOUT_MS, maxRetries: 1 });
+  try {
+    const response = await client.beta.messages.parse({
+      model: r.model,
+      max_tokens: MAX_TOKENS,
+      system: r.system,
+      messages: [{ role: "user", content: r.prompt }],
+      output_config: { effort: "medium", format: betaZodOutputFormat(tipsSchema) },
+      // A declined request is answered by the model Anthropic recommends instead. Haiku has no such fallback.
+      ...(r.model.includes("haiku") ? {} : { betas: ["server-side-fallback-2026-07-01" as const], fallbacks: "default" as const }),
+    });
+    if (response.stop_reason !== "end_turn") throw new AiError("answer");
+    return response.parsed_output;
+  } catch (err) {
+    if (err instanceof AiError) throw err;
+    if (err instanceof Anthropic.APIConnectionError) throw new AiError("network");
+    if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) throw new AiError("key", err.status);
+    if (err instanceof Anthropic.NotFoundError) throw new AiError("model", err.status);
+    if (err instanceof Anthropic.RateLimitError) throw new AiError("limit", err.status);
+    if (err instanceof Anthropic.APIError && typeof err.status === "number") throw forStatus(err.status);
+    // parse() throws when the answer is not the JSON that was asked for.
+    throw new AiError("answer");
+  }
+}
+
+async function post(fetchFn: typeof fetch, url: string, headers: Record<string, string>, body: unknown): Promise<unknown> {
+  let response: Response;
+  let json: unknown;
+  try {
+    response = await fetchFn(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      redirect: "error",
+    });
+    json = await response.json().catch(() => null);
+  } catch {
+    throw new AiError("network");
+  }
+  if (response.ok) return json;
+  // Google answers a wrong key with 400 and this reason.
+  if (response.status === 400 && JSON.stringify(json).includes('"API_KEY_INVALID"')) throw new AiError("key", 400);
+  throw forStatus(response.status);
+}
+
+function jsonSchema(): Record<string, unknown> {
+  const schema: Record<string, unknown> = { ...z.toJSONSchema(tipsSchema) };
+  delete schema["$schema"];
+  return schema;
+}
+
+/** Responses API; `store: false` so OpenAI does not keep the response for later retrieval. */
+async function askOpenAi(r: AiRequest, fetchFn: typeof fetch): Promise<string> {
+  const json = (await post(fetchFn, "https://api.openai.com/v1/responses", { authorization: `Bearer ${r.key}` }, {
+    model: r.model,
+    instructions: r.system,
+    input: r.prompt,
+    max_output_tokens: MAX_TOKENS,
+    store: false,
+    text: { format: { type: "json_schema", name: "finance_tips", strict: true, schema: jsonSchema() } },
+  })) as { status?: string; output?: { type?: string; content?: { type?: string; text?: string }[] }[] } | null;
+  if (json?.status !== "completed") throw new AiError("answer");
+  const text = (json.output ?? [])
+    .filter((o) => o.type === "message")
+    .flatMap((o) => o.content ?? [])
+    .filter((c) => c.type === "output_text")
+    .map((c) => c.text ?? "")
+    .join("");
+  if (!text) throw new AiError("answer");
+  return text;
+}
+
+async function askGemini(r: AiRequest, fetchFn: typeof fetch): Promise<string> {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(r.model)}:generateContent`;
+  const json = (await post(fetchFn, url, { "x-goog-api-key": r.key }, {
+    systemInstruction: { parts: [{ text: r.system }] },
+    contents: [{ role: "user", parts: [{ text: r.prompt }] }],
+    generationConfig: { responseMimeType: "application/json", responseJsonSchema: jsonSchema(), maxOutputTokens: MAX_TOKENS },
+  })) as { candidates?: { finishReason?: string; content?: { parts?: { text?: string; thought?: boolean }[] } }[] } | null;
+  const candidate = json?.candidates?.[0];
+  if (candidate?.finishReason !== "STOP") throw new AiError("answer");
+  const text = (candidate.content?.parts ?? [])
+    .filter((p) => !p.thought)
+    .map((p) => p.text ?? "")
+    .join("");
+  if (!text) throw new AiError("answer");
+  return text;
+}

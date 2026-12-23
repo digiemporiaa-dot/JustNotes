@@ -56,6 +56,9 @@ model User {
   waterDrinks                WaterDrink[]
   medicines                  Medicine[]
   clockAlarms                ClockAlarm[]
+  financeEntries             FinanceEntry[]
+  financePlan                FinancePlan?
+  financeTips                FinanceTip[]
   nicknames                  Nickname[]
   treatsWon                  DuelTreat[]               @relation("TreatWinner")
   treatsOwed                 DuelTreat[]               @relation("TreatLoser")
@@ -583,4 +586,66 @@ model ClockAlarm {
 
   @@index([userId, minute])
   @@map("clock_alarms")
+}
+
+/// One line of a user's month (D-39): income on the credit side, expense or money put aside on the debit side.
+model FinanceEntry {
+  id        String   @id @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  day       DateTime @db.Date
+  /// income | expense | saving (CHECK in SQL)
+  kind      String
+  /// Paise, 1..2,000,000,000 (CHECK in SQL)
+  amount    Int
+  category  String
+  /// Up to 60 characters (CHECK in SQL)
+  note      String   @default("")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, day])
+  @@map("finance_entries")
+}
+
+/// A user's monthly saving goal and their count of AI tips today (D-39).
+model FinancePlan {
+  userId   String    @id @map("user_id") @db.Uuid
+  goal     Int?
+  tipsDay  DateTime? @map("tips_day") @db.Date
+  tipsUsed Int       @default(0) @map("tips_used") @db.SmallInt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("finance_plans")
+}
+
+/// The last AI tips for a month (D-39).
+model FinanceTip {
+  userId    String   @map("user_id") @db.Uuid
+  month     DateTime @db.Date
+  content   Json
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, month])
+  @@map("finance_tips")
+}
+
+/// An AI company set up in the Admin Console (D-39). At most one is active (partial unique index in SQL).
+model AiProvider {
+  /// claude | openai | gemini (CHECK in SQL)
+  provider  String   @id
+  model     String
+  /// AES-256-GCM with ADMIN_TOTP_ENC_KEY
+  keyEnc    Bytes    @map("key_enc")
+  /// Its last four characters, to tell keys apart
+  keyHint   String   @map("key_hint")
+  active    Boolean  @default(false)
+  updatedBy String   @map("updated_by") @db.Uuid
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("ai_providers")
 }

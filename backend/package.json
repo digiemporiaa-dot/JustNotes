@@ -21,6 +21,7 @@
     "db:grants": "node dist/db/apply-grants.js"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.25.0",
     "@fastify/cookie": "11.1.3",
     "@fastify/formbody": "9.0.1",
     "@fastify/rate-limit": "11.2.1",

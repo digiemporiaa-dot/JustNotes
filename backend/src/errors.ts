@@ -33,6 +33,7 @@ export type ErrorCode =
   | "RATE_LIMITED"
   | "INTERNAL_ERROR"
   | "SERVICE_UNAVAILABLE"
+  | "AI_UNAVAILABLE"
   | "SHARING_DISABLED"
   | "CONSENT_OUTDATED";
 
@@ -101,6 +102,7 @@ export const DEFAULT_MESSAGES: Record<ErrorCode, string> = {
   RATE_LIMITED: "Too many requests. Try again later.",
   INTERNAL_ERROR: "Something went wrong.",
   SERVICE_UNAVAILABLE: "The service is temporarily unavailable.",
+  AI_UNAVAILABLE: "AI tips are not available right now. Try again later.",
   SHARING_DISABLED: "Location sharing is off.",
   CONSENT_OUTDATED: "The location-sharing explanation has changed. Read it and agree again.",
 };
