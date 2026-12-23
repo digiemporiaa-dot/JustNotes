@@ -784,6 +784,11 @@ the deployed system.
   tests, `assembleDebug` and `lintDebug` pass locally. Chart colours checked for colour-blind eyes.
 - **Balance from last month (owner 2026-12-23, after v1032):** `opening` in `GET /finance/{month}`, a balance card in the app, and the sides
   renamed to Income and Expenses. No migration. Covered in the same integration tests and one more in `FinanceViewModelTest`.
+- **3D money tree (owner 2026-12-23):** `ui/finance/tree3d` (shapes and shaders made in code, no model or picture files) and `TreeView`,
+  behind the whole Finance screen; the lists lie on a sheet that is pulled up over it, and drawing stops while the tree is covered. Size,
+  leaves and coins follow the share of income saved (full at the goal, or at 30 % without one); a heap shows money put aside. Phones
+  without OpenGL ES 3.0 get a plain picture. All 203 unit tests pass (build and lint OK); `TreeSceneTest` (7) checks the shapes, the states and that the tree stays between title and
+  sheet. Looked at in headless Chromium with the same shapes and shaders. **Requires verification:** speed and look on a real phone.
 - **Not checked:** a real answer from any AI company (tests use stand-ins; the default OpenAI and Gemini model names come from their
   SDK packages, use "Test" in the Admin Console), the screens on a phone.
 - Status: **needs a backend redeploy (runs the migration), a new APK, and an AI key saved in the Admin Console for the tips.**

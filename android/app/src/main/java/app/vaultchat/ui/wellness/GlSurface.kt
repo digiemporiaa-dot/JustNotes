@@ -137,9 +137,12 @@ internal abstract class GlScene : GLSurfaceView.Renderer {
     }
 }
 
-/** An OpenGL ES 3.0 surface drawing [make]'s scene all the time it is on the screen, with about [maxPixels] pixels at most. */
+/**
+ * An OpenGL ES 3.0 surface drawing [make]'s scene all the time it is on the screen, with about [maxPixels] pixels at most. While
+ * it is not [moving] (hidden under something) the last picture stays and the GPU rests.
+ */
 @Composable
-internal fun GlSurface(make: () -> GlScene, maxPixels: Float, onFailed: () -> Unit, modifier: Modifier = Modifier) {
+internal fun GlSurface(make: () -> GlScene, maxPixels: Float, onFailed: () -> Unit, modifier: Modifier = Modifier, moving: Boolean = true) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scene = remember { make() }
     val view = remember { arrayOfNulls<GLSurfaceView>(1) }
@@ -168,6 +171,7 @@ internal fun GlSurface(make: () -> GlScene, maxPixels: Float, onFailed: () -> Un
                 view[0] = this
             }
         },
+        update = { it.renderMode = if (moving) GLSurfaceView.RENDERMODE_CONTINUOUSLY else GLSurfaceView.RENDERMODE_WHEN_DIRTY },
     )
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->

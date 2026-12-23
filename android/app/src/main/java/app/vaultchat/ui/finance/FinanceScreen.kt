@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,25 +16,30 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -43,23 +49,33 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -82,9 +98,12 @@ import app.vaultchat.ui.components.BannerKind
 import app.vaultchat.ui.components.InitialsAvatar
 import app.vaultchat.ui.components.PrimaryButton
 import app.vaultchat.ui.components.StatusBanner
-import app.vaultchat.ui.components.TopBar
 import app.vaultchat.ui.components.VaultIconButton
+import app.vaultchat.ui.finance.tree3d.CoinFlight
+import app.vaultchat.ui.finance.tree3d.TreeLook
 import app.vaultchat.ui.theme.Spacing
+import app.vaultchat.ui.wellness.LightStatusBarText
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -94,6 +113,14 @@ import java.util.Locale
 internal val IncomeGreen = Color(0xFF0F8A6A)
 internal val ExpenseOrange = Color(0xFFD9480F)
 internal val AsideBlue = Color(0xFF1677C8)
+
+private val NightTeal = Color(0xFF0B2529)
+private val CoinGold = Color(0xFFFFCB4D)
+private const val STAGE = "stage"
+
+/** How much of the sheet shows below the tree before it is pulled up, and the room the tree keeps on a low screen. */
+private val SHEET_PEEK = 232.dp
+private val TREE_LEAST = 220.dp
 
 internal val EntryKind.color: Color
     get() = when (this) {
@@ -125,67 +152,142 @@ fun FinanceScreen(viewModel: FinanceViewModel, onBack: () -> Unit, onSessionEnde
         return EntryDto(FinanceViewModel.newId(), day.toString(), kind.id, 0, kind.categories.first())
     }
 
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        TopBar(stringResource(R.string.finance_title), onBack)
-        MonthRow(state.month, viewModel::canGoTo, viewModel::show)
-        val people = state.data?.people.orEmpty()
-        if (people.size > 1 && shown != null) PeopleRow(people, shown, viewModel::look)
-        LazyColumn(
-            Modifier.widthIn(max = 640.dp).fillMaxWidth().weight(1f).navigationBarsPadding(),
-            contentPadding = PaddingValues(horizontal = Spacing.screen, vertical = Spacing.md),
-            verticalArrangement = Arrangement.spacedBy(Spacing.md),
-        ) {
-            // While the form is open it says what went wrong itself.
-            state.problem?.takeIf { editing == null && !goalOpen }?.let { p -> item(key = "problem") { ProblemBanner(p, viewModel::refresh) } }
-            if (shown == null) {
-                if (state.problem == null) item { Box(Modifier.fillMaxWidth().padding(Spacing.xxxl), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
-                return@LazyColumn
+    val tree = remember { TreeState() }
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    if (shown != null) {
+        LaunchedEffect(shown.month, shown.goal) { tree.look = shown.month.let { TreeLook.of(it.income, it.expense, it.putAside, shown.goal) } }
+        // Coins fall into the tree of every month opened with something left, and leave one that was overspent.
+        LaunchedEffect(shown.username, shown.month.month) {
+            if (shown.month.saved > 0) tree.fly(CoinFlight.IN) else if (shown.month.saved < 0) tree.fly(CoinFlight.OUT)
+        }
+    }
+
+    /** Shows the tree answering to what was just saved or deleted. */
+    fun answer(vararg flight: CoinFlight) {
+        scope.launch {
+            list.animateScrollToItem(0)
+            tree.fly(*flight)
+        }
+    }
+
+    LightStatusBarText()
+    BoxWithConstraints(Modifier.fillMaxSize().background(NightTeal), contentAlignment = Alignment.TopCenter) {
+        val density = LocalDensity.current
+        val total = constraints.maxHeight.coerceAtLeast(1).toFloat()
+        var titleHeight by remember { mutableIntStateOf(0) }
+        var wordsHeight by remember { mutableIntStateOf(0) }
+        val stageSeen by remember { derivedStateOf { list.layoutInfo.visibleItemsInfo.isEmpty() || list.layoutInfo.visibleItemsInfo.any { it.key == STAGE } } }
+        TreeView(tree, moving = stageSeen, Modifier.fillMaxSize())
+        Box(Modifier.fillMaxWidth().height(with(density) { (titleHeight + wordsHeight).toDp() } + 24.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.35f), Color.Transparent))))
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.onSizeChanged { titleHeight = it.height }.statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    VaultIconButton(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.action_back), onBack, tint = Color.White)
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.finance_title), style = MaterialTheme.typography.titleLarge, color = Color.White, modifier = Modifier.semantics { heading() })
+                }
+                MonthRow(state.month, viewModel::canGoTo, viewModel::show)
+                val people = state.data?.people.orEmpty()
+                if (people.size > 1 && shown != null) PeopleRow(people, shown, viewModel::look)
             }
-            item(key = "month") { MonthCard(shown) }
-            val income = shown.entries.filter { it.side == EntryKind.INCOME }
-            val spent = shown.entries.filter { it.side != EntryKind.INCOME }
-            item(key = "balance") { BalanceCard(shown, now = state.month == YearMonth.now()) }
-            item(key = "sides") {
-                val aside = if (shown.month.putAside > 0) stringResource(R.string.finance_plus_aside, Money.text(shown.month.putAside)) else ""
-                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    SideHeader(stringResource(R.string.finance_income), "+", shown.month.income, "", IncomeGreen, if (shown.mine) ({ editing = fresh(EntryKind.INCOME) }) else null)
-                    SideHeader(stringResource(R.string.finance_expenses), "−", shown.month.expense, aside, ExpenseOrange, if (shown.mine) ({ editing = fresh(EntryKind.EXPENSE) }) else null)
+            BoxWithConstraints(Modifier.widthIn(max = 640.dp).fillMaxWidth().weight(1f)) {
+                val words = with(density) { wordsHeight.toDp() }
+                val stage = maxOf(maxHeight - SHEET_PEEK, words + TREE_LEAST)
+                tree.header = (titleHeight + wordsHeight) / total
+                tree.covered = with(density) { (maxHeight - stage).toPx() }.coerceAtLeast(0f) / total
+                val paper = MaterialTheme.colorScheme.background
+                LazyColumn(
+                    state = list,
+                    modifier = Modifier.fillMaxSize().drawBehind {
+                        // The sheet the rows lie on: it begins where the tree's place ends and moves up with it.
+                        val round = 28.dp.toPx()
+                        val top = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == STAGE }?.let { it.offset + it.size.toFloat() } ?: -round
+                        drawRoundRect(paper, Offset(0f, top), Size(size.width, size.height - top + round), CornerRadius(round))
+                    },
+                    contentPadding = PaddingValues(start = Spacing.screen, end = Spacing.screen, bottom = Spacing.md + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.md),
+                ) {
+                    item(key = STAGE) {
+                        Box(
+                            Modifier.fillMaxWidth().height(stage).pointerInput(tree) {
+                                detectHorizontalDragGestures { _, dx -> tree.turn += dx / 180.dp.toPx() }
+                            },
+                        ) {
+                            Box(Modifier.onSizeChanged { wordsHeight = it.height }) { if (shown != null) StageWords(shown, now = state.month == YearMonth.now()) }
+                        }
+                    }
+                    item(key = "edge") { Spacer(Modifier.height(Spacing.xs)) }
+                    // While the form is open it says what went wrong itself.
+                    state.problem?.takeIf { editing == null && !goalOpen }?.let { p -> item(key = "problem") { ProblemBanner(p, viewModel::refresh) } }
+                    if (shown == null) {
+                        if (state.problem == null) item { Box(Modifier.fillMaxWidth().padding(Spacing.xxxl), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
+                        return@LazyColumn
+                    }
+                    val income = shown.entries.filter { it.side == EntryKind.INCOME }
+                    val spent = shown.entries.filter { it.side != EntryKind.INCOME }
+                    item(key = "sides") {
+                        val aside = if (shown.month.putAside > 0) stringResource(R.string.finance_plus_aside, Money.text(shown.month.putAside)) else ""
+                        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                            SideHeader(stringResource(R.string.finance_income), "+", shown.month.income, "", IncomeGreen, if (shown.mine) ({ editing = fresh(EntryKind.INCOME) }) else null)
+                            SideHeader(stringResource(R.string.finance_expenses), "−", shown.month.expense, aside, ExpenseOrange, if (shown.mine) ({ editing = fresh(EntryKind.EXPENSE) }) else null)
+                        }
+                    }
+                    items(maxOf(income.size, spent.size), key = { "row$it" }) { i ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                            EntryCell(income.getOrNull(i), shown.mine) { editing = it }
+                            EntryCell(spent.getOrNull(i), shown.mine) { editing = it }
+                        }
+                    }
+                    if (shown.entries.isEmpty()) {
+                        item(key = "empty") {
+                            Text(
+                                stringResource(if (shown.mine) R.string.finance_empty else R.string.finance_empty_other),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().padding(Spacing.md),
+                            )
+                        }
+                    }
+                    item(key = "balance") { BalanceCard(shown, now = state.month == YearMonth.now()) }
+                    item(key = "score") { ScoreCard(shown.score) }
+                    if (shown.mine || shown.goal != null) item(key = "goal") { GoalCard(shown, if (shown.mine) ({ goalOpen = true }) else null) }
+                    if (shown.mine || shown.tips != null) item(key = "tips") { TipsCard(shown, state.data?.ai, state.asking, viewModel::askTips) }
+                    if (shown.month.expense > 0) item(key = "spent") { SpentCard(shown) }
+                    if (shown.history.any { it.income + it.expense > 0 }) item(key = "history") { HistoryCard(shown.history) { viewModel.show(YearMonth.parse(it.month)) } }
+                    item(key = "shared") { Text(stringResource(R.string.finance_shared), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
-            items(maxOf(income.size, spent.size), key = { "row$it" }) { i ->
-                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    EntryCell(income.getOrNull(i), shown.mine) { editing = it }
-                    EntryCell(spent.getOrNull(i), shown.mine) { editing = it }
-                }
-            }
-            if (shown.entries.isEmpty()) {
-                item(key = "empty") {
-                    Text(
-                        stringResource(if (shown.mine) R.string.finance_empty else R.string.finance_empty_other),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().padding(Spacing.md),
-                    )
-                }
-            }
-            if (shown.mine || shown.goal != null) item(key = "goal") { GoalCard(shown, if (shown.mine) ({ goalOpen = true }) else null) }
-            if (shown.mine || shown.tips != null) item(key = "tips") { TipsCard(shown, state.data?.ai, state.asking, viewModel::askTips) }
-            if (shown.month.expense > 0) item(key = "spent") { SpentCard(shown) }
-            if (shown.history.any { it.income + it.expense > 0 }) item(key = "history") { HistoryCard(shown.history) { viewModel.show(YearMonth.parse(it.month)) } }
-            item(key = "shared") { Text(stringResource(R.string.finance_shared), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }
 
     val problem: @Composable () -> Unit = { state.problem?.let { ProblemBanner(it, null) } }
     editing?.let { entry ->
+        val isNew = entry.amount == 0L
         EntrySheet(
             entry = entry,
-            isNew = entry.amount == 0L,
+            isNew = isNew,
             saving = state.saving,
             problem = problem,
-            onSave = { viewModel.save(it) { editing = null } },
-            onDelete = { viewModel.remove(entry.id) { editing = null } },
+            onSave = { saved ->
+                viewModel.save(saved) {
+                    editing = null
+                    if (isNew) {
+                        when (saved.side) {
+                            EntryKind.INCOME -> answer(CoinFlight.IN)
+                            EntryKind.EXPENSE -> answer(CoinFlight.OUT)
+                            EntryKind.SAVING -> answer(CoinFlight.ASIDE)
+                        }
+                    }
+                }
+            },
+            onDelete = {
+                viewModel.remove(entry.id) {
+                    editing = null
+                    if (entry.side == EntryKind.INCOME) answer(CoinFlight.OUT) else answer(CoinFlight.IN)
+                }
+            },
             onDismiss = {
                 editing = null
                 viewModel.problemSeen()
@@ -230,14 +332,15 @@ private fun MonthRow(month: YearMonth, canGoTo: (YearMonth) -> Boolean, onShow: 
         val before = month.minusMonths(1)
         val after = month.plusMonths(1)
         // An empty box keeps the name in the middle.
-        Box(Modifier.size(48.dp)) { if (canGoTo(before)) VaultIconButton(Icons.AutoMirrored.Filled.KeyboardArrowLeft, stringResource(R.string.finance_month_before), { onShow(before) }) }
+        Box(Modifier.size(48.dp)) { if (canGoTo(before)) VaultIconButton(Icons.AutoMirrored.Filled.KeyboardArrowLeft, stringResource(R.string.finance_month_before), { onShow(before) }, tint = Color.White) }
         Text(
             month.format(DateTimeFormatter.ofPattern("LLLL yyyy", Locale.getDefault())),
             style = MaterialTheme.typography.titleLarge,
+            color = Color.White,
             textAlign = TextAlign.Center,
             modifier = Modifier.weight(1f),
         )
-        Box(Modifier.size(48.dp)) { if (canGoTo(after)) VaultIconButton(Icons.AutoMirrored.Filled.KeyboardArrowRight, stringResource(R.string.finance_month_after), { onShow(after) }) }
+        Box(Modifier.size(48.dp)) { if (canGoTo(after)) VaultIconButton(Icons.AutoMirrored.Filled.KeyboardArrowRight, stringResource(R.string.finance_month_after), { onShow(after) }, tint = Color.White) }
     }
 }
 
@@ -249,6 +352,8 @@ private fun PeopleRow(people: List<PersonFinanceDto>, shown: PersonFinanceDto, o
                 selected = p.username == shown.username,
                 onClick = { onLook(p) },
                 label = { Text(if (p.mine) stringResource(R.string.finance_you) else p.name, maxLines = 1) },
+                colors = FilterChipDefaults.filterChipColors(containerColor = Color.White.copy(alpha = 0.14f), labelColor = Color.White, selectedContainerColor = Color.White, selectedLabelColor = NightTeal),
+                border = null,
                 leadingIcon = { InitialsAvatar(p.name, size = 24.dp, avatar = p.avatar) },
             )
         }
@@ -274,25 +379,32 @@ private fun AmountText(paise: Long, style: TextStyle, modifier: Modifier = Modif
     }
 }
 
-/** What the month left over, and its score. */
+/** Over the tree: what the month left over, the balance and the score. */
 @Composable
-private fun MonthCard(person: PersonFinanceDto) {
+private fun StageWords(person: PersonFinanceDto, now: Boolean) {
     val m = person.month
-    Card {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(if (m.saved < 0) R.string.finance_overspent else R.string.finance_left), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                AmountText(kotlin.math.abs(m.saved), MaterialTheme.typography.displaySmall.copy(fontSize = 32.sp))
-                if (m.putAside > 0) Text(stringResource(R.string.finance_put_aside, Money.text(m.putAside)), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Spacer(Modifier.width(Spacing.md))
-            ScoreRing(person.score?.total)
+    val shade = Shadow(Color.Black.copy(alpha = 0.5f), blurRadius = 14f)
+    val small = MaterialTheme.typography.bodyMedium.copy(color = Color.White, shadow = shade)
+    Row(Modifier.fillMaxWidth().padding(top = Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(if (m.saved < 0) R.string.finance_overspent else R.string.finance_left), style = MaterialTheme.typography.titleMedium.copy(color = Color.White, shadow = shade))
+            AmountText(kotlin.math.abs(m.saved), MaterialTheme.typography.displaySmall.copy(fontSize = 38.sp, color = Color.White, shadow = shade))
+            if (m.putAside > 0) Text(stringResource(R.string.finance_put_aside, Money.text(m.putAside)), style = small)
+            person.balance?.let { Text(stringResource(if (now) R.string.finance_balance_now else R.string.finance_balance_end) + ": " + Money.text(it), style = small) }
         }
-        val s = person.score
-        if (s == null) {
+        Spacer(Modifier.width(Spacing.md))
+        ScoreRing(person.score?.total)
+    }
+}
+
+@Composable
+private fun ScoreCard(score: ScoreDto?) {
+    Card {
+        Text(stringResource(R.string.finance_score), style = MaterialTheme.typography.titleMedium)
+        if (score == null) {
             Text(stringResource(R.string.finance_no_score), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
-            ScoreParts(s)
+            ScoreParts(score)
         }
     }
 }
@@ -325,8 +437,8 @@ private fun BalanceLine(label: String, amount: String, strong: Boolean = false) 
 @Composable
 private fun ScoreRing(total: Int?) {
     val share by animateFloatAsState((total ?: 0) / 100f, tween(900), label = "score")
-    val track = MaterialTheme.colorScheme.surfaceContainerHigh
-    val color = MaterialTheme.colorScheme.primary
+    val track = Color.White.copy(alpha = 0.25f)
+    val color = CoinGold
     val word = total?.let { stringResource(if (it >= 80) R.string.finance_score_great else if (it >= 60) R.string.finance_score_good else if (it >= 35) R.string.finance_score_fair else R.string.finance_score_low) }
     val spoken = if (total == null) stringResource(R.string.finance_no_score) else stringResource(R.string.finance_score_spoken, total, word.orEmpty())
     Box(Modifier.size(104.dp).clearAndSetSemantics { contentDescription = spoken }, contentAlignment = Alignment.Center) {
@@ -336,8 +448,8 @@ private fun ScoreRing(total: Int?) {
             if (share > 0f) drawArc(color, 135f, 270f * share, false, style = stroke)
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(total?.toString() ?: "–", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold))
-            Text(word ?: stringResource(R.string.finance_score), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(total?.toString() ?: "–", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold), color = Color.White)
+            Text(word ?: stringResource(R.string.finance_score), style = MaterialTheme.typography.bodySmall, color = Color.White)
         }
     }
 }

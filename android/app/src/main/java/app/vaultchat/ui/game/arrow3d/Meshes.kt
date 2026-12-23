@@ -76,8 +76,10 @@ class MeshBuilder {
         }
     }
 
-    fun build(): Mesh {
+    /** With [turnFaces] false the triangles stay as they were given, for meshes whose normals mean something else. */
+    fun build(turnFaces: Boolean = true): Mesh {
         val out = ix.copyOf(inn)
+        if (!turnFaces) return Mesh(v.copyOf(vn), out)
         // Counter-clockwise from the side the normals point to (OpenGL's front).
         var t = 0
         while (t < out.size) {
