@@ -78,6 +78,10 @@ Opaque random tokens, stored only as SHA-256 hashes in the `sessions` table
   `401 TOKEN_EXPIRED` so the phone refreshes; the app ends its local session only when the refresh itself is refused.
   Cause of the remaining logouts: a request or the live connection still holding the access token another request had
   just replaced got `SESSION_REVOKED`, and the app signed out.
+- **Reuse detection is back (owner, 2026-12-23; first on 2026-12-02, dropped with the rollback of 2026-12-03):** the previous refresh
+  token is still renewed while the new tokens have not been used, and for 2 minutes after a rotation. After that, with the new tokens in
+  use, the previous one means that two devices hold the session: it ends for both (`refresh_reuse`, audit `auth.refresh_reuse_detected`).
+  Without this a copied old token was accepted and signed the real phone out.
 
 ### Token storage on Android
 

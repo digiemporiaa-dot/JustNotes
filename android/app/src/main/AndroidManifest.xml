@@ -78,6 +78,9 @@
         <receiver
             android:name=".platform.push.DeclineCallReceiver"
             android:exported="false" />
+        <receiver
+            android:name=".platform.call.EndCallReceiver"
+            android:exported="false" />
 
         <!-- Water and medicine reminders (D-37). -->
         <receiver
@@ -155,6 +158,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|density"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

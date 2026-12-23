@@ -16,6 +16,9 @@ const LIVE = ["ringing", "accepted", "active"] as const;
 /** Caller and callee must join within this time after acceptance, or the call fails (docs/08 §4.1). */
 export const JOIN_TIMEOUT_MS = 30 * SECOND;
 
+/** An active call whose LiveKit room is gone or empty for this long is ended by the server ([CallService.endOrphaned]). */
+export const ORPHAN_GRACE_MS = 60 * SECOND;
+
 /** Walkie-talkie: how long the other phone has to wake up and join before the message is given up. */
 export const TALK_WAIT_MS = 25 * SECOND;
 /** Walkie-talkie: longest a message may last (D-26: 10 s), counted from when the other phone accepted. */
@@ -60,6 +63,15 @@ export class CallService {
    * rang), so the chat can show a "Missed call" line. Set by the server; never for the walkie-talkie.
    */
   onMissed: ((call: { connectionId: string; callerUserId: string; kind: "video" | "voice" }) => void) | null = null;
+
+  /** When each active call was first seen with nobody in its LiveKit room ([endOrphaned]). */
+  private readonly orphanSince = new Map<string, number>();
+
+  /** The call is over before the other person answered: their phone stops ringing, and the chat says "Missed call". */
+  private stopRinging(call: Call) {
+    this.notify(call.calleeUserId, { t: "call_end", id: call.id });
+    this.missed(call);
+  }
 
   private missed(call: Call) {
     if (call.kind !== "video" && call.kind !== "voice") return;
@@ -170,26 +182,39 @@ export class CallService {
     const call = await this.transition(callId, userId, "caller", ["ringing"], { status: "cancelled", endedAt: this.now() });
     this.changed(call);
     await this.closeRoom(call);
-    this.notify(call.calleeUserId, { t: "call_end", id: call.id });
-    this.missed(call);
+    this.stopRinging(call);
   }
 
   /** Either participant hangs up. Idempotent: ending an already-ended call is a no-op. */
   async end(userId: string, callId: string, reason: EndReason): Promise<void> {
-    const call = await this.prisma.call.findUnique({ where: { id: callId } });
-    if (!call || (call.callerUserId !== userId && call.calleeUserId !== userId)) throw appError(404, "NOT_FOUND");
-    if (!LIVE.includes(call.status as (typeof LIVE)[number])) return;
-    const updated = await this.prisma.call.updateMany({
-      where: { id: callId, status: { in: [...LIVE] } },
-      // Hanging up before the other side answered is a cancel/decline, not a completed call.
-      data: { status: call.status === "ringing" ? (call.callerUserId === userId ? "cancelled" : "declined") : "ended", endReason: reason, endedAt: this.now() },
-    });
-    if (updated.count === 1) {
+    const seen = await this.prisma.call.findUnique({ where: { id: callId } });
+    if (!seen || (seen.callerUserId !== userId && seen.calleeUserId !== userId)) throw appError(404, "NOT_FOUND");
+    const byCaller = seen.callerUserId === userId;
+    // Hanging up before the other side answered is a cancel/decline, not a completed call.
+    const call = await this.finishLive(callId, reason, byCaller ? "cancelled" : "declined");
+    if (!call) return;
+    await this.closeRoom(call);
+    if (call.status === "ringing" && byCaller) this.stopRinging(call);
+  }
+
+  /**
+   * Ends a call that is still on: [ifRinging] when nobody had answered yet, else "ended". Returns the call as it was before,
+   * or null when it was over already. Written only while the call is still in the status that was read, and read again if it
+   * changed meanwhile: else an accept in between became "cancelled", with a false missed call.
+   */
+  private async finishLive(callId: string, endReason: string, ifRinging: "cancelled" | "declined" | "missed"): Promise<Call | null> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const call = await this.prisma.call.findUnique({ where: { id: callId } });
+      if (!call || !(LIVE as readonly string[]).includes(call.status)) return null;
+      const r = await this.prisma.call.updateMany({
+        where: { id: callId, status: call.status },
+        data: { status: call.status === "ringing" ? ifRinging : "ended", endReason, endedAt: this.now() },
+      });
+      if (r.count !== 1) continue;
       this.changed(call);
-      await this.closeRoom(call);
-      // The caller hung up while it still rang: a missed call for the other person.
-      if (call.status === "ringing" && call.callerUserId === userId) this.missed(call);
+      return call;
     }
+    return null;
   }
 
   /** Fresh join token for an ongoing call (e.g. after the app process restarted). */
@@ -222,11 +247,9 @@ export class CallService {
       const r = await this.prisma.call.updateMany({ where: { id: call.id, status: "accepted" }, data: { status: "active", activeAt: now } });
       if (r.count === 1) this.changed(call);
     } else if (e.event === "room_finished") {
-      const r = await this.prisma.call.updateMany({
-        where: { id: call.id, status: { in: [...LIVE] } },
-        data: { status: call.status === "ringing" ? "missed" : "ended", endReason: "room_finished", endedAt: now },
-      });
-      if (r.count === 1) this.changed(call);
+      // While it rings only the caller is in the room: their phone died or lost its network before they hung up.
+      const before = await this.finishLive(call.id, "room_finished", "missed");
+      if (before?.status === "ringing") this.stopRinging(before);
     }
   }
 
@@ -249,7 +272,14 @@ export class CallService {
         ],
       },
     });
+    // LiveKit's "joined" webhook can get lost; two people in the room are proof enough that the call is on.
+    const joined = stale.some((c) => c.status === "accepted" && c.kind !== "talk") ? await this.peopleInRooms() : null;
     for (const call of stale) {
+      if (call.status === "accepted" && call.kind !== "talk" && (joined?.get(call.livekitRoom) ?? 0) >= 2) {
+        const r = await this.prisma.call.updateMany({ where: { id: call.id, status: "accepted" }, data: { status: "active", activeAt: new Date(now) } });
+        if (r.count === 1) this.changed(call);
+        continue;
+      }
       const missed = call.status === "ringing";
       const overLimit = call.kind === "talk" && !missed;
       const r = await this.prisma.call.updateMany({
@@ -259,13 +289,51 @@ export class CallService {
       if (r.count === 1) {
         this.changed(call);
         await this.closeRoom(call);
-        if (missed) {
-          this.notify(call.calleeUserId, { t: "call_end", id: call.id });
-          this.missed(call);
-        }
+        if (missed) this.stopRinging(call);
       }
     }
     return stale.length;
+  }
+
+  /** How many people are in each LiveKit room; null when LiveKit cannot be asked. */
+  private async peopleInRooms(): Promise<Map<string, number> | null> {
+    return (await this.media?.liveRooms?.().catch(() => null)) ?? null;
+  }
+
+  /**
+   * Ends active video and voice calls whose LiveKit room is gone, or has had nobody in it, for [ORPHAN_GRACE_MS]. LiveKit's
+   * room_finished webhook normally ends a call; it never arrives when LiveKit restarts during one, and then both people
+   * stayed "busy" for ever. Does nothing while LiveKit cannot be reached, so an outage alone never ends a call. Run every
+   * 30 seconds.
+   */
+  async endOrphaned(): Promise<number> {
+    const active = await this.prisma.call.findMany({ where: { kind: { not: "talk" }, status: "active" } });
+    const ids = new Set(active.map((c) => c.id));
+    for (const id of [...this.orphanSince.keys()]) if (!ids.has(id)) this.orphanSince.delete(id);
+    if (active.length === 0) return 0;
+    const rooms = await this.peopleInRooms();
+    if (!rooms) return 0;
+    const now = this.now().getTime();
+    let ended = 0;
+    for (const call of active) {
+      if ((rooms.get(call.livekitRoom) ?? 0) > 0) {
+        this.orphanSince.delete(call.id);
+        continue;
+      }
+      const since = this.orphanSince.get(call.id);
+      if (since === undefined) {
+        this.orphanSince.set(call.id, now);
+        continue;
+      }
+      if (now - since < ORPHAN_GRACE_MS) continue;
+      this.orphanSince.delete(call.id);
+      const r = await this.prisma.call.updateMany({ where: { id: call.id, status: "active" }, data: { status: "ended", endReason: "room_gone", endedAt: new Date(now) } });
+      if (r.count !== 1) continue;
+      ended++;
+      this.changed(call);
+      await this.closeRoom(call);
+    }
+    return ended;
   }
 
   // ---------------------------------------------------------------------------------------------

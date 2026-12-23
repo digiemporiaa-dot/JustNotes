@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -143,6 +143,20 @@ describe.skipIf(!TEST_DB_URL)("snaps and streaks (PostgreSQL)", () => {
     expect(await snaps.sweep()).toBe(1);
     expect(readdirSync(dir)).toHaveLength(0);
     expect((await req(bob, "GET", "/snaps")).json().items).toEqual([]);
+  });
+
+  it("removes files left behind without a snap, but not new ones or waiting snaps", async () => {
+    const { alice, connectionId } = await pair();
+    await upload(alice, connectionId, "photo", JPEG);
+    const waiting = readdirSync(dir);
+    const old = new Date(Date.now() - 2 * 3600_000);
+    for (const [name, aged] of [["11111111-1111-4111-8111-111111111111.snap", true], ["22222222-2222-4222-8222-222222222222.snap", false], ["other.txt", true]] as const) {
+      writeFileSync(join(dir, name), "x");
+      if (aged) utimesSync(join(dir, name), old, old);
+    }
+    utimesSync(join(dir, waiting[0]!), old, old);
+    expect(await snaps.removeStrays()).toBe(1);
+    expect(readdirSync(dir).sort()).toEqual([...waiting, "22222222-2222-4222-8222-222222222222.snap", "other.txt"].sort());
   });
 
   it("streak: grows on days both sent, survives one quiet day showing, resets after a missed day", async () => {

@@ -1,3 +1,5 @@
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
 import type { FastifyInstance } from "fastify";
 import { authOf, requireUser } from "../auth/plugin.js";
 import type { AuthService } from "../auth/service.js";
@@ -41,6 +43,10 @@ const noteSchema = {
     updatedAt: { type: "string" },
   },
 } as const;
+/** Answers longer than this are compressed when the phone accepts it (Android's HTTP client always does). */
+const GZIP_FROM_BYTES = 1_024;
+const gzipAsync = promisify(gzip);
+
 const title = { type: "string", maxLength: NOTE_TITLE_MAX } as const;
 const body = { type: "string", maxLength: NOTE_BODY_MAX } as const;
 
@@ -53,6 +59,14 @@ export async function noteRoutes(app: FastifyInstance, opts: { auth: AuthService
   const user = requireUser(opts.auth);
   const MINUTE = 60_000;
 
+  // The list holds the whole text of every note and is read often; text shrinks to about a third. Only here: these answers
+  // carry no tokens or other secrets.
+  app.addHook("onSend", async (request, reply, payload) => {
+    if (typeof payload !== "string" || payload.length < GZIP_FROM_BYTES || !/\bgzip\b/.test(String(request.headers["accept-encoding"] ?? ""))) return payload;
+    void reply.header("Content-Encoding", "gzip").header("Vary", "Accept-Encoding").removeHeader("Content-Length");
+    return gzipAsync(payload);
+  });
+
   app.get(
     "/notes",
     {
@@ -62,18 +76,24 @@ export async function noteRoutes(app: FastifyInstance, opts: { auth: AuthService
     async (request) => ({ items: await notes.list(authOf(request).user.id) }),
   );
 
-  app.post<{ Body: { title?: string; body?: string } }>(
+  app.get<{ Params: { id: string } }>(
+    "/notes/:id",
+    { onRequest: user, schema: { params: idParams, response: { 200: noteSchema } } },
+    async (request) => notes.get(authOf(request).user.id, request.params.id),
+  );
+
+  app.post<{ Body: { id?: string; title?: string; body?: string } }>(
     "/notes",
     {
       onRequest: user,
       config: { rateLimit: { max: 60, timeWindow: MINUTE } },
       schema: {
-        body: { type: "object", additionalProperties: false, properties: { title, body } },
+        body: { type: "object", additionalProperties: false, properties: { id: { type: "string", pattern: UUID }, title, body } },
         response: { 201: noteSchema },
       },
     },
     async (request, reply) => {
-      const created = await notes.create(authOf(request).user.id, { title: request.body.title ?? "", body: request.body.body ?? "" });
+      const created = await notes.create(authOf(request).user.id, { id: request.body.id, title: request.body.title ?? "", body: request.body.body ?? "" });
       return reply.code(201).send(created);
     },
   );

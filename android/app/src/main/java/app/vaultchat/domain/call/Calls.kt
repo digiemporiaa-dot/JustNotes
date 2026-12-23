@@ -47,7 +47,12 @@ sealed interface MediaEvent {
     data object RemoteJoined : MediaEvent
     data object RemoteLeft : MediaEvent
     data object Reconnecting : MediaEvent
+    /** This phone is back; [RemoteJoined] or [RemoteLeft] comes just before it and says whether the other person is there. */
     data object Reconnected : MediaEvent
+    /** The camera could not be opened (no permission, or another app holds it); the call goes on by voice. */
+    data object CameraFailed : MediaEvent
+    /** The server closed the room: the call is over, and the server knows why. */
+    data object RoomClosed : MediaEvent
     /** The other person's microphone, as the server reports it: published and not muted. */
     data class RemoteMicrophone(val on: Boolean) : MediaEvent
     /** The other person asked, during the call, to flip this phone's camera (front/back). */
@@ -56,7 +61,7 @@ sealed interface MediaEvent {
     data class CameraZoomedByPeer(val zoom: Float) : MediaEvent
     /** The other person's camera zoom, as their phone reports it after each change. */
     data class PeerCameraZoom(val zoom: Float) : MediaEvent
-    /** The media connection is gone for good (server closed the room, or could not reconnect). */
+    /** The media connection is gone for good (could not reconnect). */
     data object Disconnected : MediaEvent
 }
 
@@ -79,10 +84,6 @@ interface MediaSession {
     suspend fun setVideoQuality(quality: CaptureQuality, forced: Boolean) = Unit
     /** Caps the size Auto sends at the admin's setting; called before [connect]. */
     fun capQuality(max: CaptureQuality) = Unit
-    /** True when the on-device noise filter can run on this phone. */
-    val noiseReductionAvailable: Boolean get() = false
-    /** Turns the noise filter for the sent voice on or off; takes effect on the next 10 ms frame. */
-    fun setNoiseReduction(enabled: Boolean) = Unit
     fun switchCamera()
     /**
      * Turns the back camera's light on or off during a video call (owner, 2026-11-21). Returns false when it
@@ -98,6 +99,11 @@ interface MediaSession {
      */
     suspend fun requestPeerSwitchCamera() = Unit
     /**
+     * Opens the camera in use again at the same size and facing, for a camera that stopped delivering frames
+     * ([CameraStall]). Returns whether it was restarted; false where there is no camera or it is turned off.
+     */
+    suspend fun restartCamera(): Boolean = false
+    /**
      * Zooms the video this phone sends (digital zoom: the middle of the picture, enlarged), 1 = none.
      * The other phone is told the new level. A no-op where unsupported (e.g. the test fake).
      */
@@ -105,6 +111,8 @@ interface MediaSession {
     /** Asks the other person's phone to zoom its camera to [zoom]; like the camera switch, they see a notice. */
     suspend fun requestPeerCameraZoom(zoom: Float) = Unit
     fun setSpeakerphone(enabled: Boolean)
+    /** Silences the other person on this phone (while an ordinary phone call is on), or lets them be heard again. */
+    fun setRemoteSilenced(silenced: Boolean) = Unit
     /** Releases camera, microphone and the connection. Safe to call more than once. */
     fun disconnect()
 

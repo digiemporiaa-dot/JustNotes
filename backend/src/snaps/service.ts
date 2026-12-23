@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
 import type { PrismaClient } from "../generated/prisma/client.js";
@@ -158,6 +158,26 @@ export class SnapService {
   async removeFiles(ids: readonly string[]): Promise<void> {
     if (!this.dir) return;
     for (const id of ids) await rm(this.file(id), { force: true }).catch(() => undefined);
+  }
+
+  /**
+   * Deletes files without a snap in the database: the server stopped between the two steps of sending or opening one. Files
+   * younger than an hour are left alone, as they may still be on their way in. Run when the server starts.
+   */
+  async removeStrays(): Promise<number> {
+    if (!this.dir) return 0;
+    let removed = 0;
+    for (const name of await readdir(this.dir).catch(() => [] as string[])) {
+      const id = /^([0-9a-f-]{36})\.snap$/.exec(name)?.[1];
+      if (!id) continue;
+      const path = this.file(id);
+      const info = await stat(path).catch(() => null);
+      if (!info || this.now().getTime() - info.mtimeMs < 60 * 60 * 1000) continue;
+      if ((await this.prisma.snap.count({ where: { id } })) > 0) continue;
+      await rm(path, { force: true });
+      removed++;
+    }
+    return removed;
   }
 
   /** Deletes snaps nobody opened within 24 h. */

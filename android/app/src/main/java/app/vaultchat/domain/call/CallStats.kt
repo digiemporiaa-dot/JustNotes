@@ -42,6 +42,13 @@ data class StatsSample(
     val sendLossPct: Double? = null,
     /** Total time the received video stood still, seconds (cumulative). */
     val freezeSec: Double = 0.0,
+    /**
+     * Frames the camera has delivered to this phone's video source so far ("media-source" stats), before any encoding, so
+     * it keeps counting when nobody watches; null where the phone does not report it.
+     */
+    val sourceFrames: Long? = null,
+    /** Video frames this phone has encoded so far, all layers (outbound-rtp); null where not reported. */
+    val framesEncoded: Long? = null,
 )
 
 /**
@@ -118,6 +125,10 @@ object WebRtcStats {
             videoBytesReceived = inVideo?.long("bytesReceived") ?: 0,
             sendLossPct = publisher.filter { it.type == "remote-inbound-rtp" }.mapNotNull { it.num("fractionLost") }.maxOrNull()?.times(100),
             freezeSec = inbound.sumOf { it.num("totalFreezesDuration") ?: 0.0 },
+            sourceFrames = publisher.filter { it.type == "media-source" && it.kind() == "video" }
+                .mapNotNull { it.num("frames")?.toLong() }.takeIf { it.isNotEmpty() }?.sum(),
+            framesEncoded = publisher.filter { it.type == "outbound-rtp" && it.kind() == "video" }
+                .mapNotNull { it.num("framesEncoded")?.toLong() }.takeIf { it.isNotEmpty() }?.sum(),
         )
     }
 

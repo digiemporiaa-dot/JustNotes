@@ -132,9 +132,10 @@ class SystemCallSyncTest {
 
         system.actions.hold(true)
         runCurrent()
-        assertFalse(c.state.value.micOn)
+        assertTrue(c.state.value.onHold)
         system.actions.hold(false)
         runCurrent()
+        assertFalse(c.state.value.onHold)
         assertTrue(c.state.value.micOn)
 
         // Muted by the user before the hold: stays muted afterwards.

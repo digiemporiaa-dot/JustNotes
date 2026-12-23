@@ -21,6 +21,13 @@ export const SESSION_POLICY = {
   absoluteTtlMs: 10 * 365 * DAY,
   /** last_used_at / last_seen_at are written at most this often. */
   touchIntervalMs: MINUTE,
+  /**
+   * Refresh-token reuse detection (owner 2026-12-02 and again 2026-12-23, narrows D-28). The previous refresh token is still
+   * renewed while the phone has not used the new tokens (a lost or unsaved answer), and for this long after a rotation
+   * (requests already on their way). After that, with the new tokens in use, the previous one showing up again means two
+   * devices hold this session: it is ended for both.
+   */
+  reuseGraceMs: 2 * MINUTE,
 };
 
 /** Account login backoff: free attempts, then 1, 2, 4 … minutes, capped (docs/04 §5). */
@@ -131,12 +138,10 @@ export class AuthService {
     }
 
     if (!(await this.hasher.verify(user.passwordHash, password))) {
-      const failed = user.failedLoginCount + 1;
+      // Counted by the database, so several wrong tries at the same moment all count.
+      const { failedLoginCount: failed } = await this.prisma.user.update({ where: { id: user.id }, data: { failedLoginCount: { increment: 1 } }, select: { failedLoginCount: true } });
       const delay = throttleDelayMs(failed);
-      await this.prisma.user.update({
-        where: { id: user.id },
-        data: { failedLoginCount: failed, throttledUntil: delay > 0 ? new Date(now.getTime() + delay) : null },
-      });
+      if (delay > 0) await this.prisma.user.update({ where: { id: user.id }, data: { throttledUntil: new Date(now.getTime() + delay) } });
       await audit(this.prisma, { actorType: "system", action: "auth.login_failed", targetType: "user", targetId: user.id, ip: meta.ip, metadata: { reason: "wrong_password", failedCount: failed } });
       throw appError(401, "INVALID_CREDENTIALS");
     }
@@ -220,12 +225,19 @@ export class AuthService {
 
     if (!session) {
       // The token the phone held before its latest refresh: the answer to that refresh never reached it, it
-      // was not saved (app closed, storage error), or two requests refreshed at once. Renew from it rather
-      // than end the session (D-28: no logouts the user did not ask for). The older token stays accepted
-      // until a refresh with the current one succeeds.
+      // was not saved (app closed), or two requests refreshed at once. Renewed rather than ending the session
+      // (D-28: no logouts the user did not ask for), unless the new tokens are already in use (below).
       const previous = await this.prisma.session.findFirst({ where: { previousRefreshTokenHash: hash, revokedAt: null }, include: { user: true } });
       if (!previous) throw appError(401, "SESSION_REVOKED");
       await this.checkUsable(previous, now);
+      // The new tokens are in use, and not just now: someone else holds a copy of this session. End it, so the thief is out
+      // and the real person simply signs in again.
+      const rotatedAt = previous.accessExpiresAt.getTime() - SESSION_POLICY.accessTtlMs;
+      if (previous.refreshConfirmed && now.getTime() - rotatedAt > SESSION_POLICY.reuseGraceMs) {
+        await this.revokeSession(previous.id, "refresh_reuse", now);
+        await audit(this.prisma, { actorType: "system", action: "auth.refresh_reuse_detected", targetType: "user", targetId: previous.userId, ip: meta.ip });
+        throw appError(401, "SESSION_REVOKED");
+      }
       const renewed = this.newTokens(now);
       const ok = await this.prisma.session.updateMany({
         where: { id: previous.id, previousRefreshTokenHash: hash, revokedAt: null },

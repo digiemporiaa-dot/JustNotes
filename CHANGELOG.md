@@ -5,7 +5,22 @@ Versions of the Android app (`versionName`) and the backend (`package.json`). Th
 
 ## Unreleased
 
+### Notes
+- **Nothing gets lost without internet:** what you write is saved on the phone at once and sent later by itself; your own notes open without
+  a connection too.
+
 ### Calls
+- **End means end:** the microphone and camera stop the moment you tap End, also on a bad network, and a call you cancel right away no longer
+  rings.
+- **No more endless "busy"** after the server restarted during a call, and the phone stops ringing when the caller's phone went off.
+- **A frozen camera** starts again by itself.
+- **It rings:** an incoming call plays the phone's own ringtone and vibrates.
+- **Changing from Wi-Fi to mobile data** no longer ends the call for the other person.
+- **No camera? The call goes on by voice** and says so.
+- **Background blur stays on** until you turn it off, also on a hot phone and after coming back from the small picture.
+- **Back makes a call small** instead of ending it, and its notification has an End call button.
+- **An ordinary phone call** puts the video call on hold (Android 12 and later).
+- **Steadier on a weak network:** the video no longer goes off and on every half minute.
 - **Chat during a call:** a Chat button opens the chat while the call continues in the small picture.
 - **Bluetooth earbuds:** voice and video calls play through connected earbuds; the speaker button lets you choose
   earbuds, phone or speaker.
@@ -13,6 +28,7 @@ Versions of the Android app (`versionName`) and the backend (`package.json`). Th
   360p at 30 fps and comes back up when the network is good again.
 
 ### Updates
+- **Much smaller:** the app is about a quarter of its size.
 - **On the notes screen too:** the Update banner now also shows where the app opens, not only above the chats.
 - **Clearer update errors:** a failed in-app update now says why (Samsung Auto Blocker, free space, download, …), and
   Retry always fetches the latest build.

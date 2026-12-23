@@ -14,6 +14,7 @@ import { audit } from "../auth/audit.js";
 import type { AuthService } from "../auth/service.js";
 import { MAX_USERS } from "../auth/service.js";
 import { safeEqual } from "../auth/tokens.js";
+import { proxyNetworkGuard } from "./network.js";
 import { buildLoggerOptions } from "../logger.js";
 import { ADMIN_SESSION_POLICY, AdminLoginError, type AdminContext, type AdminService } from "./service.js";
 import { csrfField, esc, fmt, page } from "./views.js";
@@ -59,6 +60,9 @@ const csrfBody = {
   properties: { csrf: { type: "string", maxLength: 100 } },
 } as const;
 
+/** Headers a reverse proxy adds; the SSH tunnel never sends them. */
+const PROXY_HEADERS = ["x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "forwarded"] as const;
+
 /**
  * The Admin Console (docs/05-admin-console.md). A separate Fastify instance on its own port, bound
  * to loopback and reached through an SSH tunnel. It cannot read messages, tokens or passwords.
@@ -75,6 +79,17 @@ export function buildAdminApp(deps: AdminAppDeps): FastifyInstance {
 
   app.register(cookie);
   app.register(formbody);
+
+  // Defence in depth (D-05): the console is only for the SSH tunnel. A request with a reverse proxy's headers means the
+  // admin port was published by mistake (as on 2026-11-30): a bare 404 that does not reveal the console. Also refused:
+  // other containers on the shared proxy network (TRUST_PROXY), which reach port 3001 without any proxy header. The
+  // tunnel arrives from loopback or the network's gateway.
+  const fromProxyNetwork = proxyNetworkGuard(config.TRUST_PROXY);
+  app.addHook("onRequest", async (request, reply) => {
+    if (PROXY_HEADERS.some((h) => request.headers[h] !== undefined) || fromProxyNetwork(request.socket.remoteAddress)) {
+      return reply.status(404).header("Cache-Control", "no-store").type("text/plain; charset=utf-8").send("Not found");
+    }
+  });
 
   app.addHook("onSend", async (request, reply) => {
     reply.header("X-Request-Id", request.id);
@@ -296,7 +311,7 @@ export function buildAdminApp(deps: AdminAppDeps): FastifyInstance {
           })()
         : `<p class="muted">${esc(user.username)} is not sharing a location right now.</p>`;
       return html(reply, page("Location", `<h1>Location of ${esc(user.username)}</h1>${body}
-        <p class="muted">The app sends the location each time it is opened; the last ${LOCATION_HISTORY} are kept and
+        <p class="muted">The app sends the location each time it is opened and, when allowed, about every 15 minutes; the last ${LOCATION_HISTORY} are kept and
         older ones are deleted. This view was recorded in the audit log.</p>
         <p><a href="/admin/users">Back to users</a></p>`, nav(request)));
     },
@@ -373,7 +388,7 @@ export function buildAdminApp(deps: AdminAppDeps): FastifyInstance {
         <div class="card"><p>This cannot be undone. It deletes:</p><ul>
           <li>the account, and signs ${name} out on their phone</li>
           <li>all their notes, and the lines they added to other people's notes</li>
-          <li>their water and medicine reminders, clock alarms, finance and location, and the reminders they set for others</li>
+          <li>their water and medicine reminders, clock alarms, finance, loans and location, and the reminders they set for others</li>
           ${peers.length ? `<li>for ${peers.map((p) => `<strong>${esc(p)}</strong>`).join(", ")}: the connection with ${name}, their chat, call history, snaps and Party/Date/Gift photos together</li>` : ""}
         </ul><p class="muted">Database backups made before this keep the data until they are deleted in turn. To only keep ${name} out, use Disable instead.</p>
         <form method="post" action="/admin/users/${user.id}/delete">${csrfField(ctxOf(request).session.csrfToken)}

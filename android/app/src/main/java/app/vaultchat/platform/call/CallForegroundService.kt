@@ -5,6 +5,7 @@ import android.app.Notification
 import android.content.pm.PackageManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -14,6 +15,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import app.vaultchat.MainActivity
 import app.vaultchat.R
+import app.vaultchat.VaultChatApplication
 import app.vaultchat.platform.push.Push
 
 /**
@@ -57,11 +59,17 @@ class CallForegroundService : Service() {
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setOngoing(true)
             .setContentIntent(open)
+            .addAction(
+                0,
+                getString(R.string.call_end),
+                PendingIntent.getBroadcast(this, 0, Intent(this, EndCallReceiver::class.java), PendingIntent.FLAG_IMMUTABLE),
+            )
             .build()
     }
 
     companion object {
-        private const val NOTIFICATION_ID = 1002
+        /** Its own number: 1002 is the new-message notification, which replaced this one during a call. */
+        private const val NOTIFICATION_ID = 1004
         private const val EXTRA_VIDEO = "video"
 
         fun start(context: Context, video: Boolean) {
@@ -77,5 +85,12 @@ class CallForegroundService : Service() {
         fun stop(context: Context) {
             context.stopService(Intent(context, CallForegroundService::class.java))
         }
+    }
+}
+
+/** "End call" on the notification of a running call. */
+class EndCallReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        (context.applicationContext as VaultChatApplication).container.activeCall.value?.controller?.hangup()
     }
 }

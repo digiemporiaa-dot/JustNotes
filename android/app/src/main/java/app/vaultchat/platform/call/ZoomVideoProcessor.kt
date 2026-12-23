@@ -23,7 +23,9 @@ import kotlin.math.roundToInt
 class ZoomVideoProcessor(
     private val level: () -> Float,
     private val night: () -> Boolean = { false },
-    /** Background blur (owner 2026-12-04), or null while it is off. */
+    /** The person has the background blurred. */
+    private val blurOn: () -> Boolean = { false },
+    /** Background blur (owner 2026-12-04), or null while there is none. */
     private val blur: () -> BackgroundBlur? = { null },
 ) : ChainVideoProcessor() {
     private var row = ByteArray(0)
@@ -31,8 +33,8 @@ class ZoomVideoProcessor(
     override fun onFrameCaptured(frame: VideoFrame) {
         val zoom = level()
         val dark = night()
-        val blurrer = blur()
-        if (zoom <= 1.01f && !dark && blurrer == null) {
+        val hidden = blurOn()
+        if (zoom <= 1.01f && !dark && !hidden) {
             continueChain(frame)
             return
         }
@@ -50,16 +52,19 @@ class ZoomVideoProcessor(
             buffer = buffer.cropAndScale(x, y, cropWidth, cropHeight, width, height)
             owned = true
         }
-        if (dark || blurrer != null) {
+        if (dark || hidden) {
             val i420 = buffer.toI420()
             if (owned) buffer.release()
             if (i420 == null) {
-                continueChain(frame)
+                if (!hidden) continueChain(frame)
                 return
             }
             if (dark) brighten(i420)
-            // Never let the blur stop the video: on any failure the frame goes as it is.
-            if (blurrer != null) runCatching { blurrer.apply(i420, frame.rotation) }
+            // A frame that could not be blurred is left out: the room behind the person must never show by accident.
+            if (hidden && runCatching { blur()?.apply(i420, frame.rotation) }.getOrNull() != true) {
+                i420.release()
+                return
+            }
             buffer = i420
             owned = true
         }

@@ -866,6 +866,42 @@ the deployed system.
   `test/ai.test.ts`, more in `test/finance.integration.test.ts` and `test/admin.integration.test.ts`. Backend only: **needs a redeploy, no new APK.**
 - Status: **needs a backend redeploy (runs the migrations) and its key saved in the Admin Console.**
 
+## Audit of 2026-12-23: call bugs, and the fixes the rollback of 2026-12-03 had dropped
+
+The audit report is not in the repository (it lists open weaknesses, and the repository is public).
+
+- **Calls, app:** a call hung up while it was being created, accepted or connected no longer comes back; End, Cancel and Decline close the
+  microphone and camera at once and tell the server afterwards (again if the network fails); a walkie-talkie message stopped early wakes
+  nobody; a camera that stopped delivering frames restarts (`domain/call/CameraStall.kt`); a failed camera change keeps a camera; the
+  ongoing-call notification has its own number.
+- **Calls, server:** `CallService.endOrphaned` (every 30 s) ends calls whose LiveKit room is gone; the caller's phone dying stops the other
+  one ringing and leaves a missed call; an accept and a hang-up at the same moment cannot give a false missed call; a lost "joined" webhook no
+  longer ends a call both people are in.
+- **Server:** refresh-token reuse detection (D-28 narrowed), 600 requests a minute per address before sign-in is checked, the Admin Console
+  refuses the proxy network and proxied requests, wrong passwords counted by the database, sweeps never overlap, migration
+  `20261224000000_message_reply_index`. The security test covers every feature's routes.
+- **App:** snap photos of at most about 12 MP and a failed photo no longer closes the app; folding or turning the phone keeps the screen;
+  the APK holds phone processors only, with compressed
+  libraries and shrunk code (R8): 31 MB (v1042 was 140 MB).
+- **Second part (owner 2026-12-23: "baaki ke sare issue fix krenge"), calls:** the phone's ringtone (`CallRinger`, channel `calls_ringing`);
+  the auto-answer stays as it was (owner); the other phone may leave and come back within 15 s; no camera → voice; blur never stops by itself;
+  Back makes a running call small; End call on its notification; hold during an ordinary phone call; one lock for all camera changes; copies
+  measured again after a size change; longer waits before paused video returns; 30 fps on small or warm phones; an old call's end cannot
+  silence a new call. The switched-off RNNoise filter is removed.
+- **Second part, notes and the rest:** `NotesRepository` keeps text on the phone first; `GET /notes/{id}`, ids chosen by the phone, gzipped
+  answers; snap files left behind are removed when the server or the app starts; the phone update workflow sends only from `main`.
+- **Not brought back on purpose:** call and SIM recording (D-33/D-34 of December 2-3) and everything of theirs.
+- **Checked:** backend 244 tests, typecheck and lint against PostgreSQL 16; app 249 unit tests, `assembleDebug`, `assemblePhone`, `lintDebug`.
+  For the first time also **the shrunk app on an Android 11 emulator** against a local backend and LiveKit, with a browser as the other person:
+  sign-in, a note written with the server off, the app killed and opened again, then sent by itself; a voice call that rang, was answered,
+  stayed on while the other side left and came back and while LiveKit was killed and restarted, and ended from the notification; Water,
+  Medicine, Alarm, Finance, the chat list, Map, camera and taking a photo. A build that skips the chats lock was used only there, as that
+  emulator has no screen lock.
+- **Not checked:** video in a call (the emulator is too slow), blur, hold during a phone call, sending a chat message, real phones (sound, camera, Bluetooth, two phones on a real network change) and the live server.
+- **Still open from the audit:** the repository is public and backups stay on the server for 24 h (owner's decisions; the 24 h stay);
+  TURN on port 443 for strict Wi-Fi (needs a test on such a network); the largest screens are split up when they are next worked on.
+- Status: **needs a backend redeploy (runs the migration), then a new APK.**
+
 ## Next task
 
 1. **Owner: first two-phone test** following `docs/PHONE_TEST_GUIDE.md` (no Firebase needed for it);

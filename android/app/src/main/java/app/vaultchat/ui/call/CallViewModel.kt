@@ -12,12 +12,17 @@ import app.vaultchat.domain.call.CallRepository
 import app.vaultchat.domain.call.SystemCallSync
 import app.vaultchat.domain.call.SystemCalls
 import app.vaultchat.domain.realtime.RealtimeSignals
+import app.vaultchat.domain.call.CallPhase
+import app.vaultchat.platform.call.CallRinger
 import app.vaultchat.platform.call.LiveKitMediaSession
+import app.vaultchat.platform.call.PhoneCallWatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -42,6 +47,15 @@ class CallSession(
     init {
         // Headset, car and watch buttons through Android's call framework, when the build enables it.
         if (systemCalls != null) SystemCallSync(controller, systemCalls, scope, media::handAudioToSystem).start()
+        val ringer = CallRinger(application)
+        val phoneCalls = PhoneCallWatcher(application, controller::hold)
+        scope.launch {
+            controller.state.map { it.phase }.distinctUntilChanged().collect { phase ->
+                if (phase == CallPhase.RINGING_IN) ringer.start() else ringer.stop()
+                // Android's call framework tells about other calls itself, where the build uses it.
+                if (phase == CallPhase.ENDED) phoneCalls.stop() else if (systemCalls == null) phoneCalls.start()
+            }
+        }
     }
     private var started = false
     private var disposed = false
@@ -63,9 +77,10 @@ class CallSession(
         if (disposed) return
         disposed = true
         controller.dispose()
-        // A moment for the hang-up request to reach the server, then everything of this call stops.
+        // Time for the hang-up to reach the server, also over a weak network (CallController tries again), then everything
+        // of this call stops. The microphone, the camera and the connection were closed above.
         scope.launch {
-            delay(5_000)
+            delay(60_000)
             scope.cancel()
         }
     }

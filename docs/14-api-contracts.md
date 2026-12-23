@@ -381,8 +381,10 @@ the writer can change or delete a note; connected people can add lines. A note t
 is `{ id, body, authorUsername, mine, createdAt }`, oldest first.
 
 - `GET /notes` → `{ items[] }`: own and connected people's notes, newest change first.
-- `POST /notes` — `{ "title"?: string ≤ 200, "body"?: string ≤ 20000 }` → `201` with the note. `409 CONFLICT` at
-  2 000 notes. 60/min.
+- `GET /notes/{id}` → one note the caller can see (2026-12-23).
+- `POST /notes` — `{ "id"?: uuid chosen by the phone, "title"?: string ≤ 200, "body"?: string ≤ 20000 }` → `201` with the note. `409 CONFLICT` at
+  2 000 notes. 60/min. With an `id` that is already the caller's note, its text is saved into that note, so sending a note again after a
+  lost answer makes no second one; someone else's `id` → `409`.
 - `PATCH /notes/{id}` — at least one of `title`, `body` (same limits) → the note. The writer only. 240/min.
 - `DELETE /notes/{id}` → `204` (the writer only; its lines go with it).
 - `POST /notes/{id}/lines` — `{ "body": string, 1–2000 characters, not only spaces }` on a note the caller can see →
@@ -393,7 +395,7 @@ Unknown fields, longer text or a non-uuid id → `400 VALIDATION_FAILED`.
 
 Live notes (2026-11-26): every create, edit, delete and added or removed line sends the WebSocket signal
 `{ "type": "notes.changed", "data": { "noteId" } }` to the writer and the people they are connected with; the app
-reads `GET /notes` again.
+reads that note again. Answers longer than 1 KB are gzipped when the phone accepts it.
 
 ## Profile: avatars and nicknames (D-32, 2026-11-23)
 

@@ -117,8 +117,6 @@
     <string name="call_muted">You\'re muted</string>
     <string name="call_peer_muted">%1$s is muted</string>
     <string name="call_speaker">Speaker</string>
-    <string name="call_noise_filter_on">Noise filter: on</string>
-    <string name="call_noise_filter_off">Noise filter: off</string>
     <string name="call_camera_off">Camera off</string>
     <string name="call_camera_on">Camera on</string>
     <string name="call_switch">Switch</string>
@@ -291,6 +289,9 @@
     <string name="call_light">Light</string>
     <string name="call_night">Night mode</string>
     <string name="call_blur">Blur background</string>
+    <string name="call_camera_failed">The camera did not open. The call goes on by voice; tap the camera button to try again.</string>
+    <string name="call_peer_back">Waiting for %1$s to come back…</string>
+    <string name="call_on_hold">On hold: you are on another phone call</string>
     <string name="call_blur_unavailable">Background blur does not work on this phone</string>
     <string name="call_audio_only_notice">Weak network: video paused</string>
     <string name="call_video_resume">Turn video on</string>
@@ -305,7 +306,7 @@
     <string name="call_net_tcp_slow">TCP is slower on a weak network</string>
     <string name="call_net_receive_capped">Their video held at %1$dp (weak network)</string>
     <string name="call_net_send_small">Sending 360p (weak upload)</string>
-    <string name="call_net_effects_paused">Blur and night mode paused (phone busy or hot)</string>
+    <string name="call_net_effects_paused">Lighter video, night mode paused (phone busy or hot)</string>
     <string name="call_light_unavailable">The light could not be turned on on this phone.</string>
     <string name="snap_flash_on">Flash on</string>
     <string name="snap_flash_off">Flash off</string>
@@ -375,6 +376,7 @@
     <string name="notes_new">New note</string>
     <string name="notes_empty_title">No notes yet</string>
     <string name="notes_empty_body">Tap New note to write your first one.</string>
+    <string name="notes_offline_kept">No connection. You can go on writing; it is sent later.</string>
     <string name="notes_offline">Can\'t reach the server. Pull down or try again.</string>
     <string name="notes_retry">Try again</string>
     <string name="notes_untitled">Untitled</string>
@@ -388,6 +390,8 @@
     <string name="note_cancel">Keep note</string>
     <string name="note_saving">Saving…</string>
     <string name="note_saved">Saved</string>
+    <string name="note_kept">Saved on this phone</string>
+    <string name="note_waiting">On this phone, not sent yet</string>
     <string name="notes_search_hint">Search your notes</string>
     <string name="notes_search_clear">Clear search</string>
     <string name="notes_no_match_title">No matching notes</string>

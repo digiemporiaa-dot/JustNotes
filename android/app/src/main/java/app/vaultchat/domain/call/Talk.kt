@@ -61,13 +61,19 @@ class TalkSender(
         if (job != null) return
         job = scope.launch {
             val join = when (val r = repo.start(connectionId, CallKind.TALK)) {
-                is CallResult.Ok -> r.value
+                is CallResult.Ok -> r.value.also {
+                    // Stopped before the server answered: the other phone must not be woken for nothing.
+                    if (_state.value.phase == TalkPhase.DONE) {
+                        repo.cancel(it.callId)
+                        return@launch
+                    }
+                }
                 is CallResult.Failure -> return@launch finish(if (r.reason == CallFailure.IN_PROGRESS || r.reason == CallFailure.PEER_BUSY) TalkOutcome.BUSY else TalkOutcome.FAILED)
             }
             callId = join.callId
             try {
                 val peerJoined = scope.launch(start = CoroutineStart.UNDISPATCHED) { media.events.first { it is MediaEvent.RemoteJoined } }
-                val peerGone = scope.launch(start = CoroutineStart.UNDISPATCHED) { media.events.first { it is MediaEvent.RemoteLeft || it is MediaEvent.Disconnected } }
+                val peerGone = scope.launch(start = CoroutineStart.UNDISPATCHED) { media.events.first { it is MediaEvent.RemoteLeft || it is MediaEvent.RoomClosed || it is MediaEvent.Disconnected } }
                 try {
                     media.connect(join.livekitUrl, join.livekitToken, video = false, micOn = true, cameraOn = false)
                     if (withTimeoutOrNull(Talk.WAIT_FOR_PEER_MS) { peerJoined.join() } == null) {
@@ -100,6 +106,8 @@ class TalkSender(
         val running = job ?: return
         if (_state.value.phase == TalkPhase.DONE) return
         val speaking = _state.value.phase == TalkPhase.SPEAKING
+        // Still being created: [start] cancels it on the server as soon as it has an id.
+        if (callId == null) return finish(TalkOutcome.NOT_REACHED)
         running.cancel()
         scope.launch {
             withContext(NonCancellable) {
@@ -126,7 +134,7 @@ suspend fun listenToTalk(repo: CallRepository, media: MediaSession, callId: Stri
         withTimeoutOrNull(Talk.LISTEN_LIMIT_MS) {
             kotlinx.coroutines.coroutineScope {
                 // Subscribed before connecting, so an early "left" is not missed.
-                val over = launch(start = CoroutineStart.UNDISPATCHED) { media.events.first { it is MediaEvent.RemoteLeft || it is MediaEvent.Disconnected } }
+                val over = launch(start = CoroutineStart.UNDISPATCHED) { media.events.first { it is MediaEvent.RemoteLeft || it is MediaEvent.RoomClosed || it is MediaEvent.Disconnected } }
                 media.connect(join.livekitUrl, join.livekitToken, video = false, micOn = false, cameraOn = false)
                 media.setSpeakerphone(true)
                 over.join()

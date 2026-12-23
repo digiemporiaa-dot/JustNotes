@@ -101,8 +101,9 @@ notification opens the call screen (D-24 as changed on 2026-11-12; needs Firebas
 
 **Implemented (2026-10-29, owner request; this is a private app of at most ten QR-paired people, D-21).**
 An incoming call that the person does not pick up is answered by the phone itself after
-`AUTO_ANSWER_MS` (10 s), with camera and microphone on. It is not silent: the phone rings (sound and the
-incoming-call screen) for those 10 s and the person can decline within them, and once answered the normal
+`AUTO_ANSWER_MS` (10 s), with camera and microphone on. It is not silent: the phone rings for those 10 s (its own ringtone and vibration,
+following its sound mode and Do not disturb: `CallRinger` with the app open, the `calls_ringing` notification channel with it closed;
+since 2026-12-23, before that there was no ringtone) and the person can decline within them, and once answered the normal
 in-call screen is shown (mute, camera, hang-up). The ring timeout that marks a call missed is longer
 (`ringSeconds`, 45 s), so auto-answer takes effect first.
 
@@ -177,6 +178,9 @@ Every end path runs the same cleanup on the device:
 | Remote ended | Client receives `call.ended` (WS) and/or LiveKit disconnect |
 | Ring timeout | Job sets `missed`, deletes room, notifies both, posts "Missed call" notification to callee |
 | Both dropped (crash/network) | LiveKit `departureTimeout` → `room_finished` webhook → `ended (room_finished)` |
+| Caller gone while it rings (crash/network) | `room_finished` → `missed`; the other phone gets the `call_end` push and the chat its "Missed call" line (2026-12-23) |
+| LiveKit restarted mid-call, or its webhook lost | Every 30 s the server asks LiveKit for its rooms; an active call whose room is gone or empty for 60 s → `ended (room_gone)`. An accepted call with two people in its room becomes active also without the `participant_joined` webhook. Nothing is ended while LiveKit cannot be reached |
+| End, Cancel or Decline on a bad network | Microphone, camera and connection close at once; the server is told afterwards, up to four times |
 | Network not recovered in 30 s | Client gives up, calls `/end` with reason `network_lost` (if reachable) |
 | Backend restart | On startup, calls in `ringing/accepted` older than their timeouts are closed; `active` calls are checked against LiveKit `ListRooms` |
 
@@ -237,19 +241,16 @@ Encodings use LiveKit's 16:9 sizes at 30 fps with higher ceilings: 360p 0.7, 540
 measured on 2026-11-03 had RTT 227 ms between India and the EU-hosted LiveKit, which limits quality more than these
 settings; a media server nearer the users is the larger improvement (**Proposed**, owner to decide).
 
-### Noise filter (RNNoise)
+**Since 2026-12-23 (audit fixes):** when the camera's size changes mid-call the copies sent with it are measured again
+(`VideoQualityPolicy.layerScales`, `SimulcastLayers`): at 360p they are 180p, 270p and 360p; the smallest used to become 90p. Video that was
+paused for a weak connection comes back after 20 s, then 1 min, then 3 min of a good one, if it keeps failing. A phone with little memory
+sends 30 fps, and one that gets warm during a call goes to 30 fps for the rest of it. With background blur on, a busy or hot phone sends
+360p; the blur itself never stops on its own, and a frame that cannot be blurred is not sent.
 
-**Implemented (2026-10-29, owner request); not yet heard on a real call.** On top of WebRTC's own
-echo cancellation and noise suppression, the sent voice goes through RNNoise
-([xiph/rnnoise](https://github.com/xiph/rnnoise) v0.1, BSD-3-Clause, vendored in
-`android/app/src/main/cpp/rnnoise/`), a small neural network trained to remove steady background noise
-(fan, traffic, TV). It runs on the phone as LiveKit's capture post-processor
-(`AudioProcessorOptions.capturePostProcessor`, livekit-android 2.29.1 sources, checked 2026-10-29), on each
-10 ms frame of 48 kHz audio; nothing extra leaves the device. It is on by default; the call screen has a
-"Noise filter" button to turn it off for that call (e.g. if a voice sounds robotic). If the native library
-cannot load, or the audio is not 48 kHz / 480 samples per frame, audio passes through unchanged. Measured
-locally on a synthetic white-noise signal: about 8–10 dB less noise; real-call effect **requires
-verification** on the phones.
+### Noise filter (RNNoise): removed on 2026-12-23
+
+Built on 2026-10-29 and switched off the same week, when calls stopped connecting with it; WebRTC's own noise suppression stays on. The code
+is in the Git history (before the audit fixes) if the owner wants it back.
 
 ### Device capability check (1080p eligibility)
 
@@ -259,6 +260,11 @@ saver mode. The result is cached per app version and re-evaluated when thermal s
 
 ## 9. Network recovery
 
+- **The other phone changes networks (2026-12-23):** LiveKit then reports it as gone and back within seconds. The app waits 15 s for it
+  ("Waiting for … to come back") instead of ending the call; a real hang-up is told by the server and still ends it at once.
+- **No camera (2026-12-23):** if it cannot be opened (no permission, another app holds it) the call goes on by voice and says so.
+- **An ordinary phone call (2026-12-23, Android 12+):** while one is on, this call is on hold: nothing is sent or heard, and afterwards the
+  microphone and camera are as they were (`PhoneCallWatcher`, read from the audio mode, no phone permission).
 - The LiveKit SDK handles transient failures: it first attempts a quick resume (ICE restart), then a full
   reconnect. The app listens for `RoomEvent.Reconnecting` / `Reconnected` / `Disconnected`.
 - UI: a "Reconnecting…" banner on the call screen; video freezes on the last frame; audio resumes automatically.
@@ -321,6 +327,8 @@ Permissions are requested at the moment they are needed, with a one-line explana
 
 ### 10.3 Backgrounding
 
+- Back during a running call makes it small (it used to hang up); while it only rings, Back calls it off. The running-call notification has
+  an **End call** button.
 - Voice call: continues in the background via the foreground service.
 - Video call: when the user leaves the app, outgoing video is paused (privacy and battery) and the call
   enters picture-in-picture if supported; audio continues. Video resumes when the app returns.

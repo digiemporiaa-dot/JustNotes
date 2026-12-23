@@ -66,7 +66,10 @@ data class LinkAdvice(
     val sendSmall: Boolean = false,
     /** Pause both videos and keep the voice: the connection is too weak for video. */
     val audioOnly: Boolean = false,
-    /** Pause blur and night mode: the phone cannot encode the video in time. */
+    /**
+     * The phone cannot encode the video in time: night mode pauses, and with background blur on the camera sends 360p. The
+     * blur itself never stops on its own: the room behind the person would show without them knowing.
+     */
     val effectsPaused: Boolean = false,
 )
 
@@ -87,6 +90,8 @@ class LinkPolicy {
     private var cpu = 0
     private var effectsPausedAt = 0L
     private var lastCapChangeAt = 0L
+    private val videoPauses = Patience()
+    private val sizeDrops = Patience()
 
     val current: LinkAdvice get() = advice
 
@@ -113,14 +118,16 @@ class LinkPolicy {
 
         val sendSmall = when {
             upBad >= DOWN_AFTER -> true
-            upGood >= UP_AFTER -> false
+            upGood >= UP_AFTER * sizeDrops.factor -> false
             else -> advice.sendSmall
         }
+        sizeDrops.follow(lowered = sendSmall, nowMs)
         val audioOnly = when {
             veryBad >= AUDIO_ONLY_AFTER -> true
-            allGood >= VIDEO_BACK_AFTER -> false
+            allGood >= VIDEO_BACK_AFTER * videoPauses.factor -> false
             else -> advice.audioOnly
         }
+        videoPauses.follow(lowered = audioOnly, nowMs)
         // Paused effects stay paused for a while: with them off the CPU limit goes away, which says nothing about
         // whether they would fit again.
         val effectsPaused = when {
@@ -134,6 +141,29 @@ class LinkPolicy {
         return advice
     }
 
+    /**
+     * A connection that carries the voice but not the video looks good as soon as the video stops, so the video came back and
+     * stopped again every half minute. Each time in a row the wait before going back up is three times longer (20 s, 1 min,
+     * 3 min); [CALM_MS] without trouble starts over.
+     */
+    private class Patience {
+        private var times = 0
+        private var lowered = false
+        private var raisedAt = 0L
+        val factor: Int get() = when {
+            times <= 1 -> 1
+            times == 2 -> 3
+            else -> 9
+        }
+
+        fun follow(lowered: Boolean, nowMs: Long) {
+            if (lowered && !this.lowered) times++
+            if (!lowered && this.lowered) raisedAt = nowMs
+            if (!lowered && !this.lowered && times > 0 && nowMs - raisedAt >= CALM_MS) times = 0
+            this.lowered = lowered
+        }
+    }
+
     companion object {
         /** Samples are 2 s apart (CallController.STATS_INTERVAL_MS). */
         const val DOWN_AFTER = 2
@@ -143,5 +173,6 @@ class LinkPolicy {
         const val VIDEO_BACK_AFTER = 10
         const val CPU_AFTER = 3
         const val EFFECTS_PAUSE_MS = 60_000L
+        const val CALM_MS = 5 * 60_000L
     }
 }
