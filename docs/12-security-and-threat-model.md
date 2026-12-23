@@ -62,6 +62,7 @@ Reference frameworks: OWASP ASVS (backend/API/admin) and OWASP MASVS (Android). 
 | TLS | Traefik with Let's Encrypt; HTTPS only; HSTS; Android `network_security_config` with `cleartextTrafficPermitted="false"` | Planned / Verify |
 | Certificate pinning | **Not in MVP** — Let's Encrypt key rotation can brick the app; reconsider later with backup pins | Decision |
 | Secret management | Coolify environment variables / secret files; never in Git or APK; rotation procedure in [16](16-deployment-and-operations.md) | Planned |
+| AI keys and data sent to AI companies (D-39) | Keys are typed into the Admin Console, stored AES-GCM encrypted with `ADMIN_TOTP_ENC_KEY`, never shown again, logged or sent to a phone. Only on the user's tap (5 a day) the server sends one month's entries with notes and the earlier totals to the one company in use, without name or account; notes may still hold personal words the user wrote. The company keeps the request under its own terms (Claude Opus 5.6 needs 30 days). Answers are checked against a fixed shape and shown as plain text | Implemented |
 | Database access | Internal network only; app role without DDL; migration role used only during deploy; no DELETE on `connections` or `audit_events` | Planned |
 | CORS | Not needed: Android app is not a browser. Public API sends no CORS headers (browsers blocked by default). Admin Console is same-origin | Planned |
 | Request size limits | Global 64 KB; chat 16 KB; WebSocket frame 16 KB | Planned |

@@ -25,6 +25,12 @@ Versions of the Android app (`versionName`) and the backend (`package.json`). Th
 - **Clock alarms:** wake up to birds, bells and a 3D sunrise. Shake the phone or solve three sums to raise the sun; only then does
   the alarm stop. The people you are connected with can see your alarms.
 
+### Finance
+- **Your month:** credit on one side, debit on the other, and what is left; a score out of 100, a saving goal, where the money
+  went and the last six months.
+- **AI saving tips:** one tap sends the month to the AI company the administrator chose and brings back tips.
+- The people you are connected with can see your months, and you theirs.
+
 ### Just Notes
 - **Live notes:** new notes and lines from others appear at once.
 - **Quick hide:** put the phone screen-down on the chats and the app goes back to the notes.

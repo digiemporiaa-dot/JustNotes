@@ -38,7 +38,7 @@ No stack traces, SQL errors or internal names are ever returned.
 | 422 | `MESSAGE_TOO_LONG`, `WEAK_PASSWORD` |
 | 426 | `UPGRADE_REQUIRED` |
 | 429 | `RATE_LIMITED` (+ `Retry-After` header) |
-| 500 / 503 | `INTERNAL_ERROR`, `SERVICE_UNAVAILABLE`, `MEDIA_UNAVAILABLE` |
+| 500 / 503 | `INTERNAL_ERROR`, `SERVICE_UNAVAILABLE`, `MEDIA_UNAVAILABLE`, `AI_UNAVAILABLE` |
 
 Common to every authenticated route: `401` if token missing/expired/revoked; `403 ACCOUNT_DISABLED`;
 `403 PASSWORD_CHANGE_REQUIRED` for restricted sessions; `403 UPGRADE_REQUIRED` if
@@ -313,6 +313,10 @@ Server-rendered pages; POST forms with CSRF token; session cookie. All require a
 | `GET /admin/errors`, `POST /admin/errors/{id}/ack` | | `admin.error_acknowledged` |
 | `GET /admin/calls` | Last 30 days metadata + diagnostics | — |
 | `GET/POST /admin/settings` | Allow-listed keys only | `admin.setting_changed` |
+| `GET /admin/ai` | AI companies for saving tips (D-39): model, last 4 characters of the key, in use | — |
+| `POST /admin/ai` | Save a key and/or model | `admin.ai_saved` |
+| `POST /admin/ai/test` | Try the saved key with a made-up month | — |
+| `POST /admin/ai/use` · `/remove` | Use this company · remove its key | `admin.ai_used` / `admin.ai_removed` |
 | `GET /admin/audit` | Read-only | — |
 | `POST /admin/account/password`, `POST /admin/account/totp` | | `admin.password_changed`, `admin.totp_reset` |
 
@@ -352,6 +356,7 @@ Envelope: `{ "type": string, "data": object }`
 | C→S | `game.hit` | `{ gameId, seq, part: head \| body \| legs }` | Jet Duel: this player's bullet `seq` struck the other player |
 | S→C | `game.hit` | `{ gameId, seq, part, hp, lives, weapon, kind, target: you \| peer }` | Jet Duel: to both, who was hit, with what is left (a lost life refills `hp`), `kind` `normal`. Arrow Duel: to both too (`weapon` `bow`, `kind` the arrow; ice freezes the bow 2 s) |
 | S→C | `wellness.changed` | `{}` | Water or medicine reminders (D-37) of this user or a connected person changed: `GET /wellness` now |
+| S→C | `finance.changed` | `{}` | The finance (D-39) of this user or a connected person changed: re-read the shown month if it is open |
 | S→C | `treat.changed` | `{ connectionId }` | Party/Date/Gift buckets changed (D-34): `GET /connections/{id}/treats` now |
 
 Signals are best effort. Polling stays as the fallback: the chat polls every 2 s without a socket and
@@ -502,3 +507,24 @@ makes the ids of glasses and medicines (UUID), so a request repeated after a los
   snoozeMinutes: 0–30 }` adds or changes a clock alarm (at most 30, else `409`); `DELETE` removes it. `days` has one bit per weekday,
   Monday 1 to Sunday 64; 0 rings once.
 - WebSocket `wellness.changed` to the user and everyone connected with them on any change. No push: each phone rings its own alarms.
+
+## 16. Monthly finance (D-39, 2026-12-23)
+
+The user's own months and those of the people they are connected with. Amounts are whole paise; `month` is `YYYY-MM`, `day`
+`YYYY-MM-DD` (from 60 months back to one day ahead, else `400`). The phone makes the ids of entries (UUID), so a request
+repeated after a lost answer counts once. Writes answer `204`. Only the user changes their own (`404` for changing someone
+else's entry; deleting someone else's does nothing).
+
+- `GET /finance/{month}` → `{ ai: { company, left } | null, people: [{ mine, username, nickname, avatar, goal, score: { total, saving,
+  goal, better } | null, history: [{ month, income, expense, putAside }], entries: [{ id, day, kind, amount, category, note }],
+  tips: { summary, tips: [{ title, detail, saves }], at } | null }] }`, the user first. `history` is the asked month and the five
+  before it, oldest first. `ai` is null while no company is in use; `left` is how many tips can still be asked for today.
+- `PUT /finance/entries/{id}` `{ day, kind: "income" | "expense" | "saving", amount: 1–2000000000, category, note: ≤ 60 characters }`
+  adds or changes (at most 500 a month, else `409`); `DELETE` removes. Categories: income `salary business freelance interest gift
+  refund other`; expense `food eatingout rent bills travel shopping health education family fun loan other`; saving `bank deposit
+  investment gold emergency other`.
+- `PUT /finance/goal` `{ goal: paise | null }`: to save each month.
+- `POST /finance/{month}/tips` → `204`: sends the month's entries, with notes, and the totals of the months before to the AI
+  company in use and keeps the answer. `409` for an empty month, `429` after 5 a day, `503 AI_UNAVAILABLE` when no company is
+  in use or it failed (not counted). It can take up to two minutes.
+- WebSocket `finance.changed` to the user and everyone connected with them on any change.

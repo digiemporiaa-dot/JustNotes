@@ -403,3 +403,14 @@ is set to null (deleted from the live database; older backups still hold it unti
 | `clock_alarms` (D-38, migration `20261222120000_clock_alarms`) | `id` (made by the phone), `user_id`, `minute`, `days` (bits), `label` (≤ 40), `enabled`, `sound`, `task`, `snooze_minutes` | The phone rings them; kept here so connected people see them |
 
 All rows go with the user (`ON DELETE CASCADE`). They are in the database backups.
+
+## Monthly finance and AI keys (D-39, 2026-12-23, migration `20261223060000_finance`)
+
+| Table | Holds | Notes |
+|---|---|---|
+| `finance_entries` | `id` (made by the phone), `user_id`, `day` (DATE, the user's own), `kind` `income` \| `expense` \| `saving`, `amount` (paise, 1 to 2 × 10^9), `category`, `note` (≤ 60) | Private text and amounts, never logged; kept until the user deletes them |
+| `finance_plans` | `user_id` (PK), `goal` (paise a month, or null), `tips_day`, `tips_used` | The saving goal, and how many AI answers were used on a day |
+| `finance_tips` | (`user_id`, `month`) PK, `content` (JSONB), `created_at` | The last AI answer for a month |
+| `ai_providers` | `provider` (PK) `claude` \| `openai` \| `gemini`, `model`, `key_enc`, `key_hint` (last 4 characters), `active`, `updated_by`, `updated_at` | The key is encrypted with `ADMIN_TOTP_ENC_KEY`; at most one row is active (partial unique index) |
+
+The finance rows go with the user (`ON DELETE CASCADE`). All four tables are in the database backups.

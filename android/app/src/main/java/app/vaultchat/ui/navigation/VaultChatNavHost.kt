@@ -22,6 +22,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -46,6 +48,8 @@ import app.vaultchat.ui.lock.ChatLockScreen
 import app.vaultchat.domain.realtime.RealtimeSignal
 import app.vaultchat.platform.clock.ClockAlarms
 import app.vaultchat.platform.reminder.Reminders
+import app.vaultchat.ui.finance.FinanceScreen
+import app.vaultchat.ui.finance.FinanceViewModel
 import app.vaultchat.ui.wellness.ClockScreen
 import app.vaultchat.ui.wellness.MedicineScreen
 import app.vaultchat.ui.wellness.WaterScreen
@@ -146,6 +150,10 @@ data object MedicineRoute
 @Serializable
 data object ClockRoute
 
+/** The month's finance (D-39). */
+@Serializable
+data object FinanceRoute
+
 @Serializable
 data class ChangePasswordRoute(val forced: Boolean)
 
@@ -242,7 +250,7 @@ private fun AnimatedContentTransitionScope<NavBackStackEntry>.tabExit(): ExitTra
 }
 
 /** The screens before the chats lock: the notes and the water and medicine reminders. */
-private val NotesRoutes = listOf("NotesRoute", "NoteEditorRoute", "WaterRoute", "MedicineRoute", "ClockRoute")
+private val NotesRoutes = listOf("NotesRoute", "NoteEditorRoute", "WaterRoute", "MedicineRoute", "ClockRoute", "FinanceRoute")
 
 /** The screens behind the chats lock (D-36): the chats and all reached from them, not a call or a game in progress. */
 private val LockedRoutes = listOf(
@@ -502,6 +510,7 @@ fun VaultChatNavHost(container: AppContainer) {
                         onWater = { navController.navigate(WaterRoute) { launchSingleTop = true } },
                         onMedicine = { navController.navigate(MedicineRoute) { launchSingleTop = true } },
                         onClock = { navController.navigate(ClockRoute) { launchSingleTop = true } },
+                        onFinance = { navController.navigate(FinanceRoute) { launchSingleTop = true } },
                         modifier = modifier,
                     )
                 },
@@ -509,6 +518,14 @@ fun VaultChatNavHost(container: AppContainer) {
             )
         }
         composable<WaterRoute> { WaterScreen(container.wellness, onBack = { navController.popBackStack() }) }
+        composable<FinanceRoute> {
+            val viewModel: FinanceViewModel = viewModel(
+                factory = viewModelFactory {
+                    initializer { FinanceViewModel(container.financeApi, container.realtime.signals.filter { it is RealtimeSignal.FinanceChanged }.map { }) }
+                },
+            )
+            FinanceScreen(viewModel, onBack = { navController.popBackStack() }, onSessionEnded = { navController.replaceAll(LoginRoute) })
+        }
         composable<ClockRoute> { ClockScreen(container.wellness, container.clock, onBack = { navController.popBackStack() }) }
         composable<MedicineRoute> { MedicineScreen(container.wellness, onBack = { navController.popBackStack() }) }
         composable<NoteEditorRoute> { entry ->

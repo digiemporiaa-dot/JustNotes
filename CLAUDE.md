@@ -64,6 +64,10 @@ decisions there are either recorded as decided or still open; never decide an op
   administrator. No dosage advice, interaction checks or health claims, without the owner.
 - Clock alarms (D-38, owner 2026-12-22): on the notes screen; only the wake-up task (shakes or sums) stops a ringing alarm; seen
   by the people the user is connected with. Do not add a way round the task without the owner.
+- Finance (D-39, owner 2026-12-23): on the notes screen, before the chats lock (its card shows no amounts); seen in full by the
+  people the user is connected with, changed only by the user. Amounts, notes, tips and AI keys are never logged or shown to the
+  administrator. Entries go to the AI company chosen in the Admin Console only when the user taps "Get saving tips" (5 a day),
+  without a name, and the app names the company. Do not send them automatically or let AI set the score without the owner.
 - Do not claim end-to-end encryption, guaranteed screenshot prevention, or guaranteed deletion. (Chats set
   `FLAG_SECURE` per D-23, which stops ordinary screenshots and recordings, not another camera or a rooted phone.)
 - Do not claim the VPS supports N simultaneous calls or 1080p without real-device test results.
