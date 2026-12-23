@@ -740,6 +740,8 @@ model AiProvider {
   /// Its last four characters, to tell keys apart
   keyHint   String   @map("key_hint")
   active    Boolean  @default(false)
+  /// Only for local: the model thinks before it answers, better perhaps but slower (D-43)
+  think     Boolean  @default(false)
   updatedBy String   @map("updated_by") @db.Uuid
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 

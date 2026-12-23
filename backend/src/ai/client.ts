@@ -34,6 +34,8 @@ export interface AiRequest {
   key: string;
   system: string;
   prompt: string;
+  /** Only for the local AI: think before answering. */
+  think?: boolean;
 }
 
 /** Why a request failed, in words that are safe to log and to show the administrator: never the key or what was sent. */
@@ -161,7 +163,8 @@ async function askOpenAi(r: AiRequest, fetchFn: typeof fetch): Promise<string> {
   return text;
 }
 
-/** Ollama's own chat API behind Open WebUI, which checks the key (D-43). `think: false` keeps the model from thinking first. */
+/** Ollama's own chat API behind Open WebUI, which checks the key (D-43). Thinking counts towards
+ * `num_predict` and the context, so with it both are larger. */
 async function askLocal(r: AiRequest, fetchFn: typeof fetch, baseUrl: string): Promise<string> {
   const json = (await post(fetchFn, new URL("/ollama/api/chat", baseUrl).href, { authorization: `Bearer ${r.key}` }, {
     model: r.model,
@@ -169,10 +172,10 @@ async function askLocal(r: AiRequest, fetchFn: typeof fetch, baseUrl: string): P
       { role: "system", content: `${r.system}\nAnswer only with JSON: "summary", and "tips" with "title", "detail" and "savesRupees". Keep every text short.` },
       { role: "user", content: r.prompt },
     ],
-    think: false,
+    think: r.think ?? false,
     stream: false,
     format: jsonSchema(),
-    options: { num_ctx: 4096, num_predict: 900 },
+    options: r.think ? { num_ctx: 8192, num_predict: 2500 } : { num_ctx: 4096, num_predict: 900 },
   }, LOCAL_TIMEOUT_MS)) as { message?: { content?: string }; done_reason?: string } | null;
   if (json?.done_reason !== "stop" || !json.message?.content) throw new AiError("answer");
   return json.message.content;

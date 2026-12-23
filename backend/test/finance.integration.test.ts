@@ -237,12 +237,21 @@ describe.skipIf(!TEST_DB_URL)("monthly finance (PostgreSQL)", () => {
   it("offers the owner's own AI server only where there is one, and sends it a short month (D-43)", async () => {
     await expect(ai.save("local", "", KEY, admin)).rejects.toMatchObject({ statusCode: 400 });
     const own = new AiService(database.prisma, config.ADMIN_TOTP_ENC_KEY!, async (r) => (asked.push(r), good), () => {}, true);
-    expect((await own.list()).at(-1)).toEqual({ provider: "local", model: "qwen3-fast:latest", keyHint: null, active: false });
+    expect((await own.list()).at(-1)).toEqual({ provider: "local", model: "qwen3-fast:latest", keyHint: null, active: false, think: false });
     await own.save("local", "", KEY, admin);
     await own.use("local", admin);
     expect(await own.current()).toEqual({ provider: "local", company: "the app's own AI server" });
     await own.ask("SYS", { full: "FULL", short: "SHORT" });
-    expect(asked.at(-1)).toMatchObject({ provider: "local", model: "qwen3-fast:latest", key: KEY, prompt: "SHORT" });
+    expect(asked.at(-1)).toMatchObject({ provider: "local", model: "qwen3-fast:latest", key: KEY, prompt: "SHORT", think: false });
+    // Thinking first is switched on and off without the key, and only for the local AI.
+    await own.save("local", "", "", admin, true);
+    expect((await own.list()).at(-1)).toMatchObject({ think: true, active: true, keyHint: "WXYZ" });
+    expect(await own.test("local")).toBeNull();
+    expect(asked.at(-1)).toMatchObject({ provider: "local", think: true });
+    await own.save("local", "", "", admin);
+    expect((await own.list()).at(-1)).toMatchObject({ think: false });
+    await own.save("claude", "", KEY, admin, true);
+    expect((await database.prisma.aiProvider.findUniqueOrThrow({ where: { provider: "claude" } })).think).toBe(false);
     // Without LOCAL_AI_URL a saved choice is not used.
     expect(await ai.current()).toBeNull();
     expect((await ai.list()).map((p) => p.provider)).not.toContain("local");

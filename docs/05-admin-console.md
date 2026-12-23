@@ -39,7 +39,7 @@ an IP allow-list — more convenient, larger attack surface.
 | Calls | Last 24 hours (D-12): start time, who called whom, kind, outcome and end reason, connected duration, and each phone's quality summary from `call_diagnostics` | None | — |
 | | **Implemented** (newest 50 calls) | | |
 | Settings | Values from `app_settings` (see §5) | Edit permitted settings | `admin.setting_changed` (old → new value) |
-| AI (D-39) | Claude, OpenAI, Gemini and, with `LOCAL_AI_URL`, the owner's own AI server (D-43): model, last 4 characters of the saved key, which one is in use | Save key and model, test with a made-up month, use, remove key | `admin.ai_saved`, `admin.ai_used`, `admin.ai_removed` |
+| AI (D-39) | Claude, OpenAI, Gemini and, with `LOCAL_AI_URL`, the owner's own AI server (D-43, with a "Think first" switch): model, last 4 characters of the saved key, which one is in use | Save key and model, test with a made-up month, use, remove key | `admin.ai_saved`, `admin.ai_used`, `admin.ai_removed` |
 | Audit log | `audit_events`, newest first, filter by action | None (read-only; no delete) | — |
 | Account | Admin's own password and TOTP | Change password, re-enrol TOTP | `admin.password_changed`, `admin.totp_reset` |
 | Location (only if [11](11-location-sharing-proposal.md) is approved) | Per user: sharing on/off, last position, accuracy, update time | View | `admin.location_viewed` |

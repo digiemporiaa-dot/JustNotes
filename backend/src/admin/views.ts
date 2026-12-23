@@ -27,6 +27,7 @@ const STYLE = `
   button.danger { color: var(--danger); border-color: var(--danger); }
   a.danger { color: var(--danger); white-space: nowrap; }
   input { font: inherit; padding: 8px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--fg); width: 100%; }
+  input[type="checkbox"] { width: auto; }
   label { display: block; margin: 12px 0 4px; color: var(--muted); }
   .card { border: 1px solid var(--line); border-radius: 10px; padding: 20px; margin: 16px 0; }
   .muted { color: var(--muted); }
