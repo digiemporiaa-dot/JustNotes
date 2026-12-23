@@ -833,6 +833,8 @@ the deployed system.
 - **Missed EMIs caught up (owner 2026-12-23):** a loan whose next EMI was due before `auto_from` never got that EMI nor any later one into the
   expenses. Migration `20261223230000_loans_catch_up` (`auto_hold`), `LoanService.settle`; two more in `test/loans.integration.test.ts`.
   **Needs a backend redeploy (runs the migration); no new APK.**
+- **Smaller loan cards (owner 2026-12-23):** name, what is left, EMI and its day in one row, progress and buttons in the next; what holds for every
+  loan is said once under the list. App only: **needs a new APK; not yet built or seen on a phone.**
 - **Not checked:** the screens and the 9:00 reminder on a phone, and a real answer from an AI company. Balances are worked out from the EMI,
   tenure and rate, so they differ a little from the lender's statement; without a rate the interest cannot be shown.
 - Status: **needs a backend redeploy (runs the migration), then a new APK.**

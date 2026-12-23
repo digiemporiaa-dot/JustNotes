@@ -40,7 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -126,6 +126,8 @@ fun LoansScreen(viewModel: LoansViewModel, onBack: () -> Unit, onSessionEnded: (
                         onPay = { extra -> form = Form.Pay(FinanceViewModel.newId(), l, extra) },
                     )
                 }
+                val open = loans.filter { it.left > 0 }
+                if (open.any { it.auto == true || it.rate == null }) item(key = "notes") { LoanNotes(open) }
                 item(key = "add") { OutlinedButton(onClick = add, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.loans_add)) } }
             }
             item(key = "month") {
@@ -220,63 +222,77 @@ private fun DebtFreeCard(data: LoansDto, onPlan: () -> Unit) {
     }
 }
 
+/** One loan, kept small so several fit on the screen; a tap opens all of it. */
 @Composable
 private fun LoanCard(loan: LoanDto, today: LocalDate, first: Boolean, busy: Boolean, onOpen: () -> Unit, onPay: (extra: Boolean) -> Unit) {
     val due = loan.nextDue?.let(LocalDate::parse)
-    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, onClick = onOpen, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(Spacing.xl), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+    val soft = MaterialTheme.colorScheme.onSurfaceVariant
+    val kind = loanKindName(loan.kind)
+    val progress = stringResource(R.string.loans_progress, loan.paid, loan.tenure)
+    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, onClick = onOpen, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(start = Spacing.lg, end = Spacing.lg, top = Spacing.md, bottom = if (due == null) Spacing.md else 0.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(loanEmoji(loan.kind), fontSize = 24.sp, modifier = Modifier.clearAndSetSemantics { })
-                Column(Modifier.weight(1f).padding(start = Spacing.md)) {
+                Text(loanEmoji(loan.kind), fontSize = 20.sp, modifier = Modifier.clearAndSetSemantics { contentDescription = kind })
+                Column(Modifier.weight(1f).padding(horizontal = Spacing.md)) {
                     Text(loan.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        listOfNotNull(loanKindName(loan.kind), loan.rate?.let { stringResource(R.string.loans_rate_line, Rate.text(it)) }).joinToString(" · "),
+                        if (due == null) progress else stringResource(R.string.loans_about_left, Money.text(loan.balance / 100 * 100)),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = soft,
                     )
                 }
-                if (first) {
-                    Text(
-                        stringResource(R.string.loans_first),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.widthIn(max = 120.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primaryContainer).padding(horizontal = Spacing.sm, vertical = Spacing.xs),
-                    )
+                Column(horizontalAlignment = Alignment.End) {
+                    if (due == null) {
+                        Text(stringResource(R.string.loans_finished), style = MaterialTheme.typography.bodySmall, color = soft)
+                    } else {
+                        val days = ChronoUnit.DAYS.between(today, due)
+                        Text(Money.text(loan.nextAmount ?: loan.emi), style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            when {
+                                days < 0 -> stringResource(R.string.loans_overdue, dayText(due))
+                                days == 0L -> stringResource(R.string.loans_due_today)
+                                days == 1L -> stringResource(R.string.loans_due_tomorrow)
+                                else -> stringResource(R.string.loans_due_on, dayText(due))
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (days < 0) MaterialTheme.colorScheme.error else soft,
+                        )
+                    }
                 }
             }
             Bar(loan.paid.toFloat() / loan.tenure.coerceAtLeast(1), IncomeGreen)
-            Row {
-                Text(stringResource(R.string.loans_progress, loan.paid, loan.tenure), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                Text(
-                    if (due == null) stringResource(R.string.loans_finished) else stringResource(R.string.loans_about_left, Money.text(loan.balance / 100 * 100)),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
             if (due == null) return@Column
-            val amount = Money.text(loan.nextAmount ?: loan.emi)
-            val days = ChronoUnit.DAYS.between(today, due)
-            Text(
-                when {
-                    days < 0 -> stringResource(R.string.loans_overdue, amount, dayText(due))
-                    days == 0L -> stringResource(R.string.loans_due_today, amount)
-                    days == 1L -> stringResource(R.string.loans_due_tomorrow, amount)
-                    else -> stringResource(R.string.loans_due_on, amount, dayText(due))
-                },
-                style = MaterialTheme.typography.titleMedium,
-                color = if (days < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(top = Spacing.xs),
+            // Most loans have it on, which is said once under the list; only the others say so themselves.
+            val notes = listOfNotNull(
+                if (first) stringResource(R.string.loans_first) else null,
+                loan.rate?.let { stringResource(R.string.loans_rate_line, Rate.text(it)) },
+                if (loan.auto == false) stringResource(R.string.loans_auto_off) else null,
             )
-            if (loan.auto == true && days >= 0) Text(stringResource(R.string.loans_auto_line), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (loan.rate == null) Text(stringResource(R.string.loans_no_rate), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
+            if (notes.isNotEmpty()) Text(notes.joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(progress, style = MaterialTheme.typography.bodySmall, color = soft, modifier = Modifier.weight(1f))
+                val days = ChronoUnit.DAYS.between(today, due)
+                val padding = PaddingValues(horizontal = Spacing.sm)
                 // Prominent when it is time for it, a quiet button before and while it is done by itself.
-                if (days < 0 || (days <= 5 && loan.auto != true)) Button(onClick = { onPay(false) }, enabled = !busy) { Text(stringResource(R.string.loans_mark_paid)) } else TextButton(onClick = { onPay(false) }, enabled = !busy) { Text(stringResource(R.string.loans_mark_paid)) }
-                TextButton(onClick = { onPay(true) }, enabled = !busy) { Text(stringResource(R.string.loans_pay_extra)) }
+                if (days < 0 || (days <= 5 && loan.auto != true)) {
+                    Button(onClick = { onPay(false) }, enabled = !busy, contentPadding = PaddingValues(horizontal = Spacing.md)) { Text(stringResource(R.string.loans_mark_paid)) }
+                } else {
+                    TextButton(onClick = { onPay(false) }, enabled = !busy, contentPadding = padding) { Text(stringResource(R.string.loans_mark_paid)) }
+                }
+                TextButton(onClick = { onPay(true) }, enabled = !busy, contentPadding = padding) { Text(stringResource(R.string.loans_pay_extra)) }
             }
         }
     }
+}
+
+/** What holds for the loans above, said once instead of on every card. */
+@Composable
+private fun LoanNotes(open: List<LoanDto>) {
+    val lines = listOfNotNull(
+        if (open.any { it.auto == true }) stringResource(R.string.loans_auto_line) else null,
+        if (open.any { it.rate == null }) stringResource(R.string.loans_no_rate) else null,
+    )
+    Text(lines.joinToString("\n"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = Spacing.xs))
 }
 
 /** The usual month the plan is made from. */
