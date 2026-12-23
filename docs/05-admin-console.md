@@ -49,7 +49,7 @@ an IP allow-list — more convenient, larger attack surface.
 The console has **no** way to:
 
 - View any password, password hash, access/refresh token, TOTP secret, LiveKit key/secret, or FCM token.
-- View a saved AI key again (only its last 4 characters), or anyone's finance entries, amounts or tips (D-39).
+- View a saved AI key again (only its last 4 characters), or anyone's finance entries, amounts or tips (D-39), loans or debt plan (D-42).
 - Read message content, message counts per conversation, or message timing.
 - Join, listen to, record or view a call.
 - Create a third app user, or a second admin.

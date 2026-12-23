@@ -1,5 +1,6 @@
 package app.vaultchat.ui.finance
 
+import androidx.annotation.StringRes
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -92,6 +93,7 @@ import app.vaultchat.data.finance.EntryDto
 import app.vaultchat.data.finance.HistoryDto
 import app.vaultchat.data.finance.PersonFinanceDto
 import app.vaultchat.data.finance.ScoreDto
+import app.vaultchat.data.finance.TipsDto
 import app.vaultchat.domain.finance.EntryKind
 import app.vaultchat.domain.finance.Money
 import app.vaultchat.ui.components.BannerKind
@@ -114,8 +116,8 @@ internal val IncomeGreen = Color(0xFF0F8A6A)
 internal val ExpenseOrange = Color(0xFFD9480F)
 internal val AsideBlue = Color(0xFF1677C8)
 
-private val NightTeal = Color(0xFF0B2529)
-private val CoinGold = Color(0xFFFFCB4D)
+internal val NightTeal = Color(0xFF0B2529)
+internal val CoinGold = Color(0xFFFFCB4D)
 private const val STAGE = "stage"
 
 /** How much of the sheet shows below the tree before it is pulled up, and the room the tree keeps on a low screen. */
@@ -134,7 +136,7 @@ internal val EntryKind.color: Color
  * score, AI tips and the last six months; the same for each connected person, only to look at.
  */
 @Composable
-fun FinanceScreen(viewModel: FinanceViewModel, onBack: () -> Unit, onSessionEnded: () -> Unit) {
+fun FinanceScreen(viewModel: FinanceViewModel, onBack: () -> Unit, onLoans: () -> Unit, onSessionEnded: () -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     LifecycleResumeEffect(Unit) {
         viewModel.refresh()
@@ -250,6 +252,7 @@ fun FinanceScreen(viewModel: FinanceViewModel, onBack: () -> Unit, onSessionEnde
                             )
                         }
                     }
+                    if (shown.mine) item(key = "loans") { LoansLink(onLoans) }
                     item(key = "balance") { BalanceCard(shown, now = state.month == YearMonth.now()) }
                     item(key = "score") { ScoreCard(shown.score) }
                     if (shown.mine || shown.goal != null) item(key = "goal") { GoalCard(shown, if (shown.mine) ({ goalOpen = true }) else null) }
@@ -309,7 +312,7 @@ fun FinanceScreen(viewModel: FinanceViewModel, onBack: () -> Unit, onSessionEnde
 }
 
 @Composable
-private fun ProblemBanner(problem: FinanceProblem, onRetry: (() -> Unit)?) {
+internal fun ProblemBanner(problem: FinanceProblem, onRetry: (() -> Unit)?) {
     StatusBanner(
         kind = BannerKind.ERROR,
         title = stringResource(
@@ -361,7 +364,7 @@ private fun PeopleRow(people: List<PersonFinanceDto>, shown: PersonFinanceDto, o
 }
 
 @Composable
-private fun Card(content: @Composable ColumnScope.() -> Unit) {
+internal fun Card(content: @Composable ColumnScope.() -> Unit) {
     Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(Spacing.xl), verticalArrangement = Arrangement.spacedBy(Spacing.sm), content = content)
     }
@@ -369,7 +372,7 @@ private fun Card(content: @Composable ColumnScope.() -> Unit) {
 
 /** An amount on one line, made smaller where it does not fit: a cut-off number would be a wrong one. */
 @Composable
-private fun AmountText(paise: Long, style: TextStyle, modifier: Modifier = Modifier) {
+internal fun AmountText(paise: Long, style: TextStyle, modifier: Modifier = Modifier) {
     val text = Money.text(paise)
     val measurer = rememberTextMeasurer()
     BoxWithConstraints(modifier) {
@@ -426,7 +429,7 @@ private fun BalanceCard(person: PersonFinanceDto, now: Boolean) {
 }
 
 @Composable
-private fun BalanceLine(label: String, amount: String, strong: Boolean = false) {
+internal fun BalanceLine(label: String, amount: String, strong: Boolean = false) {
     val style = if (strong) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium
     Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { }) {
         Text(label, style = style, color = if (strong) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f).padding(end = Spacing.sm))
@@ -475,7 +478,7 @@ private fun RowScope.ScorePart(label: String, points: Int, of: Int) {
 }
 
 @Composable
-private fun Bar(share: Float, color: Color) {
+internal fun Bar(share: Float, color: Color) {
     LinearProgressIndicator(
         progress = { share.coerceIn(0f, 1f) },
         color = color,
@@ -566,8 +569,25 @@ private fun GoalCard(person: PersonFinanceDto, onEdit: (() -> Unit)?) {
 @Composable
 private fun TipsCard(person: PersonFinanceDto, ai: AiDto?, asking: Boolean, onAsk: () -> Unit) {
     val tips = person.tips
+    AdviceCard(stringResource(R.string.finance_tips), tips) {
+        if (person.mine) {
+            AskAi(
+                stringResource(if (tips == null) R.string.finance_ask else R.string.finance_ask_again),
+                ai,
+                enabled = person.entries.isNotEmpty(),
+                asking = asking,
+                sends = R.string.finance_ask_note,
+                onAsk = onAsk,
+            )
+        }
+    }
+}
+
+/** What the AI wrote, with [ask] below it. */
+@Composable
+internal fun AdviceCard(title: String, tips: TipsDto?, ask: @Composable () -> Unit) {
     Card {
-        Text(stringResource(R.string.finance_tips), style = MaterialTheme.typography.titleMedium)
+        Text(title, style = MaterialTheme.typography.titleMedium)
         if (tips != null) {
             Text(tips.summary, style = MaterialTheme.typography.bodyMedium)
             tips.tips.forEachIndexed { i, t ->
@@ -584,26 +604,41 @@ private fun TipsCard(person: PersonFinanceDto, ai: AiDto?, asking: Boolean, onAs
             }
             Text(stringResource(R.string.finance_tips_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (!person.mine) return@Card
-        if (ai == null) {
-            Text(stringResource(R.string.finance_ai_none), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            return@Card
+        ask()
+    }
+}
+
+/** The button that asks the AI, and [sends]: what goes to which company, with how many are left today. */
+@Composable
+internal fun AskAi(label: String, ai: AiDto?, enabled: Boolean, asking: Boolean, @StringRes sends: Int, onAsk: () -> Unit) {
+    if (ai == null) {
+        Text(stringResource(R.string.finance_ai_none), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        return
+    }
+    PrimaryButton(label, onClick = onAsk, enabled = enabled && ai.left > 0, loading = asking)
+    Text(
+        when {
+            asking -> stringResource(R.string.finance_asking)
+            ai.left == 0 -> stringResource(R.string.finance_ai_limit)
+            else -> stringResource(sends, ai.company, ai.left)
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+/** The way to the loans (D-42): no amounts here, as this screen is also shown to others. */
+@Composable
+private fun LoansLink(onOpen: () -> Unit) {
+    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, onClick = onOpen, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(horizontal = Spacing.xl, vertical = Spacing.lg), verticalAlignment = Alignment.CenterVertically) {
+            Text("🏁", fontSize = 26.sp, modifier = Modifier.clearAndSetSemantics { })
+            Column(Modifier.weight(1f).padding(start = Spacing.md)) {
+                Text(stringResource(R.string.loans_title), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.loans_link), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        PrimaryButton(
-            stringResource(if (tips == null) R.string.finance_ask else R.string.finance_ask_again),
-            onClick = onAsk,
-            enabled = ai.left > 0 && person.entries.isNotEmpty(),
-            loading = asking,
-        )
-        Text(
-            when {
-                asking -> stringResource(R.string.finance_asking)
-                ai.left == 0 -> stringResource(R.string.finance_ai_limit)
-                else -> stringResource(R.string.finance_ask_note, ai.company, ai.left)
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 

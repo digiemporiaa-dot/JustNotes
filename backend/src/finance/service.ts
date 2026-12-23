@@ -122,7 +122,7 @@ export class FinanceService {
   }
 
   /** Tells the open apps of everyone who can see [userId]'s month to read it again. */
-  private changed(userId: string) {
+  changed(userId: string) {
     if (!this.events) return;
     const events = this.events;
     void this.people(userId)
@@ -284,7 +284,7 @@ export function financePrompt(history: HistoryMonth[], goal: number | null, entr
 }
 
 /** Keeps an odd answer from filling the screen. */
-function cleanTips(answer: AiTips) {
+export function cleanTips(answer: AiTips) {
   const cut = (s: string, max: number) => {
     const t = s.trim();
     return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;

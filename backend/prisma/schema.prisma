@@ -62,6 +62,8 @@ model User {
   financeEntries             FinanceEntry[]
   financePlan                FinancePlan?
   financeTips                FinanceTip[]
+  loans                      Loan[]
+  loanPlan                   LoanPlan?
   nicknames                  Nickname[]
   treatsWon                  DuelTreat[]               @relation("TreatWinner")
   treatsOwed                 DuelTreat[]               @relation("TreatLoser")
@@ -656,6 +658,72 @@ model FinanceTip {
 
   @@id([userId, month])
   @@map("finance_tips")
+}
+
+/// A loan with a monthly EMI (D-42). Seen by the user alone.
+model Loan {
+  id        String   @id @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  name      String
+  /// home | car | bike | personal | education | gold | card | gadget | family | other (CHECK in SQL)
+  kind      String
+  /// Paise a month
+  emi       Int
+  /// Hundredths of a percent a year; null when the user does not know it
+  rate      Int?
+  /// EMIs paid so far
+  paid      Int
+  /// Paise still owed: the principal, or all EMIs left when the rate is not known. 0 = finished.
+  balance   BigInt
+  nextDue   DateTime @map("next_due") @db.Date
+  /// Day of the month EMIs fall on; 31 is the last day of a shorter month
+  dueDay    Int      @map("due_day") @db.SmallInt
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  payments LoanPayment[]
+
+  @@index([userId])
+  @@map("loans")
+}
+
+/// An EMI marked as paid, or an extra payment (D-42).
+model LoanPayment {
+  /// Also the id of the finance entry made with it, if one was
+  id        String    @id @db.Uuid
+  loanId    String    @map("loan_id") @db.Uuid
+  /// emi | extra (CHECK in SQL)
+  kind      String
+  /// The day the EMI was due; null for an extra payment
+  due       DateTime? @db.Date
+  day       DateTime  @db.Date
+  amount    Int
+  /// What it took off the balance
+  principal BigInt
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  loan Loan @relation(fields: [loanId], references: [id], onDelete: Cascade)
+
+  @@index([loanId, createdAt])
+  @@map("loan_payments")
+}
+
+/// What a user's debt plan is made from, and the last AI advice (D-42).
+model LoanPlan {
+  userId   String    @id @map("user_id") @db.Uuid
+  /// Paise a month; null = taken from the finance module
+  income   Int?
+  /// Paise a month the user can pay on top of the EMIs
+  extra    Int       @default(0)
+  advice   Json?
+  adviceAt DateTime? @map("advice_at") @db.Timestamptz(3)
+  askedDay DateTime? @map("asked_day") @db.Date
+  asked    Int       @default(0) @db.SmallInt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("loan_plans")
 }
 
 /// An AI company set up in the Admin Console (D-39). At most one is active (partial unique index in SQL).

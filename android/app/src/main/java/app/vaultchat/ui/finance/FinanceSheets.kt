@@ -51,7 +51,7 @@ private const val NOTE_MAX = 60
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Sheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun Sheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
             Modifier.verticalScroll(rememberScrollState()).imePadding().navigationBarsPadding().padding(horizontal = Spacing.xl).padding(bottom = Spacing.xl),
@@ -63,7 +63,7 @@ private fun Sheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> 
 
 /** Letters are kept out; what is left may still be too much, which the button then refuses. */
 @Composable
-private fun AmountField(typed: String, label: String, onType: (String) -> Unit) {
+internal fun AmountField(typed: String, label: String, onType: (String) -> Unit) {
     OutlinedTextField(
         typed,
         { onType(it.filter { c -> c in '0'..'9' || c == '.' || c == ',' }.take(16)) },
@@ -134,19 +134,15 @@ internal fun EntrySheet(entry: EntryDto, isNew: Boolean, saving: Boolean, proble
     }
 }
 
-/** A day up to today: the month counts what has happened. */
+/** Picks a day from [first] to [last]; unless told otherwise up to today, as a month counts what has happened. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DayDialog(day: LocalDate, onPicked: (LocalDate) -> Unit, onDismiss: () -> Unit) {
-    val today = remember { LocalDate.now() }
+internal fun DayDialog(day: LocalDate, first: LocalDate = LocalDate.now().minusMonths(59), last: LocalDate = LocalDate.now(), onPicked: (LocalDate) -> Unit, onDismiss: () -> Unit) {
     val picker = rememberDatePickerState(
         initialSelectedDateMillis = day.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
-        yearRange = today.minusMonths(59).year..today.year,
+        yearRange = first.year..last.year,
         selectableDates = object : SelectableDates {
-            override fun isSelectableDate(utcTimeMillis: Long): Boolean {
-                val d = Instant.ofEpochMilli(utcTimeMillis).atZone(ZoneOffset.UTC).toLocalDate()
-                return d <= today && d > today.minusMonths(59)
-            }
+            override fun isSelectableDate(utcTimeMillis: Long): Boolean = Instant.ofEpochMilli(utcTimeMillis).atZone(ZoneOffset.UTC).toLocalDate() in first..last
         },
     )
     DatePickerDialog(

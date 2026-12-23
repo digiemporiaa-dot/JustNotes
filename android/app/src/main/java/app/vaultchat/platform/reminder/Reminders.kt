@@ -332,10 +332,12 @@ class ReminderBootReceiver : BroadcastReceiver() {
             Intent.ACTION_BOOT_COMPLETED -> {
                 container.reminders.afterBoot()
                 container.clock.schedule()
+                container.emiReminders.afterBoot()
             }
             Intent.ACTION_MY_PACKAGE_REPLACED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED -> {
                 container.reminders.schedule()
                 container.clock.schedule()
+                container.emiReminders.schedule()
             }
         }
     }

@@ -94,11 +94,16 @@ class AppContainer(context: Context) {
     val profileApi = ProfileApi(httpJson, caller)
 
     /** Monthly finance (D-39). An AI answer can take the server up to two minutes. */
-    val financeApi = app.vaultchat.data.finance.FinanceApi(
-        httpJson,
-        HttpJson(BuildConfig.API_BASE_URL, http.newBuilder().readTimeout(130, java.util.concurrent.TimeUnit.SECONDS).callTimeout(140, java.util.concurrent.TimeUnit.SECONDS).build()),
-        caller,
+    private val slowJson = HttpJson(BuildConfig.API_BASE_URL, http.newBuilder().readTimeout(130, java.util.concurrent.TimeUnit.SECONDS).callTimeout(140, java.util.concurrent.TimeUnit.SECONDS).build())
+    val financeApi = app.vaultchat.data.finance.FinanceApi(httpJson, slowJson, caller)
+
+    /** Loans and EMIs (D-42), and the reminders of them. */
+    val loans = app.vaultchat.data.finance.LoansRepository(
+        app.vaultchat.data.finance.LoansApi(httpJson, slowJson, caller),
+        app.vaultchat.platform.reminder.PrefsEmiStore(appContext),
+        userId = { authRepository.currentUser()?.id },
     )
+    val emiReminders = app.vaultchat.platform.reminder.EmiReminders(appContext, loans)
 
     /** Arrow Duel (D-33): live games, held only in the server's memory. */
     val gameApi = GameApi(httpJson, caller)
@@ -147,6 +152,7 @@ class AppContainer(context: Context) {
             clock.schedule()
         }
         wellness.onGiven = reminders::given
+        loans.onChanged = emiReminders::schedule
     }
 
     /** The reminder screen a tapped notification asked for ([app.vaultchat.platform.reminder.Reminders.EXTRA_SCREEN]). */

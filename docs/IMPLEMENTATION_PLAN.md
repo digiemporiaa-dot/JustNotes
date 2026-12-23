@@ -819,6 +819,19 @@ the deployed system.
 - **Not checked:** on the live server, and how the deleted user's phone looks at that moment (the app signs out as for an ended session).
 - Status: **needs a backend redeploy (runs the migration and the grants).**
 
+## Loans, EMIs and a plan to be debt free (owner 2026-12-23, D-42)
+
+- **Backend:** migration `20261223200000_loans`; `src/loans/plan.ts` (what is owed, the next EMI, the debt-free month), `src/loans/service.ts`,
+  routes in docs/14 §17. The AI answer uses the same shape and companies as the saving tips.
+- **App:** `domain/finance/Loans.kt` (EMI days, rates), `data/finance/Loans*`, `ui/finance/Loan*`, `platform/reminder/EmiReminders.kt`. Opened
+  from Finance or a tapped reminder. Changes need a connection; reminders ring from the phone's copy, also offline.
+- **Checked:** `test/loan-plan.test.ts` (6), `test/loans.integration.test.ts` (7), the loan tables in `test/delete-user.integration.test.ts`;
+  whole suite 220 tests, typecheck, lint and `deploy/postgres/verify-roles.sh` pass locally against PostgreSQL 16. App: `LoansTest` (5),
+  `LoansViewModelTest` (4); all 215 unit tests, `assembleDebug` and `lintDebug` pass locally.
+- **Not checked:** the screens and the 9:00 reminder on a phone, and a real answer from an AI company. Balances are worked out from the EMI,
+  tenure and rate, so they differ a little from the lender's statement; without a rate the interest cannot be shown.
+- Status: **needs a backend redeploy (runs the migration), then a new APK.**
+
 ## Next task
 
 1. **Owner: first two-phone test** following `docs/PHONE_TEST_GUIDE.md` (no Firebase needed for it);
