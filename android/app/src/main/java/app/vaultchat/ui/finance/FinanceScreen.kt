@@ -228,6 +228,8 @@ fun FinanceScreen(viewModel: FinanceViewModel, onBack: () -> Unit, onLoans: () -
                     }
                     val income = shown.entries.filter { it.side == EntryKind.INCOME }
                     val spent = shown.entries.filter { it.side != EntryKind.INCOME }
+                    // First on the sheet: below a long month nobody found it (owner 2026-12-23).
+                    if (shown.mine) item(key = "loans") { LoansLink(onLoans) }
                     item(key = "sides") {
                         val aside = if (shown.month.putAside > 0) stringResource(R.string.finance_plus_aside, Money.text(shown.month.putAside)) else ""
                         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
@@ -252,7 +254,6 @@ fun FinanceScreen(viewModel: FinanceViewModel, onBack: () -> Unit, onLoans: () -
                             )
                         }
                     }
-                    if (shown.mine) item(key = "loans") { LoansLink(onLoans) }
                     item(key = "balance") { BalanceCard(shown, now = state.month == YearMonth.now()) }
                     item(key = "score") { ScoreCard(shown.score) }
                     if (shown.mine || shown.goal != null) item(key = "goal") { GoalCard(shown, if (shown.mine) ({ goalOpen = true }) else null) }
