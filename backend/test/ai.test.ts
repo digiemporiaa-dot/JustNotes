@@ -55,6 +55,19 @@ describe("AI companies", () => {
     expect(JSON.stringify(local.seen[0]!.body.messages)).toMatch(/SYS.*PROMPT/);
   });
 
+  it("lets the local AI think first when asked to, with room for it", async () => {
+    const seen: Record<string, unknown>[] = [];
+    const fetchFn = (async (_: unknown, init?: RequestInit) => {
+      seen.push(JSON.parse(String(init?.body)));
+      return Response.json({ message: { content: JSON.stringify(tips), thinking: "Pehle sochta hoon" }, done_reason: "stop" });
+    }) as typeof fetch;
+    const ask = createAiClient(fetchFn, "https://ai.example.test");
+    const request = { provider: "local" as const, model: "m", key: "k", system: "S", prompt: "P" };
+    expect(await ask({ ...request, think: true })).toEqual(tips);
+    await ask(request);
+    expect(seen).toMatchObject([{ think: true, options: { num_ctx: 8192, num_predict: 2500 } }, { think: false, options: { num_ctx: 4096, num_predict: 900 } }]);
+  });
+
   it("tells failures apart without repeating the key or the question", async () => {
     const reason = async (provider: AiProviderName, status: number, body: unknown) => {
       const err: unknown = await fake(status, body).ask(provider).then(() => null, (e: unknown) => e);

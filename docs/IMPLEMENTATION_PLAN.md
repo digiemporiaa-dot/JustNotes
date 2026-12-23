@@ -861,7 +861,10 @@ the deployed system.
   wrong key with 401.
 - **Not checked:** the migration and the new test in `test/finance.integration.test.ts` (need PostgreSQL: CI), a real answer (needs the
   key: "Test" in the Admin Console), its speed and Hinglish, the app build, and calls while it answers.
-- Status: **needs a backend redeploy (runs the migration), its key saved in the Admin Console, and a new APK for the longer wait.**
+- Merged as PR 66 with CI passing (PostgreSQL tests, migration, app build); v1042 is offered to the phones.
+- **"Think first" switch (owner 2026-12-23):** migration `20261223235500_local_ai_think`, a checkbox on the local AI's card; one new test in
+  `test/ai.test.ts`, more in `test/finance.integration.test.ts` and `test/admin.integration.test.ts`. Backend only: **needs a redeploy, no new APK.**
+- Status: **needs a backend redeploy (runs the migrations) and its key saved in the Admin Console.**
 
 ## Next task
 

@@ -10,6 +10,8 @@ export interface AiProviderView {
   /** The key's last four characters; null while there is none. */
   keyHint: string | null;
   active: boolean;
+  /** Only for the local AI: whether it thinks before it answers. */
+  think?: boolean;
 }
 
 const invalid = (message: string) => new AppError(400, "VALIDATION_FAILED", message);
@@ -34,10 +36,10 @@ export class AiService {
 
   /** For the Admin Console: every company, set up or not. */
   async list(): Promise<AiProviderView[]> {
-    const rows = await this.prisma.aiProvider.findMany({ select: { provider: true, model: true, keyHint: true, active: true } });
+    const rows = await this.prisma.aiProvider.findMany({ select: { provider: true, model: true, keyHint: true, active: true, think: true } });
     return AI_PROVIDERS.filter((p) => p !== "local" || this.hasLocal).map((provider) => {
       const row = rows.find((r) => r.provider === provider);
-      return { provider, model: row?.model ?? AI_PROVIDER_INFO[provider].defaultModel, keyHint: row?.keyHint ?? null, active: row?.active ?? false };
+      return { provider, model: row?.model ?? AI_PROVIDER_INFO[provider].defaultModel, keyHint: row?.keyHint ?? null, active: row?.active ?? false, ...(provider === "local" ? { think: row?.think ?? false } : {}) };
     });
   }
 
@@ -49,11 +51,12 @@ export class AiService {
     return { provider, company: AI_PROVIDER_INFO[provider].company };
   }
 
-  /** Saves a model and, unless it is empty, a new key. The first company set up is used at once. */
-  async save(name: string, rawModel: string, rawKey: string, adminId: string): Promise<void> {
+  /** Saves a model, whether the local AI thinks first and, unless it is empty, a new key. The first company set up is used at once. */
+  async save(name: string, rawModel: string, rawKey: string, adminId: string, wantsThink = false): Promise<void> {
     const provider = this.known(name);
     const model = rawModel.trim() || AI_PROVIDER_INFO[provider].defaultModel;
     const key = rawKey.trim();
+    const think = provider === "local" && wantsThink;
     if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{1,79}$/.test(model)) throw invalid("That is not a model name.");
     if (key && !/^[\x21-\x7e]{16,400}$/.test(key)) throw invalid("That does not look like an API key.");
     const old = await this.prisma.aiProvider.findUnique({ where: { provider } });
@@ -61,12 +64,12 @@ export class AiService {
     const secret = key ? { keyEnc: new Uint8Array(encryptSecret(Buffer.from(key, "utf8"), this.encKey)), keyHint: key.slice(-4) } : null;
     await this.prisma.$transaction(async (tx) => {
       if (old) {
-        await tx.aiProvider.update({ where: { provider }, data: { model, ...secret, updatedBy: adminId } });
+        await tx.aiProvider.update({ where: { provider }, data: { model, think, ...secret, updatedBy: adminId } });
       } else {
         const active = (await tx.aiProvider.count({ where: { active: true } })) === 0;
-        await tx.aiProvider.create({ data: { provider, model, ...secret!, active, updatedBy: adminId } });
+        await tx.aiProvider.create({ data: { provider, model, think, ...secret!, active, updatedBy: adminId } });
       }
-      await audit(tx, { actorType: "admin", actorId: adminId, action: "admin.ai_saved", metadata: { provider, model, newKey: key !== "" } });
+      await audit(tx, { actorType: "admin", actorId: adminId, action: "admin.ai_saved", metadata: { provider, model, newKey: key !== "", ...(provider === "local" ? { think } : {}) } });
     });
   }
 
@@ -103,7 +106,7 @@ export class AiService {
         model: "The company does not know this model.",
         limit: "The key is over its limit, or its account has no credit.",
         answer: "The model did not give a usable answer. Try another model.",
-        network: row.provider === "local" ? "The AI server could not be reached, or took longer than 4 minutes." : "The company could not be reached.",
+        network: row.provider === "local" ? "The AI server could not be reached, or took longer than 4 minutes. If it thinks first, try without." : "The company could not be reached.",
         other: "The company refused the request. Check the model name.",
       }[e.reason];
       return e.status ? `${words} (HTTP ${e.status})` : words;
@@ -123,9 +126,9 @@ export class AiService {
     }
   }
 
-  private send(row: { provider: string; model: string; keyEnc: Uint8Array }, system: string, prompt: string): Promise<AiTips> {
+  private send(row: { provider: string; model: string; think: boolean; keyEnc: Uint8Array }, system: string, prompt: string): Promise<AiTips> {
     const key = decryptSecret(Buffer.from(row.keyEnc), this.encKey).toString("utf8");
-    return this.client({ provider: row.provider as AiProviderName, model: row.model, key, system, prompt });
+    return this.client({ provider: row.provider as AiProviderName, model: row.model, key, system, prompt, think: row.think });
   }
 
   private known(name: string): AiProviderName {

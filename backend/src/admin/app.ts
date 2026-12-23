@@ -578,6 +578,7 @@ export function buildAdminApp(deps: AdminAppDeps): FastifyInstance {
             <input id="k-${p.provider}" name="key" type="password" maxlength="400" autocomplete="new-password" spellcheck="false"${p.keyHint ? "" : " required"}>
             <label for="m-${p.provider}">Model</label>
             <input id="m-${p.provider}" name="model" maxlength="80" value="${esc(p.model)}" spellcheck="false">
+            ${p.provider === "local" ? `<p><label><input type="checkbox" name="think" value="on"${p.think ? " checked" : ""}> Think first <span class="muted">(slower; others who ask wait meanwhile. Press Save, then Test)</span></label></p>` : ""}
             <p><button class="primary">Save</button></p></form>
           ${p.keyHint ? `<p>${button("test", "Test")} ${p.active ? "" : button("use", "Use this one")} ${button("remove", "Remove key", "danger")}</p>` : ""}</section>`;
       });
@@ -587,7 +588,7 @@ export function buildAdminApp(deps: AdminAppDeps): FastifyInstance {
 
     app.get("/admin/ai", { preHandler: requireAdmin }, (request, reply) => aiPage(request, reply));
 
-    app.post<{ Body: { csrf: string; provider: string; model: string; key: string } }>(
+    app.post<{ Body: { csrf: string; provider: string; model: string; key: string; think?: "on" } }>(
       "/admin/ai",
       {
         preHandler: requireAdmin,
@@ -595,12 +596,12 @@ export function buildAdminApp(deps: AdminAppDeps): FastifyInstance {
           body: {
             ...aiBody,
             required: ["csrf", "provider", "model", "key"],
-            properties: { ...aiBody.properties, model: { type: "string", maxLength: 80 }, key: { type: "string", maxLength: 400 } },
+            properties: { ...aiBody.properties, model: { type: "string", maxLength: 80 }, key: { type: "string", maxLength: 400 }, think: { type: "string", enum: ["on"] } },
           },
         },
       },
       async (request, reply) => {
-        await ai.save(request.body.provider, request.body.model, request.body.key, ctxOf(request).admin.id);
+        await ai.save(request.body.provider, request.body.model, request.body.key, ctxOf(request).admin.id, request.body.think === "on");
         return reply.redirect("/admin/ai", 303);
       },
     );

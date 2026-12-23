@@ -45,7 +45,7 @@ describe.skipIf(!TEST_DB_URL)("Admin Console (PostgreSQL)", () => {
     app = buildAdminApp({ config, prisma: database.prisma, database, auth, admin: adminService, media, pushEnabled: true, realtime: new RealtimeHub(),
       settings: new SettingsService(database.prisma, defaultSettings(45), 0),
       location: new LocationService(database.prisma),
-      ai: new AiService(database.prisma, config.ADMIN_TOTP_ENC_KEY!, async () => ({ summary: "", tips: [] })),
+      ai: new AiService(database.prisma, config.ADMIN_TOTP_ENC_KEY!, async () => ({ summary: "", tips: [] }), () => {}, true),
       logger: false });
     await app.ready();
   });
@@ -141,7 +141,13 @@ describe.skipIf(!TEST_DB_URL)("Admin Console (PostgreSQL)", () => {
     expect((await post("/admin/ai/test", cookie, { csrf, provider: "openai" })).body).toContain("It works.");
     expect((await post("/admin/ai", cookie, { csrf, provider: "gemini", model: "gemini-3.8-flash", key })).statusCode).toBe(303);
     expect((await post("/admin/ai/use", cookie, { csrf, provider: "gemini" })).statusCode).toBe(303);
-    for (const provider of ["openai", "gemini"]) expect((await post("/admin/ai/remove", cookie, { csrf, provider })).statusCode).toBe(303);
+    // The local AI's switch: a box that is not ticked is not sent.
+    const local = { csrf, provider: "local", model: "", key };
+    expect((await post("/admin/ai", cookie, { ...local, think: "on" })).statusCode).toBe(303);
+    expect(await show()).toMatch(/name="think" value="on" checked/);
+    expect((await post("/admin/ai", cookie, { ...local, key: "" })).statusCode).toBe(303);
+    expect(await show()).not.toMatch(/name="think" value="on" checked/);
+    for (const provider of ["openai", "gemini", "local"]) expect((await post("/admin/ai/remove", cookie, { csrf, provider })).statusCode).toBe(303);
     body = await show();
     expect(body).not.toMatch(/ends in|in use\)/);
   });
