@@ -146,6 +146,7 @@ class AppContainer(context: Context) {
             reminders.schedule()
             clock.schedule()
         }
+        wellness.onGiven = reminders::given
     }
 
     /** The reminder screen a tapped notification asked for ([app.vaultchat.platform.reminder.Reminders.EXTRA_SCREEN]). */

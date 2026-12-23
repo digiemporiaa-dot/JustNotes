@@ -83,7 +83,7 @@ class Reminders(context: Context, private val repository: WellnessRepository, pr
         }
         // Answered in the app while it rings: stop.
         _ringing.value?.let { if (own.due(it.day, it.minute).isEmpty()) quiet() }
-        if (own.drinksOn(now.toLocalDate()) >= own.plan.goal) manager.cancel(ID_WATER)
+        if (own.drinksOn(now.toLocalDate()) >= own.waterGoal) manager.cancel(ID_WATER)
     }
 
     private fun set(at: LocalDateTime, what: PendingIntent, clock: Boolean) {
@@ -102,21 +102,37 @@ class Reminders(context: Context, private val repository: WellnessRepository, pr
     fun remindWater() {
         val own = repository.state.value.own
         val count = own.drinksOn(LocalDate.now())
-        if (own.plan.enabled && count < own.plan.goal && mayNotify()) {
+        val plan = ReminderTimes.waterDue(own, LocalDateTime.now())
+        if (plan != null && mayNotify()) {
             val n = NotificationCompat.Builder(context, CHANNEL_WATER)
                 .setSmallIcon(R.drawable.ic_water)
                 .setContentTitle(context.getString(R.string.water_reminder_title))
-                .setContentText(context.getString(R.string.water_count, count, own.plan.goal))
+                .setContentText(context.getString(R.string.water_count, count, plan.goal))
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setAutoCancel(true)
-                .setTimeoutAfter(own.plan.intervalMinutes * 60_000L)
+                .setTimeoutAfter(plan.intervalMinutes * 60_000L)
                 .setContentIntent(open(SCREEN_WATER))
                 .addAction(0, context.getString(R.string.water_drank), pending(intent(ACTION_DRANK), REQUEST_DRANK))
                 .build()
             notify(ID_WATER, n)
         }
         schedule()
+    }
+
+    /** Someone set a reminder for the user (D-40): said without who or what, as it may show on a locked phone. */
+    fun given() {
+        if (!mayNotify()) return
+        val n = NotificationCompat.Builder(context, CHANNEL_WATER)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(context.getString(R.string.app_name))
+            .setContentText(context.getString(R.string.given_notification))
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setContentIntent(open(if (repository.state.value.own.medicines.any { it.by != null }) SCREEN_MEDICINE else SCREEN_WATER))
+            .build()
+        notify(ID_GIVEN, n)
     }
 
     fun drank() {
@@ -256,6 +272,7 @@ class Reminders(context: Context, private val repository: WellnessRepository, pr
         private const val CHANNEL_MEDICINE = "medicine_alarms"
         private const val ID_WATER = 3701
         private const val ID_MEDICINE = 3702
+        private const val ID_GIVEN = 3703
         private const val REQUEST_WATER = 1
         private const val REQUEST_DRANK = 2
         private const val REQUEST_MEDICINE = 3

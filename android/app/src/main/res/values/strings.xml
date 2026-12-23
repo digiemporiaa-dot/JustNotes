@@ -581,6 +581,22 @@
     <string name="water_plan_order">\"Until\" must be later than \"From\".</string>
     <string name="every_minutes">%1$d min</string>
     <string name="every_hours">%1$s h</string>
+    <!-- Reminders set for a connected person (D-40). -->
+    <string name="given_for">For</string>
+    <string name="given_me">Me</string>
+    <string name="given_private">Only you and %1$s can see this. It reminds them on their phone.</string>
+    <string name="given_failed">That did not go through. Check your internet and try again.</string>
+    <string name="given_by">Set by %1$s</string>
+    <string name="given_by_you">set by you</string>
+    <string name="given_yours">Set by you: %1$s</string>
+    <string name="given_change">Change</string>
+    <string name="given_remove">Remove</string>
+    <string name="given_water_add">Set reminders for someone else</string>
+    <string name="given_water_line">%1$d glasses, %2$s to %3$s, every %4$s</string>
+    <string name="given_water_stop">Stop reminding them</string>
+    <string name="given_medicine_body">%1$s set this for you. Only %1$s can change it, but you can remove it.</string>
+    <string name="given_delete_body">It will no longer remind them, and its record is deleted.</string>
+    <string name="given_notification">A new reminder was set for you</string>
     <string name="medicine_title">Medicine</string>
     <string name="medicine_add">Add medicine</string>
     <string name="medicine_edit">Edit medicine</string>

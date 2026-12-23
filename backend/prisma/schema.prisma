@@ -54,7 +54,10 @@ model User {
   noteLines                  NoteLine[]
   waterPlan                  WaterPlan?
   waterDrinks                WaterDrink[]
-  medicines                  Medicine[]
+  givenWaterPlans            GivenWaterPlan[]          @relation("GivenWaterFor")
+  waterPlansGiven            GivenWaterPlan[]          @relation("GivenWaterBy")
+  medicines                  Medicine[]                @relation("MedicineUser")
+  medicinesGiven             Medicine[]                @relation("MedicineSetBy")
   clockAlarms                ClockAlarm[]
   financeEntries             FinanceEntry[]
   financePlan                FinancePlan?
@@ -511,6 +514,24 @@ model WaterPlan {
   @@map("water_plans")
 }
 
+/// Water reminders a connected person set for the user (D-40, owner 2026-12-23), beside the user's own plan. Seen only by
+/// the two of them.
+model GivenWaterPlan {
+  userId          String   @map("user_id") @db.Uuid
+  setById         String   @map("set_by_id") @db.Uuid
+  goal            Int      @db.SmallInt
+  startMinute     Int      @map("start_minute") @db.SmallInt
+  endMinute       Int      @map("end_minute") @db.SmallInt
+  intervalMinutes Int      @map("interval_minutes") @db.SmallInt
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user  User @relation("GivenWaterFor", fields: [userId], references: [id], onDelete: Cascade)
+  setBy User @relation("GivenWaterBy", fields: [setById], references: [id], onDelete: Cascade)
+
+  @@id([userId, setById])
+  @@map("given_water_plans")
+}
+
 /// One glass of water (D-37). The phone makes the id, so a repeated request counts once. Deleted after 30 days.
 model WaterDrink {
   id        String   @id @db.Uuid
@@ -534,12 +555,15 @@ model Medicine {
   name      String
   /// Free text such as "1 tablet", at most 60 characters (CHECK in SQL).
   dose      String   @default("")
+  /// The connected person who set it for the user (D-40); then only the two of them see it. Null: the user's own.
+  setById   String?  @map("set_by_id") @db.Uuid
   /// 1..8 minutes after midnight (CHECK in SQL).
   times     Int[]
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  user  User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user  User           @relation("MedicineUser", fields: [userId], references: [id], onDelete: Cascade)
+  setBy User?          @relation("MedicineSetBy", fields: [setById], references: [id], onDelete: Cascade)
   doses MedicineDose[]
 
   @@index([userId, createdAt])

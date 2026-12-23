@@ -1,5 +1,7 @@
 package app.vaultchat.domain
 
+import app.vaultchat.domain.wellness.Giver
+import app.vaultchat.domain.wellness.GivenWater
 import app.vaultchat.domain.wellness.Dose
 import app.vaultchat.domain.wellness.DoseStatus
 import app.vaultchat.domain.wellness.DoseTime
@@ -61,5 +63,25 @@ class WellnessTest {
         assertEquals(late, ReminderTimes.missedDose(w, at(0, 20, day.plusDays(1))))
         assertNull(ReminderTimes.missedDose(w, at(0, 41, day.plusDays(1))))
         assertNull(ReminderTimes.missedDose(w.copy(doses = listOf(Dose("a", day.toString(), late.minute, DoseStatus.TAKEN))), at(23, 50)))
+    }
+
+    @Test
+    fun `water reminders of others ring beside the user's own, each until its goal`() {
+        val day = java.time.LocalDate.of(2026, 12, 23)
+        fun at(h: Int, m: Int = 0) = day.atTime(h, m)
+        val given = GivenWater(Giver("priya", "Priya"), WaterPlan(true, 4, 9 * 60, 12 * 60, 60))
+        val off = OwnWellness(plan = WaterPlan(enabled = false, goal = 8), givenWater = listOf(given))
+        assertEquals("only hers rings, so her goal counts", 4, off.waterGoal)
+        assertEquals(at(10), ReminderTimes.nextWater(off, at(9, 30)))
+        val both = off.copy(plan = WaterPlan(true, 2, 8 * 60, 20 * 60, 90))
+        assertEquals(2, both.waterGoal)
+        assertEquals(at(9, 30), ReminderTimes.nextWater(both, at(9, 5)))
+        assertEquals(4, ReminderTimes.waterDue(both, at(10))?.goal)
+        assertEquals(2, ReminderTimes.waterDue(both, at(9, 30))?.goal)
+        val two = both.copy(drinks = listOf(Drink("a", day.toString()), Drink("b", day.toString())))
+        assertEquals("the own goal is reached, hers is not", at(10), ReminderTimes.nextWater(two, at(9, 5)))
+        val four = two.copy(drinks = two.drinks + Drink("c", day.toString()) + Drink("d", day.toString()))
+        assertEquals(null, ReminderTimes.waterDue(four, at(10)))
+        assertEquals("quiet until tomorrow", at(8).plusDays(1), ReminderTimes.nextWater(four, at(9, 5)))
     }
 }

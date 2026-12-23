@@ -793,6 +793,20 @@ the deployed system.
   SDK packages, use "Test" in the Admin Console), the screens on a phone.
 - Status: **needs a backend redeploy (runs the migration), a new APK, and an AI key saved in the Admin Console for the tips.**
 
+## Water and medicine reminders for a connected person (owner 2026-12-23, D-40)
+
+- **Backend:** migration `20261223120000_reminders_for_others` (`medicines.set_by_id`, `given_water_plans`), routes in docs/14 §15, the
+  content-free push `wellness`.
+- **App:** "For" in the medicine and water sheets, "Set by" on what others set, "set by you" in the other person's list; the phone rings
+  them like its own, also offline once read. Setting for someone else needs a connection and says so when it fails. The choice is hidden
+  while the server is older. An older app rings such a medicine without saying who set it, and ignores such water reminders.
+- **Checked:** two more in `test/wellness.integration.test.ts` (who sees, changes and removes what; the push has no content); whole
+  suite 204 tests, typecheck and lint pass locally against PostgreSQL 16. App: one more in `WellnessTest`, two in
+  `WellnessRepositoryTest`; all 206 unit tests, `assembleDebug` and `lintDebug` pass locally.
+- **Not checked:** two real phones, in particular that the push reaches a phone whose app is closed (needs Firebase; without it the
+  reminder arrives when that person opens the app).
+- Status: **needs a backend redeploy (runs the migration), then a new APK on both phones.**
+
 ## Next task
 
 1. **Owner: first two-phone test** following `docs/PHONE_TEST_GUIDE.md` (no Firebase needed for it);

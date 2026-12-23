@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -68,6 +69,7 @@ import app.vaultchat.data.wellness.PersonWellnessDto
 import app.vaultchat.data.wellness.WellnessRepository
 import app.vaultchat.domain.wellness.DoseSlot
 import app.vaultchat.domain.wellness.DoseStatus
+import app.vaultchat.domain.wellness.Giver
 import app.vaultchat.domain.wellness.Medicine
 import app.vaultchat.domain.wellness.OwnWellness
 import app.vaultchat.ui.components.InitialsAvatar
@@ -77,6 +79,7 @@ import app.vaultchat.ui.theme.Spacing
 import app.vaultchat.ui.wellness.body3d.BodyMode
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.util.UUID
 
 /** The day's taken share; a day without doses counts as healthy. */
 internal fun healed(own: OwnWellness, day: LocalDate): Float {
@@ -102,6 +105,13 @@ fun MedicineScreen(repository: WellnessRepository, onBack: () -> Unit) {
         onPauseOrDispose { }
     }
     var editing by remember { mutableStateOf<Medicine?>(null) }
+    /** For a medicine the user set for someone else (D-40): their username. */
+    var person by remember { mutableStateOf<String?>(null) }
+
+    fun edit(m: Medicine, of: String? = null) {
+        person = of
+        editing = m
+    }
 
     fun toggle(slot: DoseSlot) {
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -114,12 +124,12 @@ fun MedicineScreen(repository: WellnessRepository, onBack: () -> Unit) {
         body,
         stringResource(R.string.medicine_title),
         onBack,
-        actions = { VaultIconButton(Icons.Filled.Add, stringResource(R.string.medicine_add), { editing = NEW }, tint = Color.White) },
+        actions = { VaultIconButton(Icons.Filled.Add, stringResource(R.string.medicine_add), { edit(NEW) }, tint = Color.White) },
     ) {
         if (slots.isEmpty()) {
             Text(stringResource(R.string.medicine_empty_title), style = MaterialTheme.typography.titleLarge)
             Text(stringResource(R.string.medicine_empty_body), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            PrimaryButton(stringResource(R.string.medicine_add), onClick = { editing = NEW })
+            PrimaryButton(stringResource(R.string.medicine_add), onClick = { edit(NEW) })
         } else {
             val taken = slots.count { it.status == DoseStatus.TAKEN }
             Text(
@@ -128,29 +138,84 @@ fun MedicineScreen(repository: WellnessRepository, onBack: () -> Unit) {
                 color = HealGreen,
             )
             ReminderPermissions(fullScreen = true)
-            slots.forEach { slot -> DoseRow(slot, late = slot.minute <= minuteNow, onToggle = { toggle(slot) }, onEdit = { editing = slot.medicine }) }
+            slots.forEach { slot -> DoseRow(slot, late = slot.minute <= minuteNow, onToggle = { toggle(slot) }, onEdit = { edit(slot.medicine) }) }
         }
         val people = state.people.filter { it.medicines.isNotEmpty() }
         if (people.isNotEmpty()) {
             SectionTitle(stringResource(R.string.wellness_people))
-            people.forEach { MedicinePerson(it, minuteNow) }
+            people.forEach { p -> MedicinePerson(p, minuteNow) { edit(it, p.username) } }
         }
         Text(stringResource(R.string.medicine_shared), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     editing?.let { m ->
+        val whose = person
+        val by = m.by
+        if (whose == null && by != null) {
+            // Set by someone else: they change it, the user can only say no to it.
+            GivenMedicineDialog(m, by, onRemove = {
+                repository.removeMedicine(m.id)
+                editing = null
+            }, onDismiss = { editing = null })
+            return@let
+        }
+        var busy by remember { mutableStateOf(false) }
+        var failed by remember { mutableStateOf(false) }
+        fun send(what: suspend () -> Boolean) {
+            busy = true
+            failed = false
+            scope.launch {
+                failed = !what()
+                busy = false
+                if (!failed) editing = null
+            }
+        }
+        // One id for every try, so saving again after a lost answer does not add it twice.
+        val id = remember(m, whose) { m.id.ifEmpty { UUID.randomUUID().toString() } }
         MedicineSheet(
             m,
             onSave = { name, dose, times ->
-                repository.saveMedicine(m.id.ifEmpty { null }, name, dose, times)
-                editing = null
+                if (whose == null) {
+                    repository.saveMedicine(id, name, dose, times)
+                    editing = null
+                } else {
+                    send { repository.saveMedicineFor(whose, id, name, dose, times) }
+                }
             },
             onDelete = {
-                repository.removeMedicine(m.id)
-                editing = null
+                if (whose == null) {
+                    repository.removeMedicine(m.id)
+                    editing = null
+                } else {
+                    send { repository.removeMedicineFor(whose, m.id) }
+                }
             },
             onDismiss = { editing = null },
-        )
+            busy = busy,
+        ) {
+            // Who it is for is chosen once; afterwards it stays theirs.
+            val choice = if (m.id.isEmpty()) state.people else state.people.filter { it.username == whose }
+            if (state.canGive && choice.isNotEmpty() && (m.id.isEmpty() || whose != null)) {
+                ForWhom(choice, whose, me = m.id.isEmpty()) {
+                    if (!busy) {
+                        person = it
+                        failed = false
+                    }
+                }
+            }
+            if (failed) NotGiven()
+        }
     }
+}
+
+@Composable
+private fun GivenMedicineDialog(m: Medicine, by: Giver, onRemove: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(m.name) },
+        text = { Text(stringResource(R.string.given_medicine_body, by.name)) },
+        confirmButton = { TextButton(onClick = onRemove) { Text(stringResource(R.string.given_remove), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) } },
+    )
 }
 
 /** An empty form: a medicine without an id. */
@@ -184,6 +249,7 @@ private fun DoseRow(slot: DoseSlot, late: Boolean, onToggle: () -> Unit, onEdit:
                 )
                 statusLine(slot.status, late)?.let { (text, color) -> Text("  $text", style = MaterialTheme.typography.bodyMedium, color = color, maxLines = 1) }
             }
+            slot.medicine.by?.let { Text(stringResource(R.string.given_by, it.name), style = MaterialTheme.typography.bodySmall, color = HealGreen, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         Box(
             Modifier.size(48.dp).clip(CircleShape).toggleable(value = taken, role = Role.Checkbox, onValueChange = { onToggle() }).semantics { contentDescription = label },
@@ -198,7 +264,7 @@ private fun DoseRow(slot: DoseSlot, late: Boolean, onToggle: () -> Unit, onEdit:
 }
 
 @Composable
-private fun MedicinePerson(p: PersonWellnessDto, minuteNow: Int) {
+private fun MedicinePerson(p: PersonWellnessDto, minuteNow: Int, onEdit: (Medicine) -> Unit) {
     val context = LocalContext.current
     Row(Modifier.fillMaxWidth()) {
         InitialsAvatar(p.name, size = 38.dp, avatar = p.avatar)
@@ -208,9 +274,14 @@ private fun MedicinePerson(p: PersonWellnessDto, minuteNow: Int) {
             p.toOwn("").let { own ->
                 own.medicines.flatMap { m -> m.times.map { m to it } }.sortedBy { it.second }.forEach { (m, minute) ->
                     val status = own.doses.firstOrNull { it.medicineId == m.id && it.minute == minute }?.status
-                    Row {
+                    // In someone else's list only the user can be who set it.
+                    val yours = m.by != null
+                    Row(
+                        if (yours) Modifier.heightIn(min = 48.dp).clickable(onClickLabel = stringResource(R.string.given_change)) { onEdit(m) } else Modifier,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
-                            "${minuteText(context, minute)} · ${m.name}",
+                            "${minuteText(context, minute)} · ${m.name}" + if (yours) " · " + stringResource(R.string.given_by_you) else "",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -228,7 +299,14 @@ private fun MedicinePerson(p: PersonWellnessDto, minuteNow: Int) {
 /** Adds a medicine, or changes or removes one. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun MedicineSheet(medicine: Medicine, onSave: (String, String, List<Int>) -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit) {
+private fun MedicineSheet(
+    medicine: Medicine,
+    onSave: (String, String, List<Int>) -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+    busy: Boolean = false,
+    top: @Composable () -> Unit = {},
+) {
     var name by remember { mutableStateOf(medicine.name) }
     var dose by remember { mutableStateOf(medicine.dose) }
     var times by remember { mutableStateOf(medicine.times) }
@@ -242,6 +320,7 @@ private fun MedicineSheet(medicine: Medicine, onSave: (String, String, List<Int>
             verticalArrangement = Arrangement.spacedBy(Spacing.lg),
         ) {
             Text(stringResource(if (new) R.string.medicine_add else R.string.medicine_edit), style = MaterialTheme.typography.headlineSmall)
+            top()
             OutlinedTextField(
                 name,
                 { name = it.take(Medicine.TEXT_MAX) },
@@ -276,9 +355,9 @@ private fun MedicineSheet(medicine: Medicine, onSave: (String, String, List<Int>
                     )
                 }
             }
-            PrimaryButton(stringResource(R.string.wellness_save), onClick = { onSave(name, dose, times) }, enabled = name.isNotBlank() && times.isNotEmpty())
+            PrimaryButton(stringResource(R.string.wellness_save), onClick = { onSave(name, dose, times) }, enabled = name.isNotBlank() && times.isNotEmpty(), loading = busy)
             if (!new) {
-                TextButton(onClick = { removing = true }, modifier = Modifier.fillMaxWidth()) {
+                TextButton(onClick = { removing = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.medicine_delete), color = MaterialTheme.colorScheme.error)
                 }
             }
@@ -294,8 +373,8 @@ private fun MedicineSheet(medicine: Medicine, onSave: (String, String, List<Int>
         AlertDialog(
             onDismissRequest = { removing = false },
             title = { Text(stringResource(R.string.medicine_delete_title, medicine.name)) },
-            text = { Text(stringResource(R.string.medicine_delete_body)) },
-            confirmButton = { TextButton(onClick = onDelete) { Text(stringResource(R.string.medicine_delete), color = MaterialTheme.colorScheme.error) } },
+            text = { Text(stringResource(if (medicine.by == null) R.string.medicine_delete_body else R.string.given_delete_body)) },
+            confirmButton = { TextButton(onClick = { removing = false; onDelete() }) { Text(stringResource(R.string.medicine_delete), color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { removing = false }) { Text(stringResource(R.string.action_cancel)) } },
         )
     }

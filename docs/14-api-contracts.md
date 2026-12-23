@@ -487,7 +487,7 @@ them (`404` otherwise). An item:
   person who must act next (shown as "New notes added").
 
 
-## 15. Water and medicine reminders, clock alarms (D-37, D-38, 2026-12-22)
+## 15. Water and medicine reminders, clock alarms (D-37, D-38, 2026-12-22; for a connected person D-40, 2026-12-23)
 
 The user's own reminders and those of the people they are connected with. `day` is the user's own calendar day
 (`YYYY-MM-DD`, at most about two days from the server's date, else `400`); `minute` is minutes after midnight (0–1439). The phone
@@ -506,7 +506,14 @@ makes the ids of glasses and medicines (UUID), so a request repeated after a los
 - `PUT /wellness/alarms/{id}` `{ minute, days: 0–127, label: ≤ 40 characters, enabled, sound: "nature" | "ringtone", task: "shake" | "sums",
   snoozeMinutes: 0–30 }` adds or changes a clock alarm (at most 30, else `409`); `DELETE` removes it. `days` has one bit per weekday,
   Monday 1 to Sunday 64; 0 rings once.
-- WebSocket `wellness.changed` to the user and everyone connected with them on any change. No push: each phone rings its own alarms.
+- For a connected person (D-40; `404` for anyone else): `PUT /wellness/people/{username}/medicines/{id}` with the body above, and
+  `PUT /wellness/people/{username}/water` `{ goal, startMinute, endMinute, intervalMinutes }`; `DELETE` of either stops it. Only whoever
+  set it changes it (`404` otherwise). The person removes it with `DELETE /wellness/medicines/{id}` or
+  `DELETE /wellness/water/from/{username}`, and marks its doses like their own.
+- `GET /wellness`: `medicines[].setBy: { username, nickname } | null` and `givenWater: [{ goal, startMinute, endMinute, intervalMinutes,
+  setBy }]`. The user's own row has all that others set for them; someone else's row only what the user set.
+- WebSocket `wellness.changed` to the user and everyone connected with them on any change. A push only for what someone sets, changes
+  or removes for another person: `{"t":"wellness"}` to that person, whose phone then reads and rings it (docs/10).
 
 ## 16. Monthly finance (D-39, 2026-12-23)
 

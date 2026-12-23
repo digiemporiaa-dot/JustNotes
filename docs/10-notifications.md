@@ -37,6 +37,7 @@ nothing sensitive is rendered by the system.
 | New message | normal; only when the recipient is not in the chat; at most one per minute | `{"t":"msg"}` | "New message" — no sender text, no preview |
 | Connection request | normal | `{"t":"conn_req"}` | "New connection request" |
 | Arrow Duel invite (D-33) | high, 60 s | `{"t":"game","id":"<connectionId>"}` | "New notes added", like every message (D-31) |
+| Reminder set, changed or removed by a connected person (D-40) | high, 7 days | `{"t":"wellness"}` | The phone reads the reminders again; for a new one "A new reminder was set for you" — not who or what |
 | Session revoked | normal | `{"t":"logout"}` | App clears tokens on next start |
 
 Never in a payload: passwords, access or refresh tokens, LiveKit tokens or secrets, message text,

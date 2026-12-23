@@ -8,6 +8,7 @@ import {
   WATER_GOAL_MAX,
   type AlarmInput,
   type DoseStatus,
+  type GivenWaterInput,
   type MedicineInput,
   type WaterPlanInput,
   type WellnessService,
@@ -20,14 +21,34 @@ const minute = { type: "integer", minimum: 0, maximum: 1439 } as const;
 const idParams = { type: "object", required: ["id"], additionalProperties: false, properties: { id } } as const;
 const doseParams = { type: "object", required: ["id", "day", "minute"], additionalProperties: false, properties: { id, day, minute } } as const;
 
-const plan = {
-  enabled: { type: "boolean" },
+const givenPlan = {
   goal: { type: "integer", minimum: 1, maximum: WATER_GOAL_MAX },
   startMinute: minute,
   endMinute: minute,
   intervalMinutes: { type: "integer", minimum: 30, maximum: 480 },
 } as const;
+const plan = { enabled: { type: "boolean" }, ...givenPlan } as const;
 const planKeys = ["enabled", "goal", "startMinute", "endMinute", "intervalMinutes"] as const;
+const givenKeys = ["goal", "startMinute", "endMinute", "intervalMinutes"] as const;
+const username = { type: "string", minLength: 1, maxLength: 64 } as const;
+const personParams = { type: "object", required: ["username"], additionalProperties: false, properties: { username } } as const;
+const personIdParams = { type: "object", required: ["username", "id"], additionalProperties: false, properties: { username, id } } as const;
+const medicineBody = {
+  type: "object",
+  additionalProperties: false,
+  required: ["name", "dose", "times"],
+  properties: {
+    name: { type: "string", minLength: 1, maxLength: MEDICINE_TEXT_MAX, pattern: "\\S" },
+    dose: { type: "string", maxLength: MEDICINE_TEXT_MAX },
+    times: { type: "array", minItems: 1, maxItems: MEDICINE_TIMES_MAX, items: minute },
+  },
+} as const;
+const giver = {
+  type: "object",
+  additionalProperties: false,
+  required: ["username", "nickname"],
+  properties: { username: { type: "string" }, nickname: { type: ["string", "null"] } },
+} as const;
 
 const alarm = {
   minute,
@@ -43,7 +64,7 @@ const alarmKeys = ["minute", "days", "label", "enabled", "sound", "task", "snooz
 const personSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["mine", "username", "nickname", "avatar", "water", "medicines", "alarms"],
+  required: ["mine", "username", "nickname", "avatar", "water", "givenWater", "medicines", "alarms"],
   properties: {
     mine: { type: "boolean" },
     username: { type: "string" },
@@ -58,18 +79,20 @@ const personSchema = {
         drinks: { type: "array", items: { type: "object", additionalProperties: false, required: ["id", "at"], properties: { id: { type: "string" }, at: { type: "string" } } } },
       },
     },
+    givenWater: { type: "array", items: { type: "object", additionalProperties: false, required: [...givenKeys, "setBy"], properties: { ...givenPlan, setBy: giver } } },
     alarms: { type: "array", items: { type: "object", additionalProperties: false, required: ["id", ...alarmKeys], properties: { id: { type: "string" }, ...alarm } } },
     medicines: {
       type: "array",
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["id", "name", "dose", "times", "doses"],
+        required: ["id", "name", "dose", "times", "setBy", "doses"],
         properties: {
           id: { type: "string" },
           name: { type: "string" },
           dose: { type: "string" },
           times: { type: "array", items: { type: "integer" } },
+          setBy: { anyOf: [giver, { type: "null" }] },
           doses: {
             type: "array",
             items: {
@@ -133,16 +156,7 @@ export async function wellnessRoutes(app: FastifyInstance, opts: { auth: AuthSer
       config,
       schema: {
         params: idParams,
-        body: {
-          type: "object",
-          additionalProperties: false,
-          required: ["name", "dose", "times"],
-          properties: {
-            name: { type: "string", minLength: 1, maxLength: MEDICINE_TEXT_MAX, pattern: "\\S" },
-            dose: { type: "string", maxLength: MEDICINE_TEXT_MAX },
-            times: { type: "array", minItems: 1, maxItems: MEDICINE_TIMES_MAX, items: minute },
-          },
-        },
+        body: medicineBody,
       },
     },
     async (request, reply) => {
@@ -153,6 +167,45 @@ export async function wellnessRoutes(app: FastifyInstance, opts: { auth: AuthSer
 
   app.delete<{ Params: { id: string } }>("/wellness/medicines/:id", { onRequest: user, config, schema: { params: idParams } }, async (request, reply) => {
     await wellness.removeMedicine(authOf(request).user.id, request.params.id);
+    return reply.code(204).send();
+  });
+
+  // Reminders set for a connected person (D-40), seen only by the two.
+  app.put<{ Params: { username: string; id: string }; Body: MedicineInput }>(
+    "/wellness/people/:username/medicines/:id",
+    { onRequest: user, config, schema: { params: personIdParams, body: medicineBody } },
+    async (request, reply) => {
+      await wellness.saveMedicineFor(authOf(request).user.id, request.params.username, request.params.id, request.body);
+      return reply.code(204).send();
+    },
+  );
+
+  app.delete<{ Params: { username: string; id: string } }>(
+    "/wellness/people/:username/medicines/:id",
+    { onRequest: user, config, schema: { params: personIdParams } },
+    async (request, reply) => {
+      await wellness.removeMedicineFor(authOf(request).user.id, request.params.username, request.params.id);
+      return reply.code(204).send();
+    },
+  );
+
+  app.put<{ Params: { username: string }; Body: GivenWaterInput }>(
+    "/wellness/people/:username/water",
+    { onRequest: user, config, schema: { params: personParams, body: { type: "object", additionalProperties: false, required: givenKeys, properties: givenPlan } } },
+    async (request, reply) => {
+      await wellness.setWaterFor(authOf(request).user.id, request.params.username, request.body);
+      return reply.code(204).send();
+    },
+  );
+
+  app.delete<{ Params: { username: string } }>("/wellness/people/:username/water", { onRequest: user, config, schema: { params: personParams } }, async (request, reply) => {
+    await wellness.removeWaterFor(authOf(request).user.id, request.params.username);
+    return reply.code(204).send();
+  });
+
+  /** Refuses the water reminders that person set for the user. */
+  app.delete<{ Params: { username: string } }>("/wellness/water/from/:username", { onRequest: user, config, schema: { params: personParams } }, async (request, reply) => {
+    await wellness.refuseWaterFrom(authOf(request).user.id, request.params.username);
     return reply.code(204).send();
   });
 

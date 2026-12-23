@@ -20,7 +20,13 @@ import java.util.UUID
 
 /** What the phone keeps of the reminders of [userId]: their own data and the changes the server has not got yet. */
 @Serializable
-data class SavedWellness(val userId: String, val own: OwnWellness = OwnWellness(), val waiting: List<WellnessChange> = emptyList())
+data class SavedWellness(
+    val userId: String,
+    val own: OwnWellness = OwnWellness(),
+    val waiting: List<WellnessChange> = emptyList(),
+    /** Read from the server before, so what others set since then is new. */
+    val read: Boolean = false,
+)
 
 interface WellnessStore {
     fun load(): SavedWellness?
@@ -33,6 +39,8 @@ data class WellnessState(
     val people: List<PersonWellnessDto> = emptyList(),
     /** The server could not be reached last time. */
     val offline: Boolean = false,
+    /** The server lets the user set reminders for the people they are connected with (D-40). */
+    val canGive: Boolean = false,
 )
 
 /**
@@ -48,6 +56,9 @@ class WellnessRepository(
     private val today: () -> LocalDate = LocalDate::now,
 ) {
     var onOwnChanged: () -> Unit = {}
+
+    /** Someone set a new reminder for the user (D-40). */
+    var onGiven: () -> Unit = {}
 
     private val lock = Any()
     private val syncing = Mutex()
@@ -99,11 +110,37 @@ class WellnessRepository(
     fun setPlan(plan: WaterPlan) = apply(WellnessChange(WellnessChange.Kind.PLAN, plan = plan))
 
     fun saveMedicine(id: String?, name: String, dose: String, times: List<Int>) {
-        val m = Medicine(id ?: UUID.randomUUID().toString(), name.trim().take(Medicine.TEXT_MAX), dose.trim().take(Medicine.TEXT_MAX), times.distinct().sorted().take(Medicine.TIMES_MAX))
-        if (m.name.isEmpty() || m.times.isEmpty()) return
+        val m = medicine(id, name, dose, times) ?: return
         apply(WellnessChange(WellnessChange.Kind.MEDICINE, id = m.id, medicine = m))
     }
 
+    private fun medicine(id: String?, name: String, dose: String, times: List<Int>): Medicine? =
+        Medicine(id ?: UUID.randomUUID().toString(), name.trim().take(Medicine.TEXT_MAX), dose.trim().take(Medicine.TEXT_MAX), times.distinct().sorted().take(Medicine.TIMES_MAX))
+            .takeIf { it.name.isNotEmpty() && it.times.isNotEmpty() }
+
+    // For someone else (D-40): sent at once and not kept for later, so the user knows whether that person has it.
+
+    suspend fun saveMedicineFor(username: String, id: String?, name: String, dose: String, times: List<Int>): Boolean {
+        val m = medicine(id, name, dose, times) ?: return false
+        return give(username, WellnessChange(WellnessChange.Kind.MEDICINE, id = m.id, medicine = m))
+    }
+
+    suspend fun removeMedicineFor(username: String, id: String): Boolean = give(username, WellnessChange(WellnessChange.Kind.REMOVE_MEDICINE, id = id))
+
+    suspend fun setWaterFor(username: String, plan: WaterPlan): Boolean = give(username, WellnessChange(WellnessChange.Kind.PLAN, plan = plan))
+
+    suspend fun removeWaterFor(username: String): Boolean = give(username, WellnessChange(WellnessChange.Kind.REMOVE_GIVEN_WATER))
+
+    private suspend fun give(username: String, change: WellnessChange): Boolean {
+        if (remote.sendFor(username, change) !is ApiResult.Ok) return false
+        sync()
+        return true
+    }
+
+    /** The user no longer wants the water reminders [username] set for them. */
+    fun refuseWaterFrom(username: String) = apply(WellnessChange(WellnessChange.Kind.REMOVE_GIVEN_WATER, id = username))
+
+    /** Also one that someone else set for the user. */
     fun removeMedicine(id: String) = apply(WellnessChange(WellnessChange.Kind.REMOVE_MEDICINE, id = id))
 
     fun saveAlarm(alarm: ClockAlarm) {
@@ -155,13 +192,17 @@ class WellnessRepository(
                 knowsAlarms = row?.alarms != null
                 // Changes made while it was read are not in it yet: put them on top.
                 if (mine != null) {
+                    var news = false
                     update { s ->
                         val older = s.own.copy(drinks = s.own.drinks.filter { it.day != day }, doses = s.own.doses.filter { it.day != day })
                         val merged = mine.copy(drinks = older.drinks + mine.drinks, doses = older.doses + mine.doses, alarms = if (knowsAlarms) mine.alarms else older.alarms)
-                        s.copy(own = s.waiting.fold(merged) { w, c -> c.applyTo(w) }.recent())
+                        val own = s.waiting.fold(merged) { w, c -> c.applyTo(w) }.recent()
+                        news = s.read && (own.given - s.own.given).isNotEmpty()
+                        s.copy(own = own, read = true)
                     }
+                    if (news) onGiven()
                 }
-                _state.value = _state.value.copy(people = r.value.people.filterNot { it.mine }, offline = false)
+                _state.value = _state.value.copy(people = r.value.people.filterNot { it.mine }, offline = false, canGive = row?.givenWater != null)
             }
             else -> _state.value = _state.value.copy(offline = true)
         }
