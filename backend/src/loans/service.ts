@@ -188,9 +188,8 @@ export class LoanService {
       const balance = same ? Number(old.balance) : owed(input.emi, input.rate, count);
       // Also refuses numbers no loan has, which could not be paid off in that time.
       if (!same && (count < 1 || emisLeft({ emi: input.emi, rate: input.rate, balance }) !== count)) throw appError(400, "VALIDATION_FAILED");
-      // EMIs of the past may already be in the expenses: only those from today on are added by themselves.
       const auto = input.auto ?? (old ? old.autoFrom !== null : true);
-      const autoFrom = !auto ? null : old?.autoFrom && due === old.nextDue ? old.autoFrom : date(iso(this.now()));
+      const autoFrom = auto ? (old?.autoFrom ?? date(iso(this.now()))) : null;
       const data = { name, kind: input.kind, emi: input.emi, rate: input.rate, paid: input.paid, balance: BigInt(balance), nextDue: due, dueDay, autoFrom };
       if (old) {
         await tx.loan.update({ where: { id }, data });
@@ -206,13 +205,14 @@ export class LoanService {
 
   /**
    * Marks the EMIs whose day has come as paid and adds them to the expenses of that month (owner 2026-12-23), for one loan
-   * or all. Run every few minutes; days missed while the server was down are caught up, each in its own month.
+   * or all. Run every few minutes; missed ones are caught up, each in its own month, also those due before the loan was
+   * added. One the user already noted in that month is used instead of a second expense.
    */
   async settle(id?: string): Promise<number> {
     const until = date(iso(new Date(this.now().getTime() - AUTO_AFTER_MS)));
     const ready = await this.prisma.$queryRaw<{ id: string; user_id: string }[]>`
       SELECT id::text AS id, user_id::text AS user_id FROM loans
-      WHERE balance > 0 AND next_due >= auto_from AND next_due <= ${until}::date AND (${id ?? null}::uuid IS NULL OR id = ${id ?? null}::uuid)
+      WHERE balance > 0 AND auto_from IS NOT NULL AND (auto_hold IS NULL OR next_due > auto_hold) AND next_due <= ${until}::date AND (${id ?? null}::uuid IS NULL OR id = ${id ?? null}::uuid)
       ORDER BY next_due LIMIT 500`;
     let settled = 0;
     let failure: unknown = null;
@@ -220,10 +220,12 @@ export class LoanService {
       try {
         const count = await this.prisma.$transaction(async (tx) => {
           let n = 0;
-          for (let loan = await lock(tx, r.user_id, r.id); loan?.autoFrom && loan.balance > 0n && loan.nextDue >= loan.autoFrom && loan.nextDue <= until; loan = await tx.loan.findUnique({ where: { id: r.id } })) {
+          for (let loan = await lock(tx, r.user_id, r.id); loan?.autoFrom && loan.balance > 0n && !(loan.autoHold && loan.nextDue <= loan.autoHold) && loan.nextDue <= until; loan = await tx.loan.findUnique({ where: { id: r.id } })) {
             // Set back by a form that was open while it was added: the user decides.
             if (await tx.loanPayment.findFirst({ where: { loanId: loan.id, due: loan.nextDue }, select: { id: true } })) break;
-            await this.record(tx, r.user_id, loan, { id: randomUUID(), kind: "emi", ...nextEmi(debt(loan)), day: loan.nextDue, finance: true });
+            const emi = nextEmi(debt(loan));
+            const noted = await notedEmi(tx, r.user_id, loan.nextDue, emi.amount);
+            await this.record(tx, r.user_id, loan, { id: noted?.id ?? randomUUID(), kind: "emi", ...emi, day: noted?.day ?? loan.nextDue, finance: !noted });
             n++;
           }
           return n;
@@ -296,7 +298,7 @@ export class LoanService {
         where: { id: loanId },
         data: { balance: loan.balance + last.principal, ...(last.due ? { paid: Math.max(0, loan.paid - 1), nextDue: last.due } : {}),
           // An EMI taken back did not go out: it waits for the user, and the ones after it are added by themselves again.
-          ...(last.due && loan.autoFrom ? { autoFrom: new Date(Math.max(loan.autoFrom.getTime(), last.due.getTime() + DAY_MS)) } : {}),
+          ...(last.due ? { autoHold: new Date(Math.max(loan.autoHold?.getTime() ?? 0, last.due.getTime())) } : {}),
         },
       });
       return (await tx.financeEntry.deleteMany({ where: { id: paymentId, userId } })).count;
@@ -341,6 +343,21 @@ const debt = (r: Loan): Debt => ({ emi: r.emi, rate: r.rate, balance: Number(r.b
 async function lock(tx: Tx, userId: string, id: string): Promise<Loan | null> {
   await tx.$queryRaw`SELECT 1 FROM loans WHERE id = ${id}::uuid AND user_id = ${userId}::uuid FOR UPDATE`;
   return tx.loan.findFirst({ where: { id, userId } });
+}
+
+/**
+ * An expense the user typed for this EMI: a loan entry of the same amount in the month of [due] that belongs to no payment yet.
+ * The payment then takes its id, as for every EMI in the expenses, so it stands for one loan only.
+ */
+async function notedEmi(tx: Tx, userId: string, due: Date, amount: number): Promise<{ id: string; day: Date } | null> {
+  const from = new Date(Date.UTC(due.getUTCFullYear(), due.getUTCMonth(), 1));
+  const to = new Date(Date.UTC(due.getUTCFullYear(), due.getUTCMonth() + 1, 1));
+  const rows = await tx.$queryRaw<{ id: string; day: Date }[]>`
+    SELECT e.id::text AS id, e.day FROM finance_entries e
+    WHERE e.user_id = ${userId}::uuid AND e.kind = 'expense' AND e.category = 'loan' AND e.amount = ${amount}
+      AND e.day >= ${from}::date AND e.day < ${to}::date AND NOT EXISTS (SELECT 1 FROM loan_payments p WHERE p.id = e.id)
+    ORDER BY abs(e.day - ${due}::date), e.id LIMIT 1`;
+  return rows[0] ?? null;
 }
 
 /** What the AI company gets: the loans with the names the user gave them and monthly sums, but no name, account or notes. */

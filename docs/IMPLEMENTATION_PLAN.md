@@ -830,6 +830,9 @@ the deployed system.
   `LoansViewModelTest` (4); all 215 unit tests, `assembleDebug` and `lintDebug` pass locally.
 - **EMIs added by themselves (owner 2026-12-23, after v1035):** migration `20261223220000_loans_auto`, `LoanService.settle` every 10 minutes and at
   start, a switch per loan in the app. Two more in `test/loans.integration.test.ts`. **Needs another backend redeploy, then a new APK.**
+- **Missed EMIs caught up (owner 2026-12-23):** a loan whose next EMI was due before `auto_from` never got that EMI nor any later one into the
+  expenses. Migration `20261223230000_loans_catch_up` (`auto_hold`), `LoanService.settle`; two more in `test/loans.integration.test.ts`.
+  **Needs a backend redeploy (runs the migration); no new APK.**
 - **Not checked:** the screens and the 9:00 reminder on a phone, and a real answer from an AI company. Balances are worked out from the EMI,
   tenure and rate, so they differ a little from the lender's statement; without a rate the interest cannot be shown.
 - Status: **needs a backend redeploy (runs the migration), then a new APK.**

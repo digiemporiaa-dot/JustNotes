@@ -556,8 +556,9 @@ once. Writes answer `204`.
   being paid; `409` when it is no longer the next one. `finance: true` adds an expense `loan` under the same id, with the note "EMI" or
   "Extra payment". `DELETE /loans/{id}/payments/{paymentId}` takes back the last payment (else `409`) and its Finance entry.
 - `auto` (on for a new loan when left out, otherwise kept): from 04:00 UTC of its due day the server marks the EMI as paid, with that day,
-  and adds the expense; checked every 10 minutes, missed days are caught up. Not for EMIs due before the loan or its date was saved, nor for
-  one that was taken back; those wait for `POST …/payments`.
+  and adds the expense; checked every 10 minutes, missed ones are caught up, each in its own month, also those due
+  before the loan was added. A `loan` expense of the same amount already noted in that month is used instead of adding another; it then
+  belongs to the payment, and taking the payment back removes it. An EMI that was taken back waits for `POST …/payments`, and so do the ones after it.
 - `PUT /loan-plan` `{ income: paise | null, extra: paise }`.
 - `POST /loan-plan/advice`: sends the loans with their names, the income, monthly expense totals by category and the two calculations to the
   AI company in use and keeps the answer. `409` without an open loan, `429` after 5 a day, `503 AI_UNAVAILABLE` as in §16.

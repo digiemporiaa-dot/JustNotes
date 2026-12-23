@@ -188,7 +188,7 @@ describe.skipIf(!TEST_DB_URL)("loans and EMIs (PostgreSQL)", () => {
     ]);
   });
 
-  it("leaves a missed EMI, past ones and loans without it to the user", async () => {
+  it("leaves an EMI taken back and loans without it to the user", async () => {
     const alice = await login("alice");
     at("2027-01-10T12:00:00Z");
     const body = loan({ nextDue: "2027-01-15" });
@@ -213,19 +213,48 @@ describe.skipIf(!TEST_DB_URL)("loans and EMIs (PostgreSQL)", () => {
     expect(await loans.settle()).toBe(0);
     await req(alice.token, "DELETE", `/loans/${id}`);
 
-    // Added with an EMI of last month: that one may be in the expenses already.
-    const old = await add(alice.token, loan({ nextDue: "2027-01-05" }));
     // Switched off, and kept off by an app that does not know the switch.
     const off = await add(alice.token, loan({ nextDue: "2027-02-16", auto: false }));
     await add(alice.token, loan({ nextDue: "2027-02-16", name: "Off" }), off);
     // Due today: added at once.
-    await add(alice.token, loan({ nextDue: "2027-02-15" }));
+    await add(alice.token, loan({ emi: 6_000_00, nextDue: "2027-02-15" }));
     expect(await entries(alice.id)).toHaveLength(3);
     at("2027-02-20T12:00:00Z");
     expect(await loans.settle()).toBe(0);
     const view = (await read(alice.token)).loans as { id: string; auto: boolean; nextDue: string }[];
-    expect(view.find((l) => l.id === old)).toMatchObject({ auto: true, nextDue: "2027-01-05" });
     expect(view.find((l) => l.id === off)).toMatchObject({ auto: false, nextDue: "2027-02-16" });
+  });
+
+  it("catches up EMIs missed before the loan was here, each in its own month, and keeps going", async () => {
+    const alice = await login("alice");
+    at("2027-02-15T12:00:00Z");
+    const id = await add(alice.token, loan({ tenure: 24, paid: 4, nextDue: "2027-01-05" }));
+    const days = async () => (await entries(alice.id)).map((e) => e.day.toISOString().slice(0, 10));
+    expect(await days()).toEqual(["2027-01-05", "2027-02-05"]);
+    at("2027-03-05T12:00:00Z");
+    expect(await loans.settle()).toBe(1);
+    expect(await loans.settle()).toBe(0);
+    expect(await days()).toEqual(["2027-01-05", "2027-02-05", "2027-03-05"]);
+    expect((await read(alice.token)).loans[0]).toMatchObject({ id, paid: 7, left: 17, nextDue: "2027-04-05" });
+  });
+
+  it("uses an EMI already noted by hand in that month instead of adding it again", async () => {
+    const alice = await login("alice");
+    at("2027-02-15T12:00:00Z");
+    const note = (day: string, over: object = {}) =>
+      database.prisma.financeEntry.create({ data: { id: randomUUID(), userId: alice.id, day: new Date(`${day}T00:00:00Z`), kind: "expense", amount: 5_000_00, category: "loan", note: "Bike EMI", ...over } });
+    const typed = await note("2027-01-07");
+    // Neither another amount nor another category is this EMI.
+    await note("2027-02-06", { amount: 4_000_00 });
+    await note("2027-02-06", { category: "food" });
+    const id = await add(alice.token, loan({ nextDue: "2027-01-05" }));
+    expect(await entries(alice.id)).toHaveLength(4);
+    const paid = (await read(alice.token)).loans[0];
+    expect(paid).toMatchObject({ id, paid: 6, nextDue: "2027-03-05" });
+    expect(paid.payments[1]).toMatchObject({ id: typed.id, due: "2027-01-05", day: "2027-01-07" });
+    // One noted EMI stands for one loan: a second loan with the same EMI gets its own.
+    await add(alice.token, loan({ name: "Two", nextDue: "2027-01-05" }));
+    expect(await entries(alice.id)).toHaveLength(6);
   });
 
   it("lets two taps at the same moment pay one EMI", async () => {
