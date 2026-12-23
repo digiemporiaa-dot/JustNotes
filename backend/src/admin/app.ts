@@ -17,6 +17,7 @@ import { safeEqual } from "../auth/tokens.js";
 import { buildLoggerOptions } from "../logger.js";
 import { ADMIN_SESSION_POLICY, AdminLoginError, type AdminContext, type AdminService } from "./service.js";
 import { csrfField, esc, fmt, page } from "./views.js";
+import type { UserDeletion } from "../users/deletion.js";
 import type { AiService } from "../ai/service.js";
 import { AI_PROVIDER_INFO } from "../ai/client.js";
 import { LOCATION_HISTORY, type LocationService } from "../location/service.js";
@@ -38,6 +39,8 @@ export interface AdminAppDeps {
   location?: LocationService;
   /** AI companies for the finance tips (D-39). */
   ai?: AiService;
+  /** Deleting a user for good (D-41). */
+  deletion?: UserDeletion;
   logger?: FastifyServerOptions["logger"];
 }
 
@@ -226,6 +229,7 @@ export function buildAdminApp(deps: AdminAppDeps): FastifyInstance {
           <form class="inline" method="post" action="/admin/users/${u.id}/reset-password">${csrfField(csrf)}<button>Reset password</button></form>
           <form class="inline" method="post" action="/admin/users/${u.id}/revoke-sessions">${csrfField(csrf)}<button>Revoke sessions</button></form>
           <form class="inline" method="post" action="/admin/users/${u.id}/${toggle}">${csrfField(csrf)}<button class="danger">${toggle === "disable" ? "Disable" : "Enable"}</button></form>
+          ${deps.deletion ? `<a class="danger" href="/admin/users/${u.id}/delete">Delete…</a>` : ""}
         </td></tr>`;
     });
     const create = users.length < MAX_USERS
@@ -239,7 +243,7 @@ export function buildAdminApp(deps: AdminAppDeps): FastifyInstance {
     const connectionLine = connections.length
       ? `<h2>Connections</h2><ul>${connections
           .map((c) => `<li><strong>${esc(c.userA.username)}</strong> ↔ <strong>${esc(c.userB.username)}</strong> since ${fmt(c.createdAt)}</li>`)
-          .join("")}</ul><p class="muted">Connections are permanent in this version. Users pair by scanning a QR code in the app.</p>`
+          .join("")}</ul><p class="muted">A connection stays until one of the two users is deleted. Users pair by scanning a QR code in the app.</p>`
       : `<p class="muted">No users are connected yet (they pair by scanning a QR code in the app).</p>`;
     return html(reply, page("Users", `<h1>Users</h1>${connectionLine}
       <table><thead><tr><th>Slot</th><th>Username</th><th>Status</th><th>Last seen</th><th>Active sessions</th><th>Location</th><th>Actions</th></tr></thead>
@@ -350,6 +354,51 @@ export function buildAdminApp(deps: AdminAppDeps): FastifyInstance {
       { preHandler: requireAdmin, schema: { params: idParams, body: csrfBody } },
       async (request, reply) => {
         await auth.setUserStatus(request.params.id, status, actor(request));
+        return reply.redirect("/admin/users", 303);
+      },
+    );
+  }
+
+  const { deletion } = deps;
+  if (deletion) {
+    app.get<{ Params: { id: string } }>("/admin/users/:id/delete", { preHandler: requireAdmin, schema: { params: idParams } }, async (request, reply) => {
+      const user = await prisma.user.findUnique({
+        where: { id: request.params.id },
+        include: { connectionsAsA: { include: { userB: true } }, connectionsAsB: { include: { userA: true } } },
+      });
+      if (!user) throw new AppError(404, "NOT_FOUND", "User not found.");
+      const peers = [...user.connectionsAsA.map((c) => c.userB.username), ...user.connectionsAsB.map((c) => c.userA.username)].sort();
+      const name = `<strong>${esc(user.username)}</strong>`;
+      return html(reply, page("Delete user", `<h1>Delete ${name}?</h1>
+        <div class="card"><p>This cannot be undone. It deletes:</p><ul>
+          <li>the account, and signs ${name} out on their phone</li>
+          <li>all their notes, and the lines they added to other people's notes</li>
+          <li>their water and medicine reminders, clock alarms, finance and location, and the reminders they set for others</li>
+          ${peers.length ? `<li>for ${peers.map((p) => `<strong>${esc(p)}</strong>`).join(", ")}: the connection with ${name}, their chat, call history, snaps and Party/Date/Gift photos together</li>` : ""}
+        </ul><p class="muted">Database backups made before this keep the data until they are deleted in turn. To only keep ${name} out, use Disable instead.</p>
+        <form method="post" action="/admin/users/${user.id}/delete">${csrfField(ctxOf(request).session.csrfToken)}
+          <label for="un">Type the username to confirm</label>
+          <input id="un" name="username" required maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false">
+          <p><button class="danger">Delete for good</button></p></form></div>
+        <p><a href="/admin/users">Back to users</a></p>`, nav(request)));
+    });
+
+    app.post<{ Params: { id: string }; Body: { csrf: string; username: string } }>(
+      "/admin/users/:id/delete",
+      {
+        preHandler: requireAdmin,
+        schema: {
+          params: idParams,
+          body: {
+            type: "object",
+            required: ["csrf", "username"],
+            additionalProperties: false,
+            properties: { csrf: { type: "string", maxLength: 100 }, username: { type: "string", maxLength: 64 } },
+          },
+        },
+      },
+      async (request, reply) => {
+        await deletion.delete(request.params.id, request.body.username, actor(request).id);
         return reply.redirect("/admin/users", 303);
       },
     );

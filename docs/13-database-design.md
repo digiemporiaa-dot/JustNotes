@@ -14,7 +14,8 @@ column names used in the other docs.
 - Two database roles:
   - `vc_migrate` — owns the schema; used only by `prisma migrate deploy` at release time.
   - `vc_app` — used by the running backend: `SELECT/INSERT/UPDATE/DELETE` as needed, **no DDL**,
-    **no DELETE on `connections` and `audit_events`**.
+    **no DELETE on `connections` and `audit_events`**. A user is deleted (D-41) through the function
+    `delete_app_user(uuid)` (migration `20261223180000_delete_user`, `SECURITY DEFINER`), the only way a connection goes.
   - Retention clean-up of `audit_events` runs in a scheduled job as `vc_maint` (DELETE on `audit_events`
     only, by age): `node dist/cli.js maint:purge-audit` with the `vc_maint` connection string (compose
     service `audit-retention`; it runs without `ADMIN_TOTP_ENC_KEY` or any app secret).
@@ -171,7 +172,7 @@ Retention: final-state rows deleted after 30 days (the accepted request ID remai
 | `created_from_request_id` | uuid FK | yes | `ON DELETE SET NULL` |
 | `created_at` | timestamptz | no | |
 
-UNIQUE `(user_a_id, user_b_id)`. Immutable: `vc_app` has no UPDATE or DELETE privilege. Retention: permanent (v1).
+UNIQUE `(user_a_id, user_b_id)`. Immutable: `vc_app` has no UPDATE or DELETE privilege. Retention: until one of the two users is deleted by the administrator (D-41).
 
 ### 3.8 conversations
 

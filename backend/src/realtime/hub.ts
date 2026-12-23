@@ -18,6 +18,11 @@ export class RealtimeHub implements EventPublisher {
     if (set.size === 0) this.byUser.delete(userId);
   }
 
+  /** Closes the user's sockets: their account is gone, the app signs out (4403, see routes/realtime.ts). */
+  disconnect(userId: string) {
+    for (const socket of [...(this.byUser.get(userId) ?? [])]) socket.close(4403, "session ended");
+  }
+
   connected(userId: string): number {
     return this.byUser.get(userId)?.size ?? 0;
   }

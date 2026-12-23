@@ -22,6 +22,7 @@ import { audit } from "./auth/audit.js";
 import { AppUpdateStore } from "./updates/store.js";
 import { SnapService } from "./snaps/service.js";
 import { NoteService } from "./notes/service.js";
+import { UserDeletion } from "./users/deletion.js";
 import { WellnessService } from "./wellness/service.js";
 import { AiService } from "./ai/service.js";
 import { FinanceService } from "./finance/service.js";
@@ -87,7 +88,8 @@ async function main() {
   logAi = (extra) => app.log.warn(extra, "ai request failed");
   logPush = (msg, extra) => app.log.warn(extra ?? {}, msg);
   // The database is owned (and closed) by the public app; the admin app shares it.
-  const adminApp = buildAdminApp({ config, prisma: database.prisma, database, auth, admin, media, pushEnabled: push.enabled, realtime: hub, settings, location, ai });
+  const adminApp = buildAdminApp({ config, prisma: database.prisma, database, auth, admin, media, pushEnabled: push.enabled, realtime: hub, settings, location, ai,
+    deletion: new UserDeletion(database.prisma, { hub, snaps, games, media, push }) });
 
   const retention = new RetentionService(database.prisma);
   // Hourly housekeeping: spent QR tokens and records past their retention period (D-12).

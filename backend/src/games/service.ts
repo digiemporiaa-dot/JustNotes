@@ -535,6 +535,15 @@ export class GameService {
     this.changed(game);
   }
 
+  /** Ends the games of a deleted user (D-41) without a winner; the other person is told. */
+  dropUser(userId: string) {
+    for (const game of [...this.byId.values()]) {
+      if (game.inviterId !== userId && game.inviteeId !== userId) continue;
+      this.forget(game);
+      this.changed(game);
+    }
+  }
+
   private forget(game: Game) {
     this.byId.delete(game.id);
     if (this.byConnection.get(game.connectionId) === game) this.byConnection.delete(game.connectionId);

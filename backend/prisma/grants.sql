@@ -23,6 +23,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO vc_app;
 REVOKE UPDATE, DELETE ON connections, audit_events FROM vc_app;
 REVOKE INSERT, UPDATE, DELETE ON _prisma_migrations FROM vc_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO vc_app;
+-- The one way a connection goes: with a user the administrator deletes (D-41).
+GRANT EXECUTE ON FUNCTION delete_app_user(uuid) TO vc_app;
 
 -- Maintenance: read everything (pg_dump must lock every table, including `messages`, although it
 -- does not dump its rows) and delete old audit events (D-12: 365 days).

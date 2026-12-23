@@ -154,6 +154,12 @@ export class SnapService {
     return new Map(rows.map((r) => [r.connectionId, r._count._all]));
   }
 
+  /** Deletes the files of snaps whose rows are already gone (a deleted user, D-41). */
+  async removeFiles(ids: readonly string[]): Promise<void> {
+    if (!this.dir) return;
+    for (const id of ids) await rm(this.file(id), { force: true }).catch(() => undefined);
+  }
+
   /** Deletes snaps nobody opened within 24 h. */
   async sweep(): Promise<number> {
     if (!this.dir) return 0;

@@ -47,6 +47,8 @@ echo "privileges"
 ok vc_app   "SELECT count(*) FROM users"
 ok vc_app   "SELECT count(*) FROM _prisma_migrations"
 no vc_app   "DELETE FROM connections"
+no vc_maint "SELECT delete_app_user(gen_random_uuid())"
+ok vc_app   "SELECT delete_app_user(gen_random_uuid())"
 no vc_app   "UPDATE connections SET created_at = now()"
 no vc_app   "DELETE FROM audit_events"
 no vc_app   "UPDATE audit_events SET action = 'x'"
@@ -69,6 +71,9 @@ for _ in $(seq 1 30); do curl -fs http://127.0.0.1:3190/readyz >/dev/null && bre
 curl -fs http://127.0.0.1:3190/readyz >/dev/null || { echo "  FAILED  /readyz as vc_app"; exit 1; }
 echo "  ok      /readyz as vc_app"
 (cd backend && DATABASE_URL="$(url vc_app)" API=http://127.0.0.1:3190 node "$root/scripts/smoke-flows.mjs")
+# The smoke test left two connected users with a chat. Deleting one (D-41) is the only way vc_app removes a connection.
+ok vc_app "SELECT 1 / delete_app_user((SELECT user_a_id FROM connections LIMIT 1))::int"
+ok vc_app "SELECT 1 / (count(*) = 0)::int FROM connections"
 # The maintenance job runs without the admin key, as in production.
 env -u ADMIN_TOTP_ENC_KEY DATABASE_URL="$(url vc_maint)" node backend/dist/cli.js maint:purge-audit
 
