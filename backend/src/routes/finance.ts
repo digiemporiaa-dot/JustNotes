@@ -33,6 +33,7 @@ const response = object({
       avatar: { type: ["string", "null"] },
       goal: { type: ["integer", "null"] },
       score: orNull(object({ total: integer, saving: integer, goal: integer, better: { type: ["integer", "null"] } })),
+      opening: integer,
       history: { type: "array", items: object({ month: text, income: integer, expense: integer, putAside: integer }) },
       entries: { type: "array", items: object({ id: text, day: text, kind: text, amount: integer, category: text, note: text }) },
       tips: orNull(object({ summary: text, tips: { type: "array", items: object({ title: text, detail: text, saves: integer }) }, at: text })),

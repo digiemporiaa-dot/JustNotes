@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -90,19 +91,19 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /** Told apart also with colour-blind eyes (checked), and always with a word or sign beside them. */
-internal val CreditGreen = Color(0xFF0F8A6A)
-internal val DebitOrange = Color(0xFFD9480F)
+internal val IncomeGreen = Color(0xFF0F8A6A)
+internal val ExpenseOrange = Color(0xFFD9480F)
 internal val AsideBlue = Color(0xFF1677C8)
 
 internal val EntryKind.color: Color
     get() = when (this) {
-        EntryKind.INCOME -> CreditGreen
-        EntryKind.EXPENSE -> DebitOrange
+        EntryKind.INCOME -> IncomeGreen
+        EntryKind.EXPENSE -> ExpenseOrange
         EntryKind.SAVING -> AsideBlue
     }
 
 /**
- * The finance module (D-39, owner 2026-12-23): a month with credit on one side and debit on the other, what is left, the
+ * The finance module (D-39, owner 2026-12-23): a month with income on one side and expenses on the other, what is left, the
  * score, AI tips and the last six months; the same for each connected person, only to look at.
  */
 @Composable
@@ -141,18 +142,20 @@ fun FinanceScreen(viewModel: FinanceViewModel, onBack: () -> Unit, onSessionEnde
                 return@LazyColumn
             }
             item(key = "month") { MonthCard(shown) }
-            val credit = shown.entries.filter { it.side == EntryKind.INCOME }
-            val debit = shown.entries.filter { it.side != EntryKind.INCOME }
+            val income = shown.entries.filter { it.side == EntryKind.INCOME }
+            val spent = shown.entries.filter { it.side != EntryKind.INCOME }
+            item(key = "balance") { BalanceCard(shown, now = state.month == YearMonth.now()) }
             item(key = "sides") {
+                val aside = if (shown.month.putAside > 0) stringResource(R.string.finance_plus_aside, Money.text(shown.month.putAside)) else ""
                 Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    SideHeader(stringResource(R.string.finance_credit), "+", shown.month.income, CreditGreen, if (shown.mine) ({ editing = fresh(EntryKind.INCOME) }) else null)
-                    SideHeader(stringResource(R.string.finance_debit), "−", shown.month.expense + shown.month.putAside, DebitOrange, if (shown.mine) ({ editing = fresh(EntryKind.EXPENSE) }) else null)
+                    SideHeader(stringResource(R.string.finance_income), "+", shown.month.income, "", IncomeGreen, if (shown.mine) ({ editing = fresh(EntryKind.INCOME) }) else null)
+                    SideHeader(stringResource(R.string.finance_expenses), "−", shown.month.expense, aside, ExpenseOrange, if (shown.mine) ({ editing = fresh(EntryKind.EXPENSE) }) else null)
                 }
             }
-            items(maxOf(credit.size, debit.size), key = { "row$it" }) { i ->
+            items(maxOf(income.size, spent.size), key = { "row$it" }) { i ->
                 Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    EntryCell(credit.getOrNull(i), shown.mine) { editing = it }
-                    EntryCell(debit.getOrNull(i), shown.mine) { editing = it }
+                    EntryCell(income.getOrNull(i), shown.mine) { editing = it }
+                    EntryCell(spent.getOrNull(i), shown.mine) { editing = it }
                 }
             }
             if (shown.entries.isEmpty()) {
@@ -294,6 +297,31 @@ private fun MonthCard(person: PersonFinanceDto) {
     }
 }
 
+/** From last month's balance to this one's, line by line (owner 2026-12-23: "balance from last month bhi add kro"). */
+@Composable
+private fun BalanceCard(person: PersonFinanceDto, now: Boolean) {
+    val opening = person.opening ?: return
+    val balance = person.balance ?: return
+    val m = person.month
+    Card {
+        BalanceLine(stringResource(R.string.finance_opening), Money.text(opening), strong = true)
+        BalanceLine(stringResource(R.string.finance_income), "+ " + Money.text(m.income))
+        BalanceLine(stringResource(R.string.finance_expenses), "− " + Money.text(m.expense))
+        if (m.putAside > 0) BalanceLine(stringResource(R.string.finance_saving), "− " + Money.text(m.putAside))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        BalanceLine(stringResource(if (now) R.string.finance_balance_now else R.string.finance_balance_end), Money.text(balance), strong = true)
+    }
+}
+
+@Composable
+private fun BalanceLine(label: String, amount: String, strong: Boolean = false) {
+    val style = if (strong) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium
+    Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { }) {
+        Text(label, style = style, color = if (strong) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f).padding(end = Spacing.sm))
+        Text(amount, style = style, maxLines = 1, softWrap = false)
+    }
+}
+
 @Composable
 private fun ScoreRing(total: Int?) {
     val share by animateFloatAsState((total ?: 0) / 100f, tween(900), label = "score")
@@ -345,9 +373,9 @@ private fun Bar(share: Float, color: Color) {
     )
 }
 
-/** The head of one side: its name, sum and, on the user's own month, the way to add to it. */
+/** The head of one side: its name, sum, a line [under] it and, on the user's own month, the way to add to it. */
 @Composable
-private fun RowScope.SideHeader(title: String, sign: String, sum: Long, color: Color, onAdd: (() -> Unit)?) {
+private fun RowScope.SideHeader(title: String, sign: String, sum: Long, under: String, color: Color, onAdd: (() -> Unit)?) {
     val shape = RoundedCornerShape(20.dp)
     Column(Modifier.weight(1f).clip(shape).background(color.copy(alpha = 0.12f)).padding(Spacing.md)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -357,6 +385,8 @@ private fun RowScope.SideHeader(title: String, sign: String, sum: Long, color: C
             Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(start = Spacing.sm), maxLines = 1)
         }
         AmountText(sum, MaterialTheme.typography.titleLarge, Modifier.padding(top = Spacing.xs))
+        // Also when empty, so both sides stay the same height.
+        Text(under, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (onAdd != null) {
             Row(
                 Modifier.fillMaxWidth().padding(top = Spacing.sm).height(44.dp).clip(RoundedCornerShape(14.dp)).background(color).clickable(role = Role.Button, onClick = onAdd),
@@ -479,7 +509,7 @@ private fun SpentCard(person: PersonFinanceDto) {
                     Text("${categoryEmoji(category)}  ${categoryName(EntryKind.EXPENSE, category)}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(stringResource(R.string.finance_spent_line, Money.text(sum), (sum * 100 / total).toInt()), style = MaterialTheme.typography.bodyMedium)
                 }
-                Bar(sum.toFloat() / most, DebitOrange)
+                Bar(sum.toFloat() / most, ExpenseOrange)
             }
         }
     }
@@ -492,8 +522,8 @@ private fun HistoryCard(history: List<HistoryDto>, onShow: (HistoryDto) -> Unit)
     Card {
         Text(stringResource(R.string.finance_history), style = MaterialTheme.typography.titleMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.lg)) {
-            Legend(stringResource(R.string.finance_income), CreditGreen)
-            Legend(stringResource(R.string.finance_expense), DebitOrange)
+            Legend(stringResource(R.string.finance_income), IncomeGreen)
+            Legend(stringResource(R.string.finance_expense), ExpenseOrange)
         }
         Row(Modifier.fillMaxWidth().padding(top = Spacing.sm)) {
             history.forEachIndexed { i, m ->
@@ -509,7 +539,7 @@ private fun HistoryCard(history: List<HistoryDto>, onShow: (HistoryDto) -> Unit)
                     Canvas(Modifier.fillMaxWidth().height(110.dp)) {
                         val bar = 11.dp.toPx()
                         val gap = 2.dp.toPx()
-                        listOf(m.income to CreditGreen, m.expense to DebitOrange).forEachIndexed { side, (sum, color) ->
+                        listOf(m.income to IncomeGreen, m.expense to ExpenseOrange).forEachIndexed { side, (sum, color) ->
                             val h = size.height * sum / most
                             val x = size.width / 2 + if (side == 0) -gap / 2 - bar else gap / 2
                             val r = 4.dp.toPx().coerceAtMost(h)

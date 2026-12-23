@@ -48,6 +48,8 @@ export interface PersonFinance {
   avatar: string | null;
   goal: number | null;
   score: Score | null;
+  /** Money in hand from all the months before: income less expenses and less what was put aside. */
+  opening: number;
   /** Oldest first; the last one is the asked month. */
   history: HistoryMonth[];
   /** Newest first. */
@@ -148,12 +150,22 @@ export class FinanceService {
     );
   }
 
+  /** What each of [ids] carried into the month starting on [from]; people without earlier entries are left out. */
+  private async openings(ids: string[], from: Date): Promise<Map<string, number>> {
+    const rows = await this.prisma.$queryRaw<{ user_id: string; total: string }[]>`
+      SELECT user_id::text AS user_id, sum(CASE WHEN kind = 'income' THEN amount::bigint ELSE -amount::bigint END)::text AS total
+      FROM finance_entries
+      WHERE user_id = ANY(${ids}::uuid[]) AND day < ${from}::date
+      GROUP BY 1`;
+    return new Map(rows.map((r) => [r.user_id, Number(r.total)]));
+  }
+
   /** The user's own month first, then the people they are connected with. */
   async list(userId: string, month: string): Promise<MonthFinance> {
     const from = this.month(month);
     const to = addMonths(from, 1);
     const { ids, nicknames } = await this.people(userId);
-    const [users, history, ai] = await Promise.all([
+    const [users, history, openings, ai] = await Promise.all([
       this.prisma.user.findMany({
         where: { id: { in: ids } },
         select: {
@@ -166,6 +178,7 @@ export class FinanceService {
         },
       }),
       this.history(ids, addMonths(from, 1 - HISTORY_MONTHS)),
+      this.openings(ids, from),
       this.ai?.current() ?? null,
     ]);
     const plan = users.find((u) => u.id === userId)?.financePlan;
@@ -185,6 +198,7 @@ export class FinanceService {
             avatar: u.avatar,
             goal,
             score: score(months.at(-1)!, months.at(-2)!, goal),
+            opening: openings.get(u.id) ?? 0,
             history: months,
             entries: u.financeEntries.map((e) => ({ id: e.id, day: iso(e.day), kind: e.kind as EntryKind, amount: e.amount, category: e.category, note: e.note })),
             tips: tips ? { ...(tips.content as unknown as Omit<TipsView, "at">), at: tips.createdAt.toISOString() } : null,

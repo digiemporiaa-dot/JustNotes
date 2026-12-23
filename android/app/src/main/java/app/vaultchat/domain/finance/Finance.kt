@@ -3,7 +3,7 @@ package app.vaultchat.domain.finance
 import java.math.BigDecimal
 import java.math.RoundingMode
 
-/** The side of the month an entry is on (D-39): credit, or debit for the other two. */
+/** The side of the month an entry is on (D-39): income, or expenses for the other two. */
 enum class EntryKind(val id: String, val categories: List<String>) {
     INCOME("income", listOf("salary", "business", "freelance", "interest", "gift", "refund", "other")),
     EXPENSE("expense", listOf("food", "eatingout", "rent", "bills", "travel", "shopping", "health", "education", "family", "fun", "loan", "other")),

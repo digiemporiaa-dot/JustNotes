@@ -37,6 +37,8 @@ data class PersonFinanceDto(
     val avatar: String? = null,
     val goal: Long? = null,
     val score: ScoreDto? = null,
+    /** In hand from all the months before; null from a server that does not send it yet. */
+    val opening: Long? = null,
     /** Oldest first; the last one is the asked month. */
     val history: List<HistoryDto>,
     val entries: List<EntryDto> = emptyList(),
@@ -44,6 +46,9 @@ data class PersonFinanceDto(
 ) {
     val name: String get() = nickname?.takeIf { it.isNotBlank() } ?: username
     val month: HistoryDto get() = history.last()
+
+    /** In hand at the end of the month (or by now). Money put aside is saved but no longer in hand. */
+    val balance: Long? get() = opening?.let { it + month.income - month.expense - month.putAside }
 }
 
 /** The AI company tips come from and how many can still be asked for today. */
