@@ -824,7 +824,7 @@ the deployed system.
 - **Backend:** migration `20261223200000_loans`; `src/loans/plan.ts` (what is owed, the next EMI, the debt-free month), `src/loans/service.ts`,
   routes in docs/14 §17. The AI answer uses the same shape and companies as the saving tips.
 - **App:** `domain/finance/Loans.kt` (EMI days, rates), `data/finance/Loans*`, `ui/finance/Loan*`, `platform/reminder/EmiReminders.kt`. Opened
-  from Finance or a tapped reminder. Changes need a connection; reminders ring from the phone's copy, also offline.
+  from Finance (since v1036 the first card on its sheet; in v1035 it was below all entries and was not found) or a tapped reminder. Changes need a connection; reminders ring from the phone's copy, also offline.
 - **Checked:** `test/loan-plan.test.ts` (6), `test/loans.integration.test.ts` (7), the loan tables in `test/delete-user.integration.test.ts`;
   whole suite 220 tests, typecheck, lint and `deploy/postgres/verify-roles.sh` pass locally against PostgreSQL 16. App: `LoansTest` (5),
   `LoansViewModelTest` (4); all 215 unit tests, `assembleDebug` and `lintDebug` pass locally.
