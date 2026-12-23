@@ -417,11 +417,11 @@ All rows go with the user (`ON DELETE CASCADE`); those set for someone else also
 
 The finance rows go with the user (`ON DELETE CASCADE`). All four tables are in the database backups.
 
-## Loans and EMIs (D-42, 2026-12-23, migration `20261223200000_loans`)
+## Loans and EMIs (D-42, 2026-12-23, migrations `20261223200000_loans`, `20261223220000_loans_auto`)
 
 | Table | Holds | Notes |
 |---|---|---|
-| `loans` | `id` (made by the phone), `user_id`, `name` (≤ 40), `kind`, `emi` (paise), `rate` (hundredths of a percent, or null), `paid`, `balance` (paise; 0 = finished), `next_due`, `due_day` (31 = last day of the month) | Seen by the user alone, never logged. The tenure is `paid` and the EMIs the balance still needs |
+| `loans` | `id` (made by the phone), `user_id`, `name` (≤ 40), `kind`, `emi` (paise), `rate` (hundredths of a percent, or null), `paid`, `balance` (paise; 0 = finished), `next_due`, `due_day` (31 = last day of the month), `auto_from` (EMIs due from this day on are added by themselves; null = off) | Seen by the user alone, never logged. The tenure is `paid` and the EMIs the balance still needs |
 | `loan_payments` | `id` (also of the Finance entry made with it), `loan_id`, `kind` `emi` \| `extra`, `due`, `day`, `amount`, `principal` | `principal` is what it took off the balance, to undo it |
 | `loan_plans` | `user_id` (PK), `income`, `extra`, `advice` (JSONB), `advice_at`, `asked_day`, `asked` | What the plan is made from and the last AI answer |
 

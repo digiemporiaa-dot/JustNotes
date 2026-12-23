@@ -544,17 +544,20 @@ The user's own loans; nobody else can read or change them (`404`). Amounts are w
 once. Writes answer `204`.
 
 - `GET /loans` → `{ ai: { company, left } | null, loans: [{ id, name, kind, emi, rate, tenure, paid, left, balance, nextAmount, nextDue,
-  dueDay, payments: [{ id, kind, due, day, amount }] }], income, financeIncome, expenses, emis, extra, pace, faster, first, advice }`.
+  dueDay, auto, payments: [{ id, kind, due, day, amount }] }], income, financeIncome, expenses, emis, extra, pace, faster, first, advice }`.
   `nextAmount` and `nextDue` are null once a loan is finished; `payments` are the last 24, newest first. `financeIncome` and `expenses`
   are the average of the last three full months of Finance (this month if there are none), without loan entries. `pace` (EMIs only) and
   `faster` (with `extra`, and finished EMIs moved on) are `{ months, freeBy: "YYYY-MM", interest } | null`; `first` is the loan extra
   money goes to first. `advice` has the shape of `tips` in §16.
-- `PUT /loans/{id}` `{ name: 1–40, kind, emi: 100–2000000000, rate, tenure: 1–480, paid: < tenure, nextDue }` adds or changes (at most 30,
+- `PUT /loans/{id}` `{ name: 1–40, kind, emi: 100–2000000000, rate, tenure: 1–480, paid: < tenure, nextDue, auto? }` adds or changes (at most 30,
   else `409`); unchanged numbers keep the exact balance. `nextDue` from 400 days back to 800 ahead. Kinds: `home car bike personal
   education gold card gadget family other`. `DELETE` removes the loan and its payments, not the Finance entries made with them.
 - `POST /loans/{id}/payments` `{ id, kind: "emi", due, day, finance }` or `{ id, kind: "extra", amount, day, finance }`. `due` is the EMI
   being paid; `409` when it is no longer the next one. `finance: true` adds an expense `loan` under the same id, with the note "EMI" or
   "Extra payment". `DELETE /loans/{id}/payments/{paymentId}` takes back the last payment (else `409`) and its Finance entry.
+- `auto` (on for a new loan when left out, otherwise kept): from 04:00 UTC of its due day the server marks the EMI as paid, with that day,
+  and adds the expense; checked every 10 minutes, missed days are caught up. Not for EMIs due before the loan or its date was saved, nor for
+  one that was taken back; those wait for `POST …/payments`.
 - `PUT /loan-plan` `{ income: paise | null, extra: paise }`.
 - `POST /loan-plan/advice`: sends the loans with their names, the income, monthly expense totals by category and the two calculations to the
   AI company in use and keeps the answer. `409` without an open loan, `429` after 5 a day, `503 AI_UNAVAILABLE` as in §16.

@@ -29,7 +29,8 @@ Versions of the Android app (`versionName`) and the backend (`package.json`). Th
 ### Loans and EMIs
 - **Debt free by when:** add your loans with EMI, date and tenure and see the month you will be debt free, and how much sooner with a
   little extra. Only you see it.
-- **EMI reminders** the day before and on the day. "Mark EMI paid" can add it to your Finance expenses.
+- **EMI reminders** the day before and on the day. On its day the EMI goes into that month's Finance expenses
+  by itself.
 - **AI plan:** tap for steps to finish your loans sooner, made from your own income, expenses and EMIs.
 
 ### Finance

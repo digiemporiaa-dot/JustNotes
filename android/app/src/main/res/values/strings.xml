@@ -799,6 +799,10 @@
     <string name="loans_tenure">Tenure (months)</string>
     <string name="loans_paid">EMIs already paid</string>
     <string name="loans_next">Next EMI: %1$s</string>
+    <string name="loans_next_choose">Choose the next EMI date</string>
+    <string name="loans_auto">Add each EMI to expenses</string>
+    <string name="loans_auto_hint">On its day, in that month\'s Finance. People you are connected with see the amount there, not which loan it is.</string>
+    <string name="loans_auto_line">Added to that month\'s expenses by itself</string>
     <string name="loans_rate">Interest a year, in % (optional)</string>
     <string name="loans_rate_hint">It is on your loan statement. With it, what is left and the interest you can save are worked out much better.</string>
     <string name="loans_paid_too_many">Fewer EMIs must be paid than the tenure has.</string>

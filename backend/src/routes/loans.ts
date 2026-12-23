@@ -12,7 +12,7 @@ const text = { type: "string" } as const;
 const object = <P extends Record<string, unknown>>(properties: P) => ({ type: "object", additionalProperties: false, required: Object.keys(properties), properties }) as const;
 const orNull = (schema: Record<string, unknown>) => ({ anyOf: [schema, { type: "null" }] });
 
-const loan = object({
+const loanFields = {
   name: { type: "string", minLength: 1, maxLength: LOAN_NAME_MAX },
   kind: { type: "string", enum: LOAN_KINDS },
   emi: { type: "integer", minimum: 100, maximum: AMOUNT_MAX },
@@ -20,7 +20,8 @@ const loan = object({
   tenure: { type: "integer", minimum: 1, maximum: TENURE_MAX },
   paid: { type: "integer", minimum: 0, maximum: TENURE_MAX },
   nextDue: day,
-});
+} as const;
+const loan = { ...object(loanFields), properties: { ...loanFields, auto: { type: "boolean" } } };
 const payment = { type: "object", additionalProperties: false, required: ["id", "kind", "day", "finance"], properties: { id, kind: { type: "string", enum: ["emi", "extra"] }, due: day, amount, day, finance: { type: "boolean" } } } as const;
 const payoff = orNull(object({ months: integer, freeBy: text, interest: integer }));
 
@@ -41,6 +42,7 @@ const response = object({
       nextAmount: { type: ["integer", "null"] },
       nextDue: { type: ["string", "null"] },
       dueDay: integer,
+      auto: { type: "boolean" },
       payments: { type: "array", items: object({ id: text, kind: text, due: { type: ["string", "null"] }, day: text, amount: integer }) },
     }),
   },

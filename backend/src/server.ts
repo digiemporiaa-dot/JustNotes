@@ -86,7 +86,8 @@ async function main() {
   let logAi: (extra: Record<string, unknown>) => void = () => {};
   const ai = new AiService(database.prisma, requireAdminKey(config), undefined, (extra) => logAi(extra));
   const finance = new FinanceService(database.prisma, ai, hub);
-  const app = buildApp({ config, database, auth, connections, calls, chat, media, push, realtime: { hub }, settings, location, snaps, notes: new NoteService(database.prisma, hub), wellness: new WellnessService(database.prisma, hub, undefined, push), finance, loans: new LoanService(database.prisma, ai, finance), profile: new ProfileService(database.prisma, chat), games, treats, ...(updates ? { updates } : {}) });
+  const loans = new LoanService(database.prisma, ai, finance);
+  const app = buildApp({ config, database, auth, connections, calls, chat, media, push, realtime: { hub }, settings, location, snaps, notes: new NoteService(database.prisma, hub), wellness: new WellnessService(database.prisma, hub, undefined, push), finance, loans, profile: new ProfileService(database.prisma, chat), games, treats, ...(updates ? { updates } : {}) });
   logAi = (extra) => app.log.warn(extra, "ai request failed");
   logPush = (msg, extra) => app.log.warn(extra ?? {}, msg);
   // The database is owned (and closed) by the public app; the admin app shares it.
@@ -116,6 +117,11 @@ async function main() {
     snaps.sweep().catch((err: unknown) => app.log.warn({ err }, "snap sweep failed"));
   }, 10 * 60_000);
   snapSweep.unref();
+  // EMIs whose day has come go into the month's expenses (D-42): checked every 10 minutes.
+  const loanSweep = setInterval(() => {
+    loans.settle().catch((err: unknown) => app.log.warn({ err }, "loan sweep failed"));
+  }, 10 * 60_000);
+  loanSweep.unref();
 
   let shuttingDown = false;
   const shutdown = (signal: string) => {
@@ -124,6 +130,7 @@ async function main() {
     clearInterval(housekeeping);
     clearInterval(callSweep);
     clearInterval(chatSweep);
+    clearInterval(loanSweep);
     app.log.info({ signal }, "shutting down");
     const force = setTimeout(() => {
       app.log.error("shutdown timed out, forcing exit");
@@ -160,6 +167,7 @@ async function main() {
     await chat.sweep().catch((err: unknown) => app.log.warn({ err }, "startup chat sweep failed"));
     await calls.sweep().catch((err: unknown) => app.log.warn({ err }, "startup call sweep failed"));
     await retention.purge().catch((err: unknown) => app.log.warn({ err }, "startup retention purge failed"));
+    await loans.settle().catch((err: unknown) => app.log.warn({ err }, "startup loan sweep failed"));
   }
   if (!media) app.log.warn("LiveKit not configured: calling returns 503 MEDIA_UNAVAILABLE");
   if (!push.enabled) app.log.warn("FCM not configured: incoming calls ring only while the app is open");

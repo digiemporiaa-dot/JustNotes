@@ -57,7 +57,9 @@ internal fun LoanSheet(loan: LoanDto?, saving: Boolean, problem: @Composable () 
     var tenure by remember { mutableStateOf(loan?.tenure?.toString().orEmpty()) }
     var paid by remember { mutableStateOf(loan?.paid?.toString().orEmpty()) }
     var rate by remember { mutableStateOf(loan?.rate?.let { Rate.text(it) }.orEmpty()) }
-    var next by remember { mutableStateOf(loan?.nextDue?.let(LocalDate::parse) ?: LocalDate.now()) }
+    // Chosen by the user, not today by default: the EMI is added to the expenses on this day.
+    var next by remember { mutableStateOf(loan?.nextDue?.let(LocalDate::parse)) }
+    var auto by remember { mutableStateOf(loan == null || loan.auto == true) }
     var picking by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     val finished = loan != null && loan.left == 0
@@ -86,7 +88,8 @@ internal fun LoanSheet(loan: LoanDto?, saving: Boolean, problem: @Composable () 
                 CountField(paid, stringResource(R.string.loans_paid), wrong = tooMany, Modifier.weight(1f)) { paid = it }
             }
             if (tooMany) Text(stringResource(R.string.loans_paid_too_many), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            OutlinedButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.loans_next, dayText(next))) }
+            OutlinedButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth()) { Text(next?.let { stringResource(R.string.loans_next, dayText(it)) } ?: stringResource(R.string.loans_next_choose)) }
+            if (loan == null || loan.auto != null) SwitchRow(auto, stringResource(R.string.loans_auto), stringResource(R.string.loans_auto_hint)) { auto = it }
             val percent = Rate.parse(rate)
             val rateWrong = rate.isNotEmpty() && percent == null
             OutlinedTextField(
@@ -102,10 +105,10 @@ internal fun LoanSheet(loan: LoanDto?, saving: Boolean, problem: @Composable () 
             )
             problem()
             val amount = Money.parse(emi)?.takeIf { it >= EMI_MIN }
-            val ready = name.isNotBlank() && amount != null && months in 1..TENURE_MAX && already != null && !tooMany && !rateWrong
+            val ready = name.isNotBlank() && amount != null && months in 1..TENURE_MAX && already != null && !tooMany && !rateWrong && next != null
             PrimaryButton(
                 stringResource(R.string.wellness_save),
-                onClick = { if (ready) onSave(LoanBody(name.trim(), kind, amount!!, percent, months!!, already!!, next.toString())) },
+                onClick = { if (ready) onSave(LoanBody(name.trim(), kind, amount!!, percent, months!!, already!!, next.toString(), auto.takeIf { it != (loan?.auto ?: true) })) },
                 enabled = ready,
                 loading = saving,
             )
@@ -125,7 +128,7 @@ internal fun LoanSheet(loan: LoanDto?, saving: Boolean, problem: @Composable () 
     }
     if (picking) {
         // As far as the server takes: an EMI missed long ago, or a loan that starts later.
-        DayDialog(next, LocalDate.now().minusDays(399), LocalDate.now().plusDays(799), onPicked = {
+        DayDialog(next ?: LocalDate.now(), LocalDate.now().minusDays(399), LocalDate.now().plusDays(799), onPicked = {
             next = it
             picking = false
         }, onDismiss = { picking = false })
@@ -159,6 +162,17 @@ private fun CountField(typed: String, label: String, wrong: Boolean, modifier: M
     )
 }
 
+@Composable
+private fun SwitchRow(on: Boolean, title: String, hint: String, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = onChange), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = Spacing.md)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = on, onCheckedChange = null)
+    }
+}
+
 /** Marks the next EMI as paid, or notes an [extra] payment. */
 @Composable
 internal fun PaySheet(id: String, loan: LoanDto, extra: Boolean, saving: Boolean, problem: @Composable () -> Unit, onPay: (PaymentBody) -> Unit, onDismiss: () -> Unit) {
@@ -176,13 +190,7 @@ internal fun PaySheet(id: String, loan: LoanDto, extra: Boolean, saving: Boolean
             BalanceLine(loan.name, Money.text(loan.nextAmount ?: loan.emi), strong = true)
         }
         OutlinedButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.loans_paid_on, dayText(day))) }
-        Row(Modifier.fillMaxWidth().toggleable(finance, role = Role.Switch) { finance = it }, verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(end = Spacing.md)) {
-                Text(stringResource(R.string.loans_note_finance), style = MaterialTheme.typography.titleMedium)
-                Text(stringResource(R.string.loans_note_finance_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Switch(checked = finance, onCheckedChange = null)
-        }
+        SwitchRow(finance, stringResource(R.string.loans_note_finance), stringResource(R.string.loans_note_finance_hint)) { finance = it }
         problem()
         val amount = if (extra) Money.parse(typed) else null
         PrimaryButton(
