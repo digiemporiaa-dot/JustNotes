@@ -89,7 +89,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.platform.LocalContext
 import app.vaultchat.R
+import app.vaultchat.VaultChatApplication
+import app.vaultchat.ui.about.UpdateBanner
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.focus.focusRequester
@@ -135,8 +138,12 @@ fun NotesScreen(
     cards: @Composable (Modifier) -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val updater = (context.applicationContext as VaultChatApplication).container.appUpdater
     LifecycleResumeEffect(Unit) {
         viewModel.refresh()
+        // Also on return from Android's "install unknown apps" setting.
+        updater.check()
         onPauseOrDispose { }
     }
     LaunchedEffect(state.signedOut) { if (state.signedOut) onSessionEnded() }
@@ -178,6 +185,8 @@ fun NotesScreen(
                     )
                 }
             }
+            // A new version, also for someone who never opens the chats (owner 2026-12-23).
+            UpdateBanner(updater, modifier = Modifier.padding(start = Spacing.screen, end = Spacing.screen, bottom = Spacing.md))
             cards(Modifier.padding(start = Spacing.screen, end = Spacing.screen, bottom = Spacing.md))
             if (state.notes.isNotEmpty()) {
                 SearchField(query, onChange = { query = it }, modifier = Modifier.padding(horizontal = Spacing.screen))

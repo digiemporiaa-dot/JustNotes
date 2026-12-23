@@ -13,6 +13,7 @@ Versions of the Android app (`versionName`) and the backend (`package.json`). Th
   360p at 30 fps and comes back up when the network is good again.
 
 ### Updates
+- **On the notes screen too:** the Update banner now also shows where the app opens, not only above the chats.
 - **Clearer update errors:** a failed in-app update now says why (Samsung Auto Blocker, free space, download, …), and
   Retry always fetches the latest build.
 
