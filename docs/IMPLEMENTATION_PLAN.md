@@ -851,6 +851,18 @@ the deployed system.
   tenure and rate, so they differ a little from the lender's statement; without a rate the interest cannot be shown.
 - Status: **needs a backend redeploy (runs the migration), then a new APK.**
 
+## Local AI (owner 2026-12-23, D-43)
+
+- **Backend:** `local` in `src/ai/client.ts` (Ollama's [chat API](https://docs.ollama.com/api/chat) behind Open WebUI, checked 2026-12-23) and
+  `src/ai/service.ts`, migration `20261223235000_local_ai`, card on `/admin/ai`; `LOCAL_AI_URL`, set to `https://ai.fluteconsulatancy.com` in
+  `docker-compose.prod.yml`.
+- **App:** waits up to 5 minutes for an answer (was 2) and says so. Apps up to v1041 give up after about 2 minutes.
+- **Checked:** typecheck, lint and the tests without a database pass locally; the server answers at that address and refuses a missing or
+  wrong key with 401.
+- **Not checked:** the migration and the new test in `test/finance.integration.test.ts` (need PostgreSQL: CI), a real answer (needs the
+  key: "Test" in the Admin Console), its speed and Hinglish, the app build, and calls while it answers.
+- Status: **needs a backend redeploy (runs the migration), its key saved in the Admin Console, and a new APK for the longer wait.**
+
 ## Next task
 
 1. **Owner: first two-phone test** following `docs/PHONE_TEST_GUIDE.md` (no Firebase needed for it);

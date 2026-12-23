@@ -93,8 +93,8 @@ class AppContainer(context: Context) {
     val notesApi = NotesApi(httpJson, caller)
     val profileApi = ProfileApi(httpJson, caller)
 
-    /** Monthly finance (D-39). An AI answer can take the server up to two minutes. */
-    private val slowJson = HttpJson(BuildConfig.API_BASE_URL, http.newBuilder().readTimeout(130, java.util.concurrent.TimeUnit.SECONDS).callTimeout(140, java.util.concurrent.TimeUnit.SECONDS).build())
+    /** Monthly finance (D-39). An AI answer can take the server up to five minutes (the local AI, D-43). */
+    private val slowJson = HttpJson(BuildConfig.API_BASE_URL, http.newBuilder().readTimeout(300, java.util.concurrent.TimeUnit.SECONDS).callTimeout(310, java.util.concurrent.TimeUnit.SECONDS).build())
     val financeApi = app.vaultchat.data.finance.FinanceApi(httpJson, slowJson, caller)
 
     /** Loans and EMIs (D-42), and the reminders of them. */

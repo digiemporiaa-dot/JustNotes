@@ -24,6 +24,10 @@ Versions of the Android app (`versionName`) and the backend (`package.json`). Th
 - The people you are connected with can see your day, and you theirs.
 - **For someone else:** set water or medicine reminders for a person you are connected with. They are said aloud on their phone, and only the two of you see them.
 
+### AI
+- **Local AI:** the administrator can choose the app's own AI server for saving tips and the loan plan; the entries then go to no
+  company. The app now waits up to 5 minutes for an answer.
+
 ### Alarm clock
 - **Clock alarms:** wake up to birds, bells and a 3D sunrise. Shake the phone or solve three sums to raise the sun; only then does
   the alarm stop. The people you are connected with can see your alarms.
