@@ -1,11 +1,19 @@
 package app.vaultchat.ui
 
 import app.vaultchat.data.finance.AiDto
+import app.vaultchat.data.finance.EmiStore
 import app.vaultchat.data.finance.EntryDto
 import app.vaultchat.data.finance.FinanceRemote
 import app.vaultchat.data.finance.HistoryDto
+import app.vaultchat.data.finance.LoanBody
+import app.vaultchat.data.finance.LoanDto
+import app.vaultchat.data.finance.LoansDto
+import app.vaultchat.data.finance.LoansRemote
+import app.vaultchat.data.finance.LoansRepository
 import app.vaultchat.data.finance.MonthDto
+import app.vaultchat.data.finance.PaymentBody
 import app.vaultchat.data.finance.PersonFinanceDto
+import app.vaultchat.data.finance.SavedEmis
 import app.vaultchat.data.network.ApiResult
 import app.vaultchat.ui.finance.FinanceProblem
 import app.vaultchat.ui.finance.FinanceViewModel
@@ -49,6 +57,23 @@ class FinanceViewModelTest {
         override suspend fun askTips(month: String): ApiResult<Unit> = fail ?: ApiResult.Ok(Unit)
     }
 
+    private class FakeLoans : LoansRemote {
+        var answer: ApiResult<LoansDto> = ApiResult.Ok(LoansDto(loans = listOf(LoanDto("a", "Bike", "bike", 5_000_00, null, 24, 4, 20, 100_000_00, 5_000_00, "2026-12-28", 28)), financeIncome = 40_000_00, expenses = 9_000_00))
+        override suspend fun load(): ApiResult<LoansDto> = answer
+        override suspend fun save(id: String, loan: LoanBody): ApiResult<Unit> = ApiResult.NetworkError
+        override suspend fun remove(id: String): ApiResult<Unit> = ApiResult.NetworkError
+        override suspend fun pay(id: String, payment: PaymentBody): ApiResult<Unit> = ApiResult.NetworkError
+        override suspend fun undo(id: String, paymentId: String): ApiResult<Unit> = ApiResult.NetworkError
+        override suspend fun setPlan(income: Long?, extra: Long): ApiResult<Unit> = ApiResult.NetworkError
+        override suspend fun askAdvice(): ApiResult<Unit> = ApiResult.NetworkError
+    }
+
+    private class NoStore : EmiStore {
+        override fun load(): SavedEmis? = null
+        override fun save(value: SavedEmis?) = Unit
+    }
+
+    private val loans = FakeLoans()
     private val server = FakeServer()
     private val changes = MutableSharedFlow<Unit>()
 
@@ -58,7 +83,7 @@ class FinanceViewModelTest {
     @After
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun model() = FinanceViewModel(server, changes) { december }.also { it.refresh() }
+    private fun model() = FinanceViewModel(server, changes, LoansRepository(loans, NoStore()) { "me" }) { december }.also { it.refresh() }
 
     @Test
     fun `an entry is saved, counted once and removed again`() = runTest(dispatcher) {
@@ -85,6 +110,29 @@ class FinanceViewModelTest {
         assertEquals(23_654_50L, p.month.saved)
         assertEquals(-3_345_50L, p.copy(opening = -17_000_00).balance)
         assertNull("a server that does not send it yet", p.copy(opening = null).balance)
+    }
+
+    @Test
+    fun `what is expected adds the EMIs to come, for the user alone`() = runTest(dispatcher) {
+        val read = loans.answer
+        loans.answer = ApiResult.NetworkError
+        val offline = model()
+        advanceUntilIdle()
+        assertNull(offline.state.value.expected())
+        assertTrue(offline.state.value.loansFailed)
+        assertEquals("the month is shown all the same", "me", offline.state.value.shown!!.username)
+        loans.answer = read
+        server.entries["f"] = EntryDto("f", "2026-12-20", "expense", 450_00, "food")
+        val m = model()
+        advanceUntilIdle()
+        val (now, next) = m.state.value.expected()!!
+        assertEquals(5_450_00L, now.total)
+        assertEquals(-5_450_00L, now.left)
+        assertEquals(december.plusMonths(1), next.month)
+        assertEquals(14_000_00L, next.total)
+        assertEquals(26_000_00L, next.left)
+        m.look(m.state.value.data!!.people[1])
+        assertNull(m.state.value.expected())
     }
 
     @Test

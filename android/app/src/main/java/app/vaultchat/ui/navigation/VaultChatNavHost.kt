@@ -532,7 +532,7 @@ fun VaultChatNavHost(container: AppContainer) {
         composable<FinanceRoute> {
             val viewModel: FinanceViewModel = viewModel(
                 factory = viewModelFactory {
-                    initializer { FinanceViewModel(container.financeApi, container.realtime.signals.filter { it is RealtimeSignal.FinanceChanged }.map { }) }
+                    initializer { FinanceViewModel(container.financeApi, container.realtime.signals.filter { it is RealtimeSignal.FinanceChanged }.map { }, container.loans) }
                 },
             )
             FinanceScreen(

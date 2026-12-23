@@ -720,6 +720,17 @@
     <string name="finance_shared">People you are connected with can see all of this, and you theirs. Only you can change yours.</string>
     <string name="finance_not_read">This could not be read. The server may need its update first.</string>
     <string name="finance_refused">That could not be saved. Check it and try again.</string>
+    <string name="finance_tab_month">This month</string>
+    <string name="finance_tab_expected">Expected</string>
+    <string name="finance_expected_emis_now">EMI still to pay</string>
+    <string name="finance_expected_emis">EMI to pay</string>
+    <string name="finance_expected_total">Expected expenses</string>
+    <string name="finance_expected_spent">Spent so far</string>
+    <string name="finance_expected_usual">Usual expenses</string>
+    <string name="finance_expected_emi">%1$s EMI, %2$s</string>
+    <string name="finance_expected_no_emi_now">No EMI left this month.</string>
+    <string name="finance_expected_no_emi">No EMI in this month.</string>
+    <string name="finance_expected_note">Only you see this. It is an estimate: your EMIs, with what you spent so far or what you usually spend in a month.</string>
     <string name="finance_new">New entry</string>
     <string name="finance_edit">Change entry</string>
     <string name="finance_amount">Amount</string>

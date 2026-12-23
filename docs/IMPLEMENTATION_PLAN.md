@@ -835,6 +835,9 @@ the deployed system.
   **Needs a backend redeploy (runs the migration); no new APK.**
 - **Smaller loan cards (owner 2026-12-23):** name, what is left, EMI and its day in one row, progress and buttons in the next; what holds for every
   loan is said once under the list. App only: **needs a new APK; not yet built or seen on a phone.**
+- **Expected expenses (owner 2026-12-23: "ek or tab add kro jo expected expense dikhayega"):** a tab on the user's own current month in Finance:
+  this month (spent so far and EMIs to come) and the next one (usual expenses and its EMIs), with what is left. `domain/finance/Expected.kt`,
+  `ui/finance/ExpectedCards.kt`; worked out on the phone, never shown to connected people (D-42). App only: **needs a new APK.**
 - **Not checked:** the screens and the 9:00 reminder on a phone, and a real answer from an AI company. Balances are worked out from the EMI,
   tenure and rate, so they differ a little from the lender's statement; without a rate the interest cannot be shown.
 - Status: **needs a backend redeploy (runs the migration), then a new APK.**
