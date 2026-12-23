@@ -9,6 +9,7 @@ import { LiveKitGateway, type MediaGateway, type MediaWebhookEvent } from "../sr
 import { CallService } from "../src/calls/service.js";
 import { ConnectionService } from "../src/connections/service.js";
 import { PrismaDatabase } from "../src/db/database.js";
+import type { PushService } from "../src/push/service.js";
 import { resetDatabase, TEST_DB_URL, testConfig } from "./helpers.js";
 
 const KEY = "devkey";
@@ -27,6 +28,13 @@ class RecordingGateway implements MediaGateway {
   }
   async deleteRoom(name: string) {
     this.deleted.push(name);
+  }
+  /** What LiveKit reports: room name → people in it. Throws while [roomsDown]. */
+  rooms = new Map<string, number>();
+  roomsDown = false;
+  async liveRooms() {
+    if (this.roomsDown) throw new Error("livekit down");
+    return new Map(this.rooms);
   }
   joinToken(identity: string, displayName: string, room: string, listenOnly?: boolean) {
     return this.real.joinToken(identity, displayName, room, listenOnly);
@@ -336,6 +344,150 @@ describe.skipIf(!TEST_DB_URL)("calls (PostgreSQL)", () => {
 
     expect((await post({ event: "room_finished", room: { name: room } })).statusCode).toBe(200);
     expect((await call(alice.token, "GET", `/calls/${s.callId}`)).json()).toMatchObject({ status: "ended", endReason: "room_finished" });
+  });
+
+  it("ends an active call whose LiveKit room is gone (LiveKit restarted), but never while LiveKit is unreachable", async () => {
+    const { alice, bob, connectionId } = await connectedPair();
+    const s = (await call(alice.token, "POST", "/calls", { connectionId, kind: "voice" })).json();
+    await call(bob.token, "POST", `/calls/${s.callId}/accept`);
+    await database.prisma.call.update({ where: { id: s.callId }, data: { status: "active", activeAt: new Date() } });
+    const room = media.created[0]!;
+    // Read with the real clock: the moved clock would expire the access token.
+    const status = async () => {
+      const at = clockMs;
+      clockMs = null;
+      const body = (await call(alice.token, "GET", `/calls/${s.callId}`)).json();
+      clockMs = at;
+      return body;
+    };
+    const t0 = Date.now();
+
+    // Both people in the room: left alone however long it lasts.
+    media.rooms.set(room, 2);
+    clockMs = t0;
+    expect(await calls.endOrphaned()).toBe(0);
+    clockMs = t0 + 10 * 60_000;
+    expect(await calls.endOrphaned()).toBe(0);
+    expect((await status()).status).toBe("active");
+
+    // LiveKit unreachable: never ends the call, whatever the time.
+    media.rooms.clear();
+    media.roomsDown = true;
+    clockMs = t0 + 20 * 60_000;
+    expect(await calls.endOrphaned()).toBe(0);
+    clockMs = t0 + 30 * 60_000;
+    expect(await calls.endOrphaned()).toBe(0);
+    expect((await status()).status).toBe("active");
+
+    // Room gone: first seen, then ended once the grace period has passed; the room is closed.
+    media.roomsDown = false;
+    clockMs = t0 + 40 * 60_000;
+    expect(await calls.endOrphaned()).toBe(0);
+    clockMs = t0 + 40 * 60_000 + 30_000;
+    expect(await calls.endOrphaned()).toBe(0);
+    expect((await status()).status).toBe("active");
+    clockMs = t0 + 41 * 60_000;
+    expect(await calls.endOrphaned()).toBe(1);
+    expect(await status()).toMatchObject({ status: "ended", endReason: "room_gone" });
+    expect(media.deleted).toContain(room);
+
+    // A new call can start afterwards.
+    clockMs = null;
+    expect((await call(alice.token, "POST", "/calls", { connectionId, kind: "voice" })).statusCode).toBe(201);
+  });
+
+  it("does not end an active call whose room only emptied briefly (a phone reconnecting)", async () => {
+    const { alice, bob, connectionId } = await connectedPair();
+    const s = (await call(alice.token, "POST", "/calls", { connectionId, kind: "video" })).json();
+    await call(bob.token, "POST", `/calls/${s.callId}/accept`);
+    await database.prisma.call.update({ where: { id: s.callId }, data: { status: "active", activeAt: new Date() } });
+    const room = media.created[0]!;
+    const t0 = Date.now();
+    media.rooms.set(room, 0);
+    clockMs = t0;
+    await calls.endOrphaned();
+    media.rooms.set(room, 1);
+    clockMs = t0 + 30_000;
+    await calls.endOrphaned();
+    media.rooms.set(room, 0);
+    clockMs = t0 + 70_000;
+    expect(await calls.endOrphaned()).toBe(0);
+    clockMs = null;
+    expect((await call(alice.token, "GET", `/calls/${s.callId}`)).json().status).toBe("active");
+  });
+
+  it("stops the other phone ringing and leaves a missed call when the caller is gone before an answer", async () => {
+    const { alice, bob, connectionId } = await connectedPair();
+    const pushes: string[] = [];
+    const missed: string[] = [];
+    const push = { notifyUser: async (userId: string, p: { t: string }) => void pushes.push(`${userId === bob.id ? "bob" : "other"}:${p.t}`) } as unknown as PushService;
+    const service = new CallService(database.prisma, media, 45, now, push);
+    service.onMissed = (c) => missed.push(c.kind);
+    const settle = () => new Promise((r) => setTimeout(r, 30));
+    const room = () => media.created.at(-1)!;
+
+    // The caller's phone died: LiveKit closes the empty room, nobody hung up.
+    const died = await service.start(alice.id, connectionId, "video");
+    await service.handleWebhook({ event: "room_finished", roomName: room() });
+    await settle();
+    expect((await service.get(alice.id, died.callId)).status).toBe("missed");
+    expect([pushes.splice(0), missed.splice(0)]).toEqual([["bob:call", "bob:call_end"], ["video"]]);
+    // LiveKit says so once more: nothing is repeated.
+    await service.handleWebhook({ event: "room_finished", roomName: room() });
+    await settle();
+    expect([pushes, missed]).toEqual([[], []]);
+
+    // Hung up with "end" while it still rang (the app had just reconnected and no longer knew).
+    const ended = await service.start(alice.id, connectionId, "voice");
+    await service.end(alice.id, ended.callId, "hangup");
+    await settle();
+    expect((await service.get(bob.id, ended.callId)).status).toBe("cancelled");
+    expect([pushes.splice(0), missed.splice(0)]).toEqual([["bob:call", "bob:call_end"], ["voice"]]);
+
+    // Answered first: an ordinary end, no missed call, nothing to stop.
+    const answered = await service.start(alice.id, connectionId, "video");
+    await service.accept(bob.id, answered.callId);
+    await service.handleWebhook({ event: "room_finished", roomName: room() });
+    await settle();
+    expect((await service.get(alice.id, answered.callId)).status).toBe("ended");
+    expect([pushes, missed]).toEqual([["bob:call"], []]);
+  });
+
+  it("an accept and a hang-up at the same moment never leave an answered call as cancelled with a missed call", async () => {
+    const { alice, bob, connectionId } = await connectedPair();
+    for (let i = 0; i < 8; i++) {
+      const missed: string[] = [];
+      const service = new CallService(database.prisma, media, 45, now);
+      service.onMissed = (c) => missed.push(c.kind);
+      const c = await service.start(alice.id, connectionId, "voice");
+      const accepted = await Promise.all([service.accept(bob.id, c.callId).then(() => true, () => false), service.end(alice.id, c.callId, "hangup")]).then((r) => r[0]);
+      const { status } = await service.get(alice.id, c.callId);
+      expect({ accepted, status, missed: missed.length }).toEqual({ accepted, status: accepted ? "ended" : "cancelled", missed: accepted ? 0 : 1 });
+    }
+  });
+
+  it("a lost joined webhook does not end a call both people are in", async () => {
+    const { alice, bob, connectionId } = await connectedPair();
+    const c = await calls.start(alice.id, connectionId, "video");
+    await calls.accept(bob.id, c.callId);
+    media.rooms.set(media.created.at(-1)!, 2);
+    clockMs = Date.now() + 31_000;
+    await calls.sweep();
+    expect((await calls.get(alice.id, c.callId)).status).toBe("active");
+    clockMs = null;
+    await calls.end(alice.id, c.callId, "hangup");
+
+    // Only one of them came, or LiveKit cannot say: it fails as before.
+    for (const down of [false, true]) {
+      const d = await calls.start(alice.id, connectionId, "video");
+      await calls.accept(bob.id, d.callId);
+      media.rooms.set(media.created.at(-1)!, 1);
+      media.roomsDown = down;
+      clockMs = Date.now() + 31_000;
+      await calls.sweep();
+      expect((await calls.get(alice.id, d.callId)).status).toBe("failed");
+      clockMs = null;
+    }
   });
 
   it("hangs up idempotently and issues fresh tokens only for live calls", async () => {

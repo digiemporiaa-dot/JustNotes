@@ -63,9 +63,10 @@ class CallSession(
         if (disposed) return
         disposed = true
         controller.dispose()
-        // A moment for the hang-up request to reach the server, then everything of this call stops.
+        // Time for the hang-up to reach the server, also over a weak network (CallController tries again), then everything
+        // of this call stops. The microphone, the camera and the connection were closed above.
         scope.launch {
-            delay(5_000)
+            delay(60_000)
             scope.cancel()
         }
     }

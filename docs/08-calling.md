@@ -177,6 +177,9 @@ Every end path runs the same cleanup on the device:
 | Remote ended | Client receives `call.ended` (WS) and/or LiveKit disconnect |
 | Ring timeout | Job sets `missed`, deletes room, notifies both, posts "Missed call" notification to callee |
 | Both dropped (crash/network) | LiveKit `departureTimeout` → `room_finished` webhook → `ended (room_finished)` |
+| Caller gone while it rings (crash/network) | `room_finished` → `missed`; the other phone gets the `call_end` push and the chat its "Missed call" line (2026-12-23) |
+| LiveKit restarted mid-call, or its webhook lost | Every 30 s the server asks LiveKit for its rooms; an active call whose room is gone or empty for 60 s → `ended (room_gone)`. An accepted call with two people in its room becomes active also without the `participant_joined` webhook. Nothing is ended while LiveKit cannot be reached |
+| End, Cancel or Decline on a bad network | Microphone, camera and connection close at once; the server is told afterwards, up to four times |
 | Network not recovered in 30 s | Client gives up, calls `/end` with reason `network_lost` (if reachable) |
 | Backend restart | On startup, calls in `ringing/accepted` older than their timeouts are closed; `active` calls are checked against LiveKit `ListRooms` |
 

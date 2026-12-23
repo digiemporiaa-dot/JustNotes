@@ -96,6 +96,19 @@ async function main() {
     deletion: new UserDeletion(database.prisma, { hub, snaps, games, media, push }) });
 
   const retention = new RetentionService(database.prisma);
+  /** Runs [task] unless its previous run is still going, so that with a slow database the runs never pile up. */
+  const oneAtATime = (name: string, task: () => Promise<unknown>) => {
+    let running = false;
+    return () => {
+      if (running) return;
+      running = true;
+      task()
+        .catch((err: unknown) => app.log.warn({ err }, `${name} failed`))
+        .finally(() => {
+          running = false;
+        });
+    };
+  };
   // Hourly housekeeping: spent QR tokens and records past their retention period (D-12).
   // Failures are logged and retried next hour.
   const housekeeping = setInterval(() => {
@@ -104,24 +117,19 @@ async function main() {
   }, 60 * 60 * 1000);
   housekeeping.unref();
   // Ring timeouts and stuck calls: checked every 5 seconds.
-  const callSweep = setInterval(() => {
-    calls.sweep().catch((err: unknown) => app.log.warn({ err }, "call sweep failed"));
-  }, 5_000);
+  const callSweep = setInterval(oneAtATime("call sweep", () => calls.sweep()), 5_000);
   callSweep.unref();
+  // Active calls whose LiveKit room is gone (LiveKit restarted mid-call): checked every 30 seconds.
+  const orphanSweep = setInterval(oneAtATime("call room check", () => calls.endOrphaned()), 30_000);
+  orphanSweep.unref();
   // Chat exits by lapsed presence lease and the 24 h backstop (D-02): checked every 15 seconds.
-  const chatSweep = setInterval(() => {
-    chat.sweep().catch((err: unknown) => app.log.warn({ err }, "chat sweep failed"));
-  }, 15_000);
+  const chatSweep = setInterval(oneAtATime("chat sweep", () => chat.sweep()), 15_000);
   chatSweep.unref();
   // Unopened snaps are deleted after 24 h (D-27): checked every 10 minutes.
-  const snapSweep = setInterval(() => {
-    snaps.sweep().catch((err: unknown) => app.log.warn({ err }, "snap sweep failed"));
-  }, 10 * 60_000);
+  const snapSweep = setInterval(oneAtATime("snap sweep", () => snaps.sweep()), 10 * 60_000);
   snapSweep.unref();
   // EMIs whose day has come go into the month's expenses (D-42): checked every 10 minutes.
-  const loanSweep = setInterval(() => {
-    loans.settle().catch((err: unknown) => app.log.warn({ err }, "loan sweep failed"));
-  }, 10 * 60_000);
+  const loanSweep = setInterval(oneAtATime("loan sweep", () => loans.settle()), 10 * 60_000);
   loanSweep.unref();
 
   let shuttingDown = false;
@@ -130,6 +138,8 @@ async function main() {
     shuttingDown = true;
     clearInterval(housekeeping);
     clearInterval(callSweep);
+    clearInterval(orphanSweep);
+    clearInterval(snapSweep);
     clearInterval(chatSweep);
     clearInterval(loanSweep);
     app.log.info({ signal }, "shutting down");

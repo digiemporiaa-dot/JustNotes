@@ -2,15 +2,19 @@ package app.vaultchat.domain.call
 
 import app.vaultchat.domain.realtime.RealtimeSignal
 import app.vaultchat.domain.realtime.RealtimeSignals
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -95,6 +99,10 @@ class CallController(
         fun clampZoom(zoom: Float): Float = if (zoom.isNaN()) 1f else zoom.coerceIn(1f, MAX_CAMERA_ZOOM)
         /** How often call statistics are sampled while media flows (docs/08 §11). */
         const val STATS_INTERVAL_MS = 2_000L
+        /** At most one automatic camera restart in this time, so a camera that cannot recover is not hammered. */
+        const val CAMERA_RESTART_COOLDOWN_MS = 10_000L
+        /** The waits before the server is told again that the call is over, when the network failed. */
+        val TELL_AGAIN_MS = listOf(1_000L, 3_000L, 8_000L)
     }
 
     private val _state = MutableStateFlow(CallState())
@@ -124,6 +132,9 @@ class CallController(
     private val stats = CallStatsAggregator()
     /** The last few samples, for the quality recommendation. */
     private val recent = ArrayDeque<StatsSample>()
+    private var lastCameraRestartMs: Long? = null
+    /** Automatic camera restarts in this call (sent with the diagnostics, so the Calls page shows them). */
+    private var cameraRestarts = 0
     private var startedAtMs: Long? = null
 
     /** Caller side: create the call, join the room while it rings. */
@@ -132,7 +143,13 @@ class CallController(
         scope.launch {
             when (val r = repo.start(connectionId, kind)) {
                 is CallResult.Ok -> {
-                    _state.update { it.copy(callId = r.value.callId, phase = CallPhase.RINGING_OUT) }
+                    // Hung up while the call was being created (there was no id to tell the server): cancel it now instead of
+                    // letting it ring the other phone and coming back to life here.
+                    val before = _state.getAndUpdate { if (it.phase == CallPhase.ENDED) it else it.copy(callId = r.value.callId, phase = CallPhase.RINGING_OUT) }
+                    if (before.phase == CallPhase.ENDED) {
+                        tellServer { cancelOrEnd(r.value.callId) }
+                        return@launch
+                    }
                     listenToMedia()
                     if (!joinMedia(r.value, kind)) return@launch
                     pollStatus()
@@ -145,7 +162,6 @@ class CallController(
                         CallFailure.SESSION_ENDED -> CallEndReason.SESSION_ENDED
                         else -> CallEndReason.FAILED
                     },
-                    notifyServer = false,
                 )
             }
         }
@@ -178,13 +194,17 @@ class CallController(
         scope.launch {
             when (val r = repo.accept(id)) {
                 is CallResult.Ok -> {
+                    // Hung up while accepting: nothing is joined, and the server hears it once more, as the accept may have won.
+                    if (_state.value.phase == CallPhase.ENDED) {
+                        tellServer { repo.end(id, "hangup") }
+                        return@launch
+                    }
                     listenToMedia()
                     if (!joinMedia(r.value, s.kind)) return@launch
                     startWatchdog(JOIN_GIVE_UP_MS) { !_state.value.remotePresent }
                 }
                 is CallResult.Failure -> finish(
                     if (r.reason == CallFailure.NOT_ACTIVE) CallEndReason.CANCELLED else CallEndReason.FAILED,
-                    notifyServer = false,
                 )
             }
         }
@@ -193,23 +213,39 @@ class CallController(
     fun decline() {
         val id = _state.value.callId ?: return
         if (_state.value.phase != CallPhase.RINGING_IN) return
-        scope.launch {
-            repo.decline(id)
-            finish(CallEndReason.DECLINED, notifyServer = false)
-        }
+        finish(CallEndReason.DECLINED) { repo.decline(id) }
     }
 
     fun hangup() {
         val s = _state.value
         if (s.phase == CallPhase.ENDED) return
         if (s.phase == CallPhase.RINGING_IN) return decline()
-        scope.launch {
-            val id = s.callId
-            if (id != null) {
-                if (s.phase == CallPhase.RINGING_OUT || s.phase == CallPhase.STARTING) repo.cancel(id) else repo.end(id, "hangup")
-            }
-            finish(if (s.phase == CallPhase.RINGING_OUT) CallEndReason.CANCELLED else CallEndReason.HANGUP, notifyServer = false)
+        val id = s.callId
+        // The microphone, the camera and the screen stop at once; the server is told afterwards. On a dead network the call
+        // used to go on for up to 30 s after End, until the request gave up.
+        if (id == null) {
+            finish(CallEndReason.HANGUP)
+        } else if (s.phase == CallPhase.RINGING_OUT) {
+            finish(CallEndReason.CANCELLED) { cancelOrEnd(id) }
+        } else {
+            finish(CallEndReason.HANGUP) { repo.end(id, "hangup") }
         }
+    }
+
+    /** Cancels a call that rings; one that was answered in the meantime is ended. */
+    private suspend fun cancelOrEnd(id: String): CallResult<Unit> {
+        val r = repo.cancel(id)
+        return if (r is CallResult.Failure && r.reason == CallFailure.NOT_ACTIVE) repo.end(id, "hangup") else r
+    }
+
+    /** Best effort, but not only once: until the server knows, the other phone rings on or both people count as busy. */
+    private suspend fun tellServer(send: suspend () -> CallResult<Unit>) {
+        for (wait in TELL_AGAIN_MS) {
+            val r = send()
+            if (r !is CallResult.Failure || r.reason != CallFailure.NETWORK) return
+            delay(wait)
+        }
+        send()
     }
 
     fun toggleMicrophone() {
@@ -241,6 +277,8 @@ class CallController(
                 try {
                     val fixed = wanted.capture
                     if (fixed != null) media.setVideoQuality(fixed, forced = true) else media.setVideoQuality(media.autoQuality, forced = false)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                     // The camera could not restart at that size; the call goes on as it was.
                 }
@@ -258,6 +296,8 @@ class CallController(
                 val s = _state.value
                 try {
                     if (microphone) media.setMicrophoneEnabled(s.micOn) else media.setCameraEnabled(s.cameraOn)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                     // Not connected yet, or the device refused: connect() applies the wish later.
                 }
@@ -279,6 +319,8 @@ class CallController(
         scope.launch {
             try {
                 media.requestPeerSwitchCamera()
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 // Nothing reaches the peer if the connection is down; the button simply does nothing.
             }
@@ -301,6 +343,8 @@ class CallController(
         scope.launch {
             try {
                 media.requestPeerCameraZoom(z)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 // Nothing reaches the peer if the connection is down; the choice simply does nothing.
             }
@@ -324,10 +368,18 @@ class CallController(
     private suspend fun joinMedia(join: JoinInfo, kind: CallKind): Boolean = try {
         join.maxQuality?.let(media::capQuality)
         media.connect(join.livekitUrl, join.livekitToken, video = kind == CallKind.VIDEO, micOn = _state.value.micOn, cameraOn = _state.value.cameraOn)
-        media.setSpeakerphone(_state.value.speakerOn)
-        true
+        // Hung up while it connected: nothing may stay open.
+        if (_state.value.phase == CallPhase.ENDED) {
+            media.disconnect()
+            false
+        } else {
+            media.setSpeakerphone(_state.value.speakerOn)
+            true
+        }
     } catch (_: Exception) {
-        finish(CallEndReason.FAILED, notifyServer = true, serverReason = "error")
+        // This call's own work was stopped; a cancellation from inside the media library is a failure like any other.
+        currentCoroutineContext().ensureActive()
+        finishAndEnd(CallEndReason.FAILED, "error")
         false
     }
 
@@ -343,7 +395,7 @@ class CallController(
                         collectStats()
                     }
                     MediaEvent.RemoteLeft -> {
-                        if (_state.value.phase == CallPhase.ACTIVE) finish(CallEndReason.REMOTE_HANGUP, notifyServer = true)
+                        if (_state.value.phase == CallPhase.ACTIVE) finishAndEnd(CallEndReason.REMOTE_HANGUP)
                     }
                     MediaEvent.Reconnecting -> {
                         _state.update { it.copy(phase = CallPhase.RECONNECTING, reconnects = it.reconnects + 1) }
@@ -360,7 +412,7 @@ class CallController(
                     }
                     is MediaEvent.PeerCameraZoom -> _state.update { it.copy(peerCameraZoom = clampZoom(e.zoom)) }
                     MediaEvent.Disconnected -> if (_state.value.phase != CallPhase.ENDED) {
-                        finish(CallEndReason.NETWORK_LOST, notifyServer = true, serverReason = "network_lost")
+                        finishAndEnd(CallEndReason.NETWORK_LOST, "network_lost")
                     }
                 }
             }
@@ -381,7 +433,7 @@ class CallController(
                 val id = _state.value.callId ?: continue
                 val r = repo.get(id)
                 if (r is CallResult.Failure && r.reason == CallFailure.SESSION_ENDED) {
-                    finish(CallEndReason.SESSION_ENDED, notifyServer = false)
+                    finish(CallEndReason.SESSION_ENDED)
                     return@launch
                 }
                 val info = (r as? CallResult.Ok)?.value ?: continue
@@ -393,13 +445,13 @@ class CallController(
                         startWatchdog(JOIN_GIVE_UP_MS) { !_state.value.remotePresent }
                     } else if (phase == CallPhase.RINGING_IN) {
                         // Answered on another device of this user: nothing left to do here.
-                        finish(CallEndReason.CANCELLED, notifyServer = false)
+                        finish(CallEndReason.CANCELLED)
                     }
-                    CallStatus.DECLINED -> finish(CallEndReason.DECLINED, notifyServer = false)
-                    CallStatus.MISSED -> finish(CallEndReason.NO_ANSWER, notifyServer = false)
-                    CallStatus.CANCELLED -> finish(CallEndReason.CANCELLED, notifyServer = false)
-                    CallStatus.ENDED -> finish(if (phase == CallPhase.RINGING_IN) CallEndReason.CANCELLED else CallEndReason.REMOTE_HANGUP, notifyServer = false)
-                    CallStatus.FAILED -> finish(CallEndReason.FAILED, notifyServer = false)
+                    CallStatus.DECLINED -> finish(CallEndReason.DECLINED)
+                    CallStatus.MISSED -> finish(CallEndReason.NO_ANSWER)
+                    CallStatus.CANCELLED -> finish(CallEndReason.CANCELLED)
+                    CallStatus.ENDED -> finish(if (phase == CallPhase.RINGING_IN) CallEndReason.CANCELLED else CallEndReason.REMOTE_HANGUP)
+                    CallStatus.FAILED -> finish(CallEndReason.FAILED)
                 }
                 if (_state.value.phase == CallPhase.ENDED) break
             }
@@ -430,6 +482,7 @@ class CallController(
                     if (recent.size > 5) recent.removeFirst()
                     if (_state.value.kind == CallKind.VIDEO) {
                         _state.update { s -> s.copy(recommendedQuality = QualityAdvisor.recommend(recent)) }
+                        restartFrozenCamera()
                     }
                 }
                 delay(STATS_INTERVAL_MS)
@@ -437,22 +490,40 @@ class CallController(
         }
     }
 
+    /** Reopens the camera when its frames stopped ([CameraStall]) while it is on in an active video call. */
+    private fun restartFrozenCamera() {
+        val s = _state.value
+        // With the video paused for a weak network the camera stands still on purpose.
+        if (!s.cameraOn || s.phase != CallPhase.ACTIVE || _linkAdvice.value.audioOnly || !CameraStall.stalled(recent)) return
+        val now = nowMs()
+        lastCameraRestartMs?.let { if (now - it < CAMERA_RESTART_COOLDOWN_MS) return }
+        lastCameraRestartMs = now
+        // The new camera starts counting from zero; judge it on its own samples.
+        recent.clear()
+        scope.launch { if (media.restartCamera()) cameraRestarts++ }
+    }
+
     private fun startWatchdog(timeoutMs: Long, stillBad: () -> Boolean) {
         watchdog?.cancel()
         watchdog = scope.launch {
             delay(timeoutMs)
             if (stillBad() && _state.value.phase != CallPhase.ENDED) {
-                finish(CallEndReason.NETWORK_LOST, notifyServer = true, serverReason = "network_lost")
+                finishAndEnd(CallEndReason.NETWORK_LOST, "network_lost")
             }
         }
+    }
+
+    private fun finishAndEnd(reason: CallEndReason, serverReason: String = "hangup") {
+        val id = _state.value.callId
+        finish(reason, tell = if (id == null) null else ({ repo.end(id, serverReason) }))
     }
 
     /**
      * One cleanup path for every way a call can end (docs/08 §7). Not suspending: it is often called
      * from inside the poller or media-event job that it cancels, so server notifications run in their
-     * own coroutine and are not cancelled with them.
+     * own coroutine and are not cancelled with them. [tell] is what the server is told, if it does not know yet.
      */
-    private fun finish(reason: CallEndReason, notifyServer: Boolean, serverReason: String = "hangup") {
+    private fun finish(reason: CallEndReason, tell: (suspend () -> CallResult<Unit>)? = null) {
         if (_state.value.phase == CallPhase.ENDED) return
         val id = _state.value.callId
         val durationSec = startedAtMs?.let { (nowMs() - it) / 1000 }
@@ -463,7 +534,7 @@ class CallController(
         media.disconnect()
         if (id != null) {
             scope.launch {
-                if (notifyServer) repo.end(id, serverReason)
+                if (tell != null) tellServer(tell)
                 // Best effort, numbers only: no media, IP addresses or location (docs/08 §11).
                 repo.diagnostics(
                     id,
@@ -472,7 +543,7 @@ class CallController(
                         "endReason" to reason.name.lowercase(),
                         "durationSec" to durationSec,
                         "reconnects" to ended.reconnects,
-                    ) + quality,
+                    ) + (if (cameraRestarts > 0) mapOf("cameraRestarts" to cameraRestarts) else emptyMap()) + quality,
                 )
             }
         }

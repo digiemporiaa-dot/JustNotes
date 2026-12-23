@@ -17,7 +17,9 @@ import app.vaultchat.domain.call.MediaSession
 import app.vaultchat.domain.call.StatsSample
 import app.vaultchat.domain.realtime.RealtimeSignal
 import app.vaultchat.domain.realtime.RealtimeSignals
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.TestScope
@@ -35,13 +37,31 @@ class FakeCallRepo : CallRepository {
     val calls = mutableListOf<String>()
     val diagnostics = mutableListOf<Map<String, Any?>>()
 
-    override suspend fun start(connectionId: String, kind: CallKind) = startResult.also { calls += "start" }
+    /** When set, start() waits for it, like a slow network while the call is being created. */
+    var startGate: CompletableDeferred<Unit>? = null
+    var acceptGate: CompletableDeferred<Unit>? = null
+    /** How long the server takes to hear that the call is over, and how often that fails first. */
+    var overMs = 0L
+    var overFails = 0
+    var cancelResult: CallResult<Unit> = CallResult.Ok(Unit)
+    private suspend fun over(result: CallResult<Unit>, what: String): CallResult<Unit> {
+        delay(overMs)
+        calls += what
+        return if (overFails-- > 0) CallResult.Failure(CallFailure.NETWORK) else result
+    }
+    override suspend fun start(connectionId: String, kind: CallKind): CallResult<JoinInfo> {
+        startGate?.await()
+        return startResult.also { calls += "start" }
+    }
     override suspend fun current() = CallResult.Ok(null)
     override suspend fun get(callId: String) = CallResult.Ok(CallInfo(callId, CallKind.VIDEO, status, true, "bob")).also { calls += "get" }
-    override suspend fun accept(callId: String) = CallResult.Ok(JoinInfo(callId, "wss://lk", "tok", 45)).also { calls += "accept" }
-    override suspend fun decline(callId: String) = CallResult.Ok(Unit).also { calls += "decline" }
-    override suspend fun cancel(callId: String) = CallResult.Ok(Unit).also { calls += "cancel" }
-    override suspend fun end(callId: String, reason: String) = CallResult.Ok(Unit).also { calls += "end:$reason" }
+    override suspend fun accept(callId: String): CallResult<JoinInfo> {
+        acceptGate?.await()
+        return CallResult.Ok(JoinInfo(callId, "wss://lk", "tok", 45)).also { calls += "accept" }
+    }
+    override suspend fun decline(callId: String) = over(CallResult.Ok(Unit), "decline")
+    override suspend fun cancel(callId: String) = over(cancelResult, "cancel")
+    override suspend fun end(callId: String, reason: String) = over(CallResult.Ok(Unit), "end:$reason")
     override suspend fun diagnostics(callId: String, summary: Map<String, Any?>) = CallResult.Ok(Unit).also { diagnostics += summary }
 }
 
@@ -54,7 +74,10 @@ class FakeMedia : MediaSession {
     val log = mutableListOf<String>()
 
     var connectedMic: Boolean? = null
+    /** When set, connect() waits for it, as joining the room takes a moment. */
+    var connectGate: CompletableDeferred<Unit>? = null
     override suspend fun connect(url: String, token: String, video: Boolean, micOn: Boolean, cameraOn: Boolean) {
+        connectGate?.await()
         if (failConnect) throw IllegalStateException("no media")
         connected = true
         this.video = video
@@ -78,6 +101,8 @@ class FakeMedia : MediaSession {
     }
     var nextStats: StatsSample? = null
     override suspend fun stats() = nextStats
+    var cameraRestarts = 0
+    override suspend fun restartCamera(): Boolean { cameraRestarts++; return true }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -455,6 +480,7 @@ class CallControllerTest {
             advanceTimeBy(CallController.STATS_INTERVAL_MS)
         }
         assertEquals("the debug overlay sees the latest sample", 120.0, c.liveStats.value?.rttMs)
+        runCurrent() // the sample due at this very moment
         c.hangup()
         runCurrent()
         val d = repo.diagnostics.single()
@@ -482,5 +508,138 @@ class CallControllerTest {
         live.signals.emit(RealtimeSignal.CallChanged("c1"))
         runCurrent()
         assertEquals(CallEndReason.DECLINED, c.state.value.endReason)
+    }
+
+    @Test
+    fun `a camera that stops delivering frames is restarted, at most once per cooldown and only while on`() = runTest {
+        val c = controller()
+        c.startOutgoing("conn", CallKind.VIDEO, "bob")
+        runCurrent()
+        media.nextStats = StatsSample(sourceFrames = 100, framesEncoded = 90)
+        media.events.emit(MediaEvent.RemoteJoined)
+        runCurrent()
+        fun tick() { advanceTimeBy(CallController.STATS_INTERVAL_MS); runCurrent() }
+
+        // Frames keep coming: nothing happens.
+        for (f in listOf(160L, 220L, 280L)) { media.nextStats = StatsSample(sourceFrames = f, framesEncoded = f - 10); tick() }
+        assertEquals(0, media.cameraRestarts)
+
+        // The camera stops: restarted once three samples agree.
+        media.nextStats = StatsSample(sourceFrames = 400, framesEncoded = 390)
+        repeat(3) { tick() }
+        assertEquals(1, media.cameraRestarts)
+
+        // Still stopped: not again before the cooldown, then once more.
+        repeat(3) { tick() }
+        assertEquals(1, media.cameraRestarts)
+        repeat(2) { tick() }
+        assertEquals(2, media.cameraRestarts)
+
+        // Turned off by the user: frames stop on purpose, no restart.
+        c.toggleCamera()
+        runCurrent()
+        repeat(8) { tick() }
+        assertEquals(2, media.cameraRestarts)
+
+        c.hangup()
+        runCurrent()
+        assertEquals("the Calls page shows how often the camera was restarted", 2, repo.diagnostics.single()["cameraRestarts"])
+    }
+
+    @Test
+    fun `hanging up while the call is still being created cancels it on the server and never rings`() = runTest {
+        val c = controller()
+        val gate = CompletableDeferred<Unit>()
+        repo.startGate = gate
+        c.startOutgoing("conn", CallKind.VIDEO, "bob")
+        runCurrent()
+        assertEquals(CallPhase.STARTING, c.state.value.phase)
+
+        c.hangup()
+        runCurrent()
+        assertEquals(CallPhase.ENDED, c.state.value.phase)
+
+        // The server answers after the hang-up: the call is cancelled, not brought back.
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(CallPhase.ENDED, c.state.value.phase)
+        assertEquals(listOf("start", "cancel"), repo.calls)
+        assertFalse("no media join for a call the person hung up", media.connected)
+    }
+
+    @Test
+    fun `End closes the microphone and camera at once, however slow the network is, and the server still hears it`() = runTest {
+        val c = controller()
+        c.startOutgoing("conn", CallKind.VIDEO, "bob")
+        runCurrent()
+        media.events.emit(MediaEvent.RemoteJoined)
+        runCurrent()
+        repo.overMs = 10_000
+        repo.overFails = 2
+        c.hangup()
+        runCurrent()
+        assertEquals(CallPhase.ENDED, c.state.value.phase)
+        assertEquals(CallEndReason.HANGUP, c.state.value.endReason)
+        assertFalse(media.connected)
+        advanceTimeBy(60_000)
+        assertEquals("told again until it went through", 3, repo.calls.count { it == "end:hangup" })
+        assertEquals(1, repo.diagnostics.size)
+    }
+
+    @Test
+    fun `declining is instant too`() = runTest {
+        val c = controller()
+        repo.overMs = 10_000
+        c.showIncoming(CallInfo("c1", CallKind.VIDEO, CallStatus.RINGING, false, "alice"))
+        runCurrent()
+        c.decline()
+        runCurrent()
+        assertEquals(CallEndReason.DECLINED, c.state.value.endReason)
+        advanceTimeBy(11_000)
+        assertEquals(listOf("decline"), repo.calls.filter { it != "get" })
+    }
+
+    @Test
+    fun `a call answered just as it is cancelled is ended, not left running for the other person`() = runTest {
+        val c = controller()
+        c.startOutgoing("conn", CallKind.VOICE, "bob")
+        runCurrent()
+        repo.cancelResult = CallResult.Failure(CallFailure.NOT_ACTIVE)
+        c.hangup()
+        runCurrent()
+        assertEquals(CallEndReason.CANCELLED, c.state.value.endReason)
+        assertEquals(listOf("cancel", "end:hangup"), repo.calls.filter { it == "cancel" || it.startsWith("end") })
+    }
+
+    @Test
+    fun `hanging up while an accept is on its way joins nothing`() = runTest {
+        val c = controller()
+        val gate = CompletableDeferred<Unit>()
+        repo.acceptGate = gate
+        c.showIncoming(CallInfo("c1", CallKind.VIDEO, CallStatus.RINGING, false, "alice"))
+        c.accept()
+        runCurrent()
+        c.hangup()
+        runCurrent()
+        assertEquals(CallPhase.ENDED, c.state.value.phase)
+        gate.complete(Unit)
+        runCurrent()
+        assertFalse(media.connected)
+        assertEquals("the accept won on the server: it is told once more", listOf("end:hangup", "accept", "end:hangup"), repo.calls.filter { it != "get" })
+    }
+
+    @Test
+    fun `hanging up while the media connects leaves nothing open`() = runTest {
+        val c = controller()
+        val gate = CompletableDeferred<Unit>()
+        media.connectGate = gate
+        c.startOutgoing("conn", CallKind.VIDEO, "bob")
+        runCurrent()
+        c.hangup()
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(CallPhase.ENDED, c.state.value.phase)
+        assertFalse(media.connected)
     }
 }

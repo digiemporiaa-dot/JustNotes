@@ -156,6 +156,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -480,7 +481,11 @@ private fun CaptureView(
             .setResolutionSelector(
                 ResolutionSelector.Builder()
                     .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
-                    .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
+                    // At most about 12 MP: still well above what is sent, but the full frame of a 50-200 MP sensor would need
+                    // 200-800 MB as a bitmap before it is scaled down.
+                    .setResolutionStrategy(
+                        ResolutionStrategy(android.util.Size(4000, 3000), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER),
+                    )
                     .build(),
             )
             .build()
@@ -628,15 +633,22 @@ private fun CaptureView(
                 // Decoding a full-resolution photo takes a moment: off the main thread, so
                 // the camera screen never freezes (owner, 2026-11-19: smoother UI).
                 scope.launch {
-                    val photo = withContext(Dispatchers.Default) {
-                        try {
-                            toUprightJpeg(image.toBitmap(), image.imageInfo.rotationDegrees, mirror)
-                        } finally {
-                            image.close()
+                    val photo = try {
+                        withContext(Dispatchers.Default) {
+                            try {
+                                toUprightJpeg(image.toBitmap(), image.imageInfo.rotationDegrees, mirror)
+                            } finally {
+                                image.close()
+                            }
                         }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        // Out of memory or a photo that cannot be read: the camera stays usable instead of the app closing.
+                        null
                     }
                     taking = false
-                    onPhoto(photo)
+                    photo?.let(onPhoto)
                 }
             }
             override fun onError(exception: ImageCaptureException) {
@@ -1089,7 +1101,10 @@ private fun toUprightJpeg(raw: Bitmap, rotation: Int, mirror: Boolean): Taken.Ph
         // A front-camera photo comes out as the preview showed it (mirrored), as in Snapchat (owner, 2026-11-19).
         if (mirror) postScale(-1f, 1f)
     }
-    return encodePhoto(Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true))
+    val upright = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
+    // The full-size frame is not needed once the upright copy exists; free it at once.
+    if (upright !== raw) raw.recycle()
+    return encodePhoto(upright)
 }
 
 /** A JPEG of [upright] for sending, with the bitmap kept for the preview. */

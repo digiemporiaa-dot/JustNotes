@@ -61,7 +61,8 @@ class CallForegroundService : Service() {
     }
 
     companion object {
-        private const val NOTIFICATION_ID = 1002
+        /** Its own number: 1002 is the new-message notification, which replaced this one during a call. */
+        private const val NOTIFICATION_ID = 1004
         private const val EXTRA_VIDEO = "video"
 
         fun start(context: Context, video: Boolean) {

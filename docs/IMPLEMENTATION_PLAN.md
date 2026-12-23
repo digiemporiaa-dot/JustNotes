@@ -866,6 +866,29 @@ the deployed system.
   `test/ai.test.ts`, more in `test/finance.integration.test.ts` and `test/admin.integration.test.ts`. Backend only: **needs a redeploy, no new APK.**
 - Status: **needs a backend redeploy (runs the migrations) and its key saved in the Admin Console.**
 
+## Audit of 2026-12-23: call bugs, and the fixes the rollback of 2026-12-03 had dropped
+
+The audit report is not in the repository (it lists open weaknesses, and the repository is public).
+
+- **Calls, app:** a call hung up while it was being created, accepted or connected no longer comes back; End, Cancel and Decline close the
+  microphone and camera at once and tell the server afterwards (again if the network fails); a walkie-talkie message stopped early wakes
+  nobody; a camera that stopped delivering frames restarts (`domain/call/CameraStall.kt`); a failed camera change keeps a camera; the
+  ongoing-call notification has its own number.
+- **Calls, server:** `CallService.endOrphaned` (every 30 s) ends calls whose LiveKit room is gone; the caller's phone dying stops the other
+  one ringing and leaves a missed call; an accept and a hang-up at the same moment cannot give a false missed call; a lost "joined" webhook no
+  longer ends a call both people are in.
+- **Server:** refresh-token reuse detection (D-28 narrowed), 600 requests a minute per address before sign-in is checked, the Admin Console
+  refuses the proxy network and proxied requests, wrong passwords counted by the database, sweeps never overlap, migration
+  `20261224000000_message_reply_index`. The security test covers every feature's routes.
+- **App:** snap photos of at most about 12 MP and a failed photo no longer closes the app; folding or turning the phone keeps the screen;
+  the APK holds phone processors only, with compressed libraries. **Not brought back:** R8 code shrinking (its own update, needs a phone test).
+- **Not brought back on purpose:** call and SIM recording (D-33/D-34 of December 2-3) and everything of theirs.
+- **Checked:** backend 241 tests, typecheck and lint against PostgreSQL 16; app 227 unit tests, `assembleDebug`, `assemblePhone`, `lintDebug`.
+- **Not checked:** any of it on real phones or on the live server.
+- **Still open from the audit:** ring sound and the auto-answer (owner's decision), calls ending on a network change, a camera failure
+  ending the call, blur switching itself off, layers on a weak network, notes written offline, backups off the server, R8.
+- Status: **needs a backend redeploy (runs the migration), then a new APK.**
+
 ## Next task
 
 1. **Owner: first two-phone test** following `docs/PHONE_TEST_GUIDE.md` (no Firebase needed for it);

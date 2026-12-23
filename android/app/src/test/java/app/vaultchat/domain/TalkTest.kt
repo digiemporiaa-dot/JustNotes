@@ -105,4 +105,20 @@ class TalkTest {
         assertTrue(listening.isCompleted)
         assertFalse(media.connected)
     }
+
+    @Test
+    fun `stopping before the server answered wakes nobody`() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        repo.startGate = gate
+        val sender = TalkSender(repo, media, backgroundScope)
+        sender.start("conn")
+        runCurrent()
+        sender.stop()
+        runCurrent()
+        assertEquals(TalkOutcome.NOT_REACHED, sender.state.value.outcome)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("start", "cancel"), repo.calls)
+        assertEquals(false, media.connected)
+    }
 }

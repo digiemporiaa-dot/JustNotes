@@ -118,6 +118,11 @@ android {
             initWith(getByName("debug"))
             isDebuggable = false
             isJniDebuggable = false
+            // Only phone processors are packed (x86 and x86_64 are for emulators).
+            ndk {
+                abiFilters.clear()
+                abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            }
             signingConfigs.findByName("test")?.let { signingConfig = it }
             buildConfigField("String", "API_BASE_URL", "\"${apiBaseUrl("debug")}\"")
             matchingFallbacks += listOf("debug")
@@ -151,6 +156,8 @@ android {
     }
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        // Native libraries (WebRTC is most of the APK) stored compressed: a much smaller download for in-app updates.
+        jniLibs.useLegacyPackaging = true
     }
 }
 
