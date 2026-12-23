@@ -881,7 +881,8 @@ The audit report is not in the repository (it lists open weaknesses, and the rep
   refuses the proxy network and proxied requests, wrong passwords counted by the database, sweeps never overlap, migration
   `20261224000000_message_reply_index`. The security test covers every feature's routes.
 - **App:** snap photos of at most about 12 MP and a failed photo no longer closes the app; folding or turning the phone keeps the screen;
-  the APK holds phone processors only, with compressed libraries. **Not brought back:** R8 code shrinking (its own update, needs a phone test).
+  the APK holds phone processors only, with compressed
+  libraries (64 MB; v1042 was 140 MB). **Not brought back:** R8 code shrinking (its own update, needs a phone test).
 - **Not brought back on purpose:** call and SIM recording (D-33/D-34 of December 2-3) and everything of theirs.
 - **Checked:** backend 241 tests, typecheck and lint against PostgreSQL 16; app 227 unit tests, `assembleDebug`, `assemblePhone`, `lintDebug`.
 - **Not checked:** any of it on real phones or on the live server.

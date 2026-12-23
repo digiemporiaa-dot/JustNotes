@@ -6,6 +6,11 @@ Versions of the Android app (`versionName`) and the backend (`package.json`). Th
 ## Unreleased
 
 ### Calls
+- **End means end:** the microphone and camera stop the moment you tap End, also on a bad network, and a call you cancel right away no longer
+  rings.
+- **No more endless "busy"** after the server restarted during a call, and the phone stops ringing when the caller's phone went off.
+- **A frozen camera** starts again by itself.
+- **Smaller updates:** the app is about 64 MB instead of 140 MB.
 - **Chat during a call:** a Chat button opens the chat while the call continues in the small picture.
 - **Bluetooth earbuds:** voice and video calls play through connected earbuds; the speaker button lets you choose
   earbuds, phone or speaker.
