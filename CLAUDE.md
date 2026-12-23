@@ -42,6 +42,9 @@ decisions there are either recorded as decided or still open; never decide an op
 - At most ten app users (owner decision D-21, 2026-10-29; previously exactly two), each chatting and
   calling 1-to-1 with the people they paired with by QR. No group chats or group calls. The administrator
   is a separate operational identity, not an app user.
+- Deleting a user (D-41, owner 2026-12-23): only the administrator, in the Admin Console, after typing the username; it removes
+  everything of theirs and their connections. A new table with user data must go with the user (`ON DELETE CASCADE`). Do not add another
+  way to delete a connection without the owner.
 - Chat deletion: since D-35 (owner, 2026-12-13) leaving the chat deletes nothing (replaces the D-01 exit rule); messages
   disappear with time: the 24 h backstop of D-02 and the per-chat disappearing timer of D-30 (owner, 2026-11-20: Off,
   1 min, 5 min, 1 h, 24 h after seen, set by either person for both) — do not change them without the owner.

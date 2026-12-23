@@ -807,6 +807,18 @@ the deployed system.
   reminder arrives when that person opens the app).
 - Status: **needs a backend redeploy (runs the migration), then a new APK on both phones.**
 
+## Deleting a user from the Admin Console (owner 2026-12-23, D-41)
+
+- **Backend only:** migration `20261223180000_delete_user` (function `delete_app_user`, the connections trigger lets it through),
+  `src/users/deletion.ts` (also waiting snap files, a running call's room, games in memory, the open sockets; tells the other
+  phones), Users page → Delete… with the username typed to confirm. No new APK.
+- **Checked:** `test/delete-user.integration.test.ts` (3): fills every table, then looks for the user's id in every uuid column of the
+  database; the others keep their own things; wrong name, missing token or no sign-in deletes nothing; connections are still permanent
+  otherwise. Whole suite 207 tests, typecheck and lint pass locally against PostgreSQL 16;
+  `deploy/postgres/verify-roles.sh` also deletes a paired user as `vc_app`, the role of the live server.
+- **Not checked:** on the live server, and how the deleted user's phone looks at that moment (the app signs out as for an ended session).
+- Status: **needs a backend redeploy (runs the migration and the grants).**
+
 ## Next task
 
 1. **Owner: first two-phone test** following `docs/PHONE_TEST_GUIDE.md` (no Firebase needed for it);

@@ -30,8 +30,9 @@ an IP allow-list — more convenient, larger attack surface.
 | | | Reset password (generates temporary password, shown once) | `admin.user_password_reset` |
 | | | Revoke all sessions | `admin.user_sessions_revoked` |
 | | | Disable / enable account | `admin.user_disabled` / `admin.user_enabled` |
+| | | Delete a user for good, after typing the username (D-41): the account, all their data, and their connections with the chats, calls, snaps and photos in them | `admin.user_deleted` |
 | Sessions | Per user: session created, last used, app version, device model (as reported by the app), revoked state | Revoke one session | `admin.session_revoked` |
-| Connection | Whether the two users are connected, and since when; pending request count | None (connections cannot be deleted in v1) | — |
+| Connection | Whether the two users are connected, and since when; pending request count | None (a connection goes only with a deleted user, D-41) | — |
 | Health | Backend version, uptime; DB reachable + migration version; LiveKit reachable (RoomService `ListRooms` call); FCM credential configured (yes/no); disk free; last backup time and result (if reported by backup job) | None | — |
 | | **Implemented:** DB readiness and pending migrations, uptime, memory, LiveKit reachable (`ListRooms`, 2 s timeout), FCM configured, open app connections, last backup (from `BACKUP_STATUS_FILE`; flagged when older than 36 h). Not yet: disk free, backend version | | |
 | Errors | Last 14 days of `error_events`: time, route, error code, count, request ID. No request bodies | Mark as acknowledged | `admin.error_acknowledged` |
@@ -52,7 +53,7 @@ The console has **no** way to:
 - Read message content, message counts per conversation, or message timing.
 - Join, listen to, record or view a call.
 - Create a third app user, or a second admin.
-- Delete or modify the users' connection.
+- Delete or modify a connection, except by deleting one of its two users (D-41).
 - Impersonate a user or obtain an app session.
 - Turn on location sharing for a user, or view location history (no history is stored).
 - Delete or edit audit events.
