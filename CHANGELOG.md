@@ -18,9 +18,10 @@ Versions of the Android app (`versionName`) and the backend (`package.json`). Th
 
 ### Water and medicine
 - **Water:** set a daily goal and get reminded; a 3D body fills up with every glass.
-- **Medicine:** your phone rings like an alarm at each dose; the 3D body heals as you take them.
+- **Medicine:** the 3D body heals as you take each dose.
+- **Spoken reminders:** at each time the phone says your name and "it's water time" or "it's medicine time" at full volume until you answer.
 - The people you are connected with can see your day, and you theirs.
-- **For someone else:** set water or medicine reminders for a person you are connected with. They ring on their phone, and only the two of you see them.
+- **For someone else:** set water or medicine reminders for a person you are connected with. They are said aloud on their phone, and only the two of you see them.
 
 ### Alarm clock
 - **Clock alarms:** wake up to birds, bells and a 3D sunrise. Shake the phone or solve three sums to raise the sun; only then does

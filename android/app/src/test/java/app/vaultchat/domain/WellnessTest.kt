@@ -9,6 +9,7 @@ import app.vaultchat.domain.wellness.Drink
 import app.vaultchat.domain.wellness.Medicine
 import app.vaultchat.domain.wellness.OwnWellness
 import app.vaultchat.domain.wellness.ReminderTimes
+import app.vaultchat.domain.wellness.SpokenName
 import app.vaultchat.domain.wellness.WaterPlan
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -30,6 +31,12 @@ class WellnessTest {
         assertEquals(at(10), ReminderTimes.nextWater(w, at(8)))
         assertEquals(at(8, 0, day.plusDays(1)), ReminderTimes.nextWater(w, at(12)))
         assertNull(ReminderTimes.nextWater(w.copy(plan = plan.copy(enabled = false)), at(6)))
+    }
+
+    @Test
+    fun `a username is said as a name`() {
+        mapOf("himanshu" to "himanshu", "himanshu_verma12" to "himanshu verma", "priya.k-9" to "priya k", "4you" to "4you", "123" to "123", "रिया_7" to "रिया")
+            .forEach { (username, said) -> assertEquals(username, said, SpokenName.of(username)) }
     }
 
     @Test

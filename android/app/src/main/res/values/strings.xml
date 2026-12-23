@@ -573,6 +573,8 @@
     <string name="water_next_tomorrow">Next tomorrow at %1$s</string>
     <string name="water_goal_reached">Today\'s goal is reached.</string>
     <string name="water_shared">People you are connected with can see your glasses, and you theirs.</string>
+    <string name="water_well_done">Well done.</string>
+    <string name="water_spoken">At each time the phone says it aloud at full volume until it is answered, for up to a minute.</string>
     <string name="water_plan_title">Water reminders</string>
     <string name="water_plan_goal">Glasses a day</string>
     <string name="water_plan_from">From</string>
@@ -610,7 +612,7 @@
     <string name="medicine_delete_title">Delete %1$s?</string>
     <string name="medicine_delete_body">It will no longer remind you, and its record is deleted.</string>
     <string name="medicine_empty_title">No medicines yet</string>
-    <string name="medicine_empty_body">Add one and your phone rings like an alarm when it is time to take it.</string>
+    <string name="medicine_empty_body">Add one and your phone says it aloud, like an alarm, when it is time to take it.</string>
     <string name="medicine_taken_count">%1$d of %2$d taken today</string>
     <string name="medicine_all_taken">All taken today</string>
     <string name="medicine_all_done">All done today</string>

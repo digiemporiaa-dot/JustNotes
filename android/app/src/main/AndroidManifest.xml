@@ -43,6 +43,13 @@
          (docs/10-notifications.md §6). Allowed for this sideloaded app; Android shows its own dialog. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
+    <!-- Finds the phone's text-to-speech, which says the water and medicine reminders (Android 11+). -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
     <!-- allowBackup=false and the extraction rules keep session tokens out of cloud and
          device-transfer backups (docs/04-accounts-and-authentication.md §4). -->
     <application
@@ -98,6 +105,19 @@
             android:showWhenLocked="true"
             android:taskAffinity=""
             android:turnScreenOn="true" />
+        <activity
+            android:name=".platform.reminder.WaterAlarmActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:turnScreenOn="true" />
+        <!-- Says "it's water time" and "it's medicine time" (owner 2026-12-23). -->
+        <service
+            android:name=".platform.reminder.SpokenReminderService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
         <!-- Clock alarms with the sunrise valley (D-38). -->
         <receiver
             android:name=".platform.clock.ClockAlarmReceiver"

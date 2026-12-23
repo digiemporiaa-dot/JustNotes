@@ -23,6 +23,10 @@
     <!-- Water and medicine reminders (D-37). -->
     <string name="channel_water">Water reminders</string>
     <string name="channel_medicine">Medicine alarms</string>
+    <string name="channel_spoken">Spoken water and medicine reminders</string>
+    <!-- Said aloud over and over; %1$s is the username. The medicine is never named. -->
+    <string name="spoken_water">%1$s, it\'s water time.</string>
+    <string name="spoken_medicine">%1$s, it\'s medicine time.</string>
     <string name="water_reminder_title">Time to drink water</string>
     <string name="water_count">%1$d of %2$d glasses today</string>
     <string name="water_drank">I drank a glass</string>
