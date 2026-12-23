@@ -12,6 +12,8 @@ export const FINANCE_NOTE_MAX = 60;
 export const ENTRIES_PER_MONTH_MAX = 500;
 /** AI tips a user may ask for in a day: each one costs the owner money. */
 export const TIPS_PER_DAY = 5;
+/** The local AI (D-43) gets the sums by category and only this many entries, the largest: a whole month takes it too long. */
+const SHORT_ENTRIES = 15;
 /** Months shown in the history, the asked one included. */
 export const HISTORY_MONTHS = 6;
 
@@ -66,7 +68,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const addMonths = (d: Date, n: number) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + n, 1));
 
-const SYSTEM = `You help a person in India save money. You get one month of their own income, expenses and money put aside, with the months before.
+export const FINANCE_SYSTEM = `You help a person in India save money. You get one month of their own income, expenses and money put aside, with the months before.
 Write in simple, friendly Hinglish: Hindi in Roman letters, with common English words. Address them as "aap".
 Give a summary of two or three sentences and three to five tips. Every tip must come from this person's own numbers: name the category or entry, the amount, and one small step they can take next month. Estimate honestly how many whole rupees a month it could save; 0 when you cannot tell. If they saved well, say so.
 Never shame them. Do not suggest cutting medicines, health care, or basic food. Do not recommend particular shares, funds, crypto, loans, banks or apps, and do not promise returns. If expenses are above income, start with that and stay calm.
@@ -254,7 +256,8 @@ export class FinanceService {
         this.history([userId], addMonths(from, 1 - HISTORY_MONTHS)),
         this.prisma.financePlan.findUnique({ where: { userId } }),
       ]);
-      answer = await this.ai.ask(SYSTEM, financePrompt(history.get(userId)!, plan?.goal ?? null, entries.map((e) => ({ ...e, day: iso(e.day) })), iso(today)));
+      const month = [history.get(userId)!, plan?.goal ?? null, entries.map((e) => ({ ...e, day: iso(e.day) })), iso(today)] as const;
+      answer = await this.ai.ask(FINANCE_SYSTEM, { full: financePrompt(...month), short: financePrompt(...month, SHORT_ENTRIES) });
     } catch (err) {
       // A failed answer does not use up one of the day's tips.
       await this.prisma.financePlan.updateMany({ where: { userId, tipsDay: today, tipsUsed: { gt: 0 } }, data: { tipsUsed: { decrement: 1 } } });
@@ -268,8 +271,11 @@ export class FinanceService {
 }
 
 /** What the AI company gets: numbers, categories and the user's notes (owner's choice), but no name or account. */
-export function financePrompt(history: HistoryMonth[], goal: number | null, entries: { day: string; kind: string; amount: number; category: string; note: string }[], today: string): string {
+export function financePrompt(history: HistoryMonth[], goal: number | null, entries: { day: string; kind: string; amount: number; category: string; note: string }[], today: string, largest?: number): string {
   const rupees = (paise: number) => Math.round(paise / 100);
+  const sums: Record<string, number> = {};
+  for (const e of entries) sums[`${e.kind}: ${e.category}`] = (sums[`${e.kind}: ${e.category}`] ?? 0) + e.amount;
+  const told = largest === undefined ? entries : [...entries].sort((a, b) => b.amount - a.amount).slice(0, largest);
   const month = history.at(-1)!;
   return JSON.stringify({
     currency: "INR, whole rupees",
@@ -279,7 +285,8 @@ export function financePrompt(history: HistoryMonth[], goal: number | null, entr
     totals: { income: rupees(month.income), expenses: rupees(month.expense), putAside: rupees(month.putAside), saved: rupees(saved(month)) },
     savingGoal: goal === null ? null : rupees(goal),
     monthsBefore: history.slice(0, -1).filter((m) => m.income + m.expense + m.putAside > 0).map((m) => ({ month: m.month, income: rupees(m.income), expenses: rupees(m.expense), saved: rupees(saved(m)) })),
-    entries: entries.map((e) => ({ day: e.day, kind: e.kind, category: e.category, rupees: rupees(e.amount), ...(e.note ? { note: e.note } : {}) })),
+    ...(largest === undefined ? {} : { byCategory: Object.fromEntries(Object.entries(sums).map(([c, sum]) => [c, rupees(sum)])) }),
+    [largest === undefined ? "entries" : "largestEntries"]: told.map((e) => ({ day: e.day, kind: e.kind, category: e.category, rupees: rupees(e.amount), ...(e.note ? { note: e.note } : {}) })),
   });
 }
 

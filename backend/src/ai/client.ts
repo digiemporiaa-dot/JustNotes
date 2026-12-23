@@ -2,7 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 
-export const AI_PROVIDERS = ["claude", "openai", "gemini"] as const;
+export const AI_PROVIDERS = ["claude", "openai", "gemini", "local"] as const;
 export type AiProviderName = (typeof AI_PROVIDERS)[number];
 
 /** What the Admin Console offers; the model names come from each company's official SDK (checked 2026-12-23). */
@@ -10,6 +10,8 @@ export const AI_PROVIDER_INFO: Record<AiProviderName, { label: string; company: 
   claude: { label: "Claude (Anthropic)", company: "Anthropic", defaultModel: "claude-opus-5-6" },
   openai: { label: "ChatGPT (OpenAI)", company: "OpenAI", defaultModel: "gpt-6.1-terra" },
   gemini: { label: "Gemini (Google)", company: "Google", defaultModel: "gemini-3.8-flash" },
+  // The app puts this name into "Sends ... to %s, without your name." (D-43).
+  local: { label: "Local AI (your own server)", company: "the app's own AI server", defaultModel: "qwen3-fast:latest" },
 };
 
 export const tipsSchema = z.object({
@@ -48,16 +50,25 @@ export class AiError extends Error {
 export type AiClient = (request: AiRequest) => Promise<AiTips>;
 
 const TIMEOUT_MS = 60_000;
+/** The local AI writes slowly and one answer at a time. Below Node's own 300 s limit for an answer to begin. */
+const LOCAL_TIMEOUT_MS = 280_000;
 const MAX_TOKENS = 16_000;
 
-/** Asks the chosen company once for tips in the shape of [tipsSchema]. */
-export function createAiClient(fetchFn: typeof fetch = fetch): AiClient {
+/** Asks the chosen company once for tips in the shape of [tipsSchema]. [localUrl]: the owner's own AI server, if there is one. */
+export function createAiClient(fetchFn: typeof fetch = fetch, localUrl: string | null = null): AiClient {
   return async (r) => {
-    const raw = r.provider === "claude" ? await askClaude(r, fetchFn) : parseJson(r.provider === "openai" ? await askOpenAi(r, fetchFn) : await askGemini(r, fetchFn));
+    const raw = r.provider === "claude" ? await askClaude(r, fetchFn) : parseJson(await askText(r));
     const parsed = tipsSchema.safeParse(raw);
     if (!parsed.success) throw new AiError("answer");
     return parsed.data;
   };
+
+  function askText(r: AiRequest): Promise<string> {
+    if (r.provider === "openai") return askOpenAi(r, fetchFn);
+    if (r.provider === "gemini") return askGemini(r, fetchFn);
+    if (!localUrl) throw new AiError("network");
+    return askLocal(r, fetchFn, localUrl);
+  }
 }
 
 function parseJson(text: string): unknown {
@@ -102,7 +113,7 @@ async function askClaude(r: AiRequest, fetchFn: typeof fetch): Promise<unknown> 
   }
 }
 
-async function post(fetchFn: typeof fetch, url: string, headers: Record<string, string>, body: unknown): Promise<unknown> {
+async function post(fetchFn: typeof fetch, url: string, headers: Record<string, string>, body: unknown, timeoutMs = TIMEOUT_MS): Promise<unknown> {
   let response: Response;
   let json: unknown;
   try {
@@ -110,7 +121,7 @@ async function post(fetchFn: typeof fetch, url: string, headers: Record<string, 
       method: "POST",
       headers: { "content-type": "application/json", ...headers },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
       redirect: "error",
     });
     json = await response.json().catch(() => null);
@@ -148,6 +159,23 @@ async function askOpenAi(r: AiRequest, fetchFn: typeof fetch): Promise<string> {
     .join("");
   if (!text) throw new AiError("answer");
   return text;
+}
+
+/** Ollama's own chat API behind Open WebUI, which checks the key (D-43). `think: false` keeps the model from thinking first. */
+async function askLocal(r: AiRequest, fetchFn: typeof fetch, baseUrl: string): Promise<string> {
+  const json = (await post(fetchFn, new URL("/ollama/api/chat", baseUrl).href, { authorization: `Bearer ${r.key}` }, {
+    model: r.model,
+    messages: [
+      { role: "system", content: `${r.system}\nAnswer only with JSON: "summary", and "tips" with "title", "detail" and "savesRupees". Keep every text short.` },
+      { role: "user", content: r.prompt },
+    ],
+    think: false,
+    stream: false,
+    format: jsonSchema(),
+    options: { num_ctx: 4096, num_predict: 900 },
+  }, LOCAL_TIMEOUT_MS)) as { message?: { content?: string }; done_reason?: string } | null;
+  if (json?.done_reason !== "stop" || !json.message?.content) throw new AiError("answer");
+  return json.message.content;
 }
 
 async function askGemini(r: AiRequest, fetchFn: typeof fetch): Promise<string> {

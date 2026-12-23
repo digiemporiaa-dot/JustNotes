@@ -708,8 +708,8 @@
     <string name="finance_ask">Get saving tips</string>
     <string name="finance_ask_again">Ask again</string>
     <string name="finance_ask_note">Sends this month\'s entries and notes to %1$s, without your name. %2$d left today.</string>
-    <string name="finance_asking">Reading your month. This can take up to a minute.</string>
-    <string name="finance_ai_none">AI tips start working once the administrator adds an AI key.</string>
+    <string name="finance_asking">Reading your month. This can take a few minutes.</string>
+    <string name="finance_ai_none">AI tips start working once the administrator sets up an AI.</string>
     <string name="finance_ai_failed">No tips this time. Try again later.</string>
     <string name="finance_ai_limit">You have used today\'s tips. Ask again tomorrow.</string>
     <string name="finance_tips_note">Written by AI, which can be wrong. Not financial advice.</string>

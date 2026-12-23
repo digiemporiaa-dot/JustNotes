@@ -233,4 +233,18 @@ describe.skipIf(!TEST_DB_URL)("monthly finance (PostgreSQL)", () => {
     expect(events.map((e) => e.action)).toEqual(["admin.ai_saved", "admin.ai_saved", "admin.ai_saved", "admin.ai_used", "admin.ai_removed"]);
     expect(JSON.stringify(events.map((e) => e.metadata))).not.toMatch(/sk-|WXYZ/);
   });
+
+  it("offers the owner's own AI server only where there is one, and sends it a short month (D-43)", async () => {
+    await expect(ai.save("local", "", KEY, admin)).rejects.toMatchObject({ statusCode: 400 });
+    const own = new AiService(database.prisma, config.ADMIN_TOTP_ENC_KEY!, async (r) => (asked.push(r), good), () => {}, true);
+    expect((await own.list()).at(-1)).toEqual({ provider: "local", model: "qwen3-fast:latest", keyHint: null, active: false });
+    await own.save("local", "", KEY, admin);
+    await own.use("local", admin);
+    expect(await own.current()).toEqual({ provider: "local", company: "the app's own AI server" });
+    await own.ask("SYS", { full: "FULL", short: "SHORT" });
+    expect(asked.at(-1)).toMatchObject({ provider: "local", model: "qwen3-fast:latest", key: KEY, prompt: "SHORT" });
+    // Without LOCAL_AI_URL a saved choice is not used.
+    expect(await ai.current()).toBeNull();
+    expect((await ai.list()).map((p) => p.provider)).not.toContain("local");
+  });
 });

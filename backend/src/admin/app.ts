@@ -572,6 +572,7 @@ export function buildAdminApp(deps: AdminAppDeps): FastifyInstance {
         const button = (action: string, label: string, cls = "") =>
           `<form class="inline" method="post" action="/admin/ai/${action}">${hidden}<button${cls ? ` class="${cls}"` : ""}>${label}</button></form>`;
         return `<section class="card"><h2>${esc(info.label)}${p.active ? ` <span class="muted">(in use)</span>` : ""}</h2>${tested}
+          ${p.provider === "local" ? `<p class="muted">Your own AI server. No company sees the entries and answers cost nothing, but it is slower and its tips can be weaker. It gets the sums by category and only the 15 largest entries.</p>` : ""}
           <form method="post" action="/admin/ai" autocomplete="off">${hidden}
             <label for="k-${p.provider}">API key ${p.keyHint ? `<span class="muted">(saved, ends in ${esc(p.keyHint)}; leave empty to keep it)</span>` : ""}</label>
             <input id="k-${p.provider}" name="key" type="password" maxlength="400" autocomplete="new-password" spellcheck="false"${p.keyHint ? "" : " required"}>

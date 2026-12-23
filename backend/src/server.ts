@@ -24,6 +24,7 @@ import { SnapService } from "./snaps/service.js";
 import { NoteService } from "./notes/service.js";
 import { UserDeletion } from "./users/deletion.js";
 import { WellnessService } from "./wellness/service.js";
+import { createAiClient } from "./ai/client.js";
 import { AiService } from "./ai/service.js";
 import { FinanceService } from "./finance/service.js";
 import { LoanService } from "./loans/service.js";
@@ -84,7 +85,7 @@ async function main() {
   games.onTreat = (connectionId, winnerId, loserId, kind) => treats.award(connectionId, winnerId, loserId, kind);
   // AI companies and their keys, set in the Admin Console (D-39). Failures are logged without the key or what was sent.
   let logAi: (extra: Record<string, unknown>) => void = () => {};
-  const ai = new AiService(database.prisma, requireAdminKey(config), undefined, (extra) => logAi(extra));
+  const ai = new AiService(database.prisma, requireAdminKey(config), createAiClient(fetch, config.LOCAL_AI_URL), (extra) => logAi(extra), config.LOCAL_AI_URL !== undefined);
   const finance = new FinanceService(database.prisma, ai, hub);
   const loans = new LoanService(database.prisma, ai, finance);
   const app = buildApp({ config, database, auth, connections, calls, chat, media, push, realtime: { hub }, settings, location, snaps, notes: new NoteService(database.prisma, hub), wellness: new WellnessService(database.prisma, hub, undefined, push), finance, loans, profile: new ProfileService(database.prisma, chat), games, treats, ...(updates ? { updates } : {}) });

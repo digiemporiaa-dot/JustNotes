@@ -59,6 +59,8 @@ services:
       APP_UPLOAD_TOKEN: ${APP_UPLOAD_TOKEN:-}
       # Snaps (D-27): files wait here until opened (then deleted) or for at most 24 h. Not backed up.
       SNAPS_DIR: /snaps
+      # The owner's own AI server (D-43). Its key is put into the Admin Console, not here.
+      LOCAL_AI_URL: ${LOCAL_AI_URL:-https://ai.fluteconsulatancy.com}
     volumes:
       - vaultchat-backups:/backups:ro
       - vaultchat-app-updates:/app-updates

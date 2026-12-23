@@ -60,6 +60,8 @@ const envSchema = z.object({
   APP_UPLOAD_TOKEN: z.string().min(32, "must be at least 32 characters").optional(),
   // Snaps (D-27): a writable directory for snap files waiting to be opened. Without it, snaps return 503.
   SNAPS_DIR: z.string().min(1).optional(),
+  // The owner's own AI server, Open WebUI with Ollama (D-43); its key goes into the Admin Console. Unset: no local AI there.
+  LOCAL_AI_URL: z.string().regex(/^https?:\/\//, "must be an http(s):// URL").optional(),
 }).superRefine((env, ctx) => {
   const livekit = [env.LIVEKIT_PUBLIC_URL, env.LIVEKIT_API_URL, env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET];
   if (livekit.some(Boolean) && !livekit.every(Boolean)) {

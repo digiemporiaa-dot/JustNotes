@@ -732,7 +732,7 @@ model LoanPlan {
 
 /// An AI company set up in the Admin Console (D-39). At most one is active (partial unique index in SQL).
 model AiProvider {
-  /// claude | openai | gemini (CHECK in SQL)
+  /// claude | openai | gemini | local (CHECK in SQL)
   provider  String   @id
   model     String
   /// AES-256-GCM with ADMIN_TOTP_ENC_KEY

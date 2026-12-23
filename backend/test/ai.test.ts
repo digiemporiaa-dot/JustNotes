@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AiError, createAiClient, type AiProviderName } from "../src/ai/client.js";
+import { financePrompt } from "../src/finance/service.js";
 import { score } from "../src/finance/score.js";
 
 const tips = { summary: "Theek hai.", tips: [{ title: "Bahar khana", detail: "Hafte mein ek baar.", savesRupees: 1500 }] };
@@ -7,8 +8,9 @@ const answers: Record<AiProviderName, unknown> = {
   claude: { id: "msg_1", type: "message", role: "assistant", model: "m", stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 }, content: [{ type: "text", text: JSON.stringify(tips), citations: null }] },
   openai: { status: "completed", output: [{ type: "reasoning" }, { type: "message", content: [{ type: "output_text", text: JSON.stringify(tips) }] }] },
   gemini: { candidates: [{ finishReason: "STOP", content: { parts: [{ text: "thinking", thought: true }, { text: JSON.stringify(tips) }] } }] },
+  local: { message: { role: "assistant", content: JSON.stringify(tips) }, done: true, done_reason: "stop" },
 };
-const models: Record<AiProviderName, string> = { claude: "claude-opus-5-6", openai: "gpt-6.1-terra", gemini: "gemini-3.8-flash" };
+const models: Record<AiProviderName, string> = { claude: "claude-opus-5-6", openai: "gpt-6.1-terra", gemini: "gemini-3.8-flash", local: "qwen3-fast:latest" };
 
 function fake(status: number, body: unknown) {
   const seen: { url: string; headers: Headers; body: Record<string, unknown> }[] = [];
@@ -17,7 +19,7 @@ function fake(status: number, body: unknown) {
     // The SDK must not wait between its tries.
     return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "retry-after-ms": "1" } });
   }) as typeof fetch;
-  return { seen, ask: (provider: AiProviderName, model = models[provider]) => createAiClient(fetchFn)({ provider, model, key: "test-key-0123456789", system: "SYS", prompt: "PROMPT" }) };
+  return { seen, ask: (provider: AiProviderName, model = models[provider]) => createAiClient(fetchFn, "https://ai.example.test")({ provider, model, key: "test-key-0123456789", system: "SYS", prompt: "PROMPT" }) };
 }
 
 describe("AI companies", () => {
@@ -44,6 +46,13 @@ describe("AI companies", () => {
     expect(gemini.seen[0]!.url).toBe("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent");
     expect(gemini.seen[0]!.headers.get("x-goog-api-key")).toBe("test-key-0123456789");
     expect(gemini.seen[0]!.body).toMatchObject({ systemInstruction: { parts: [{ text: "SYS" }] }, generationConfig: { responseMimeType: "application/json" } });
+
+    const local = fake(200, answers.local);
+    expect(await local.ask("local")).toEqual(tips);
+    expect(local.seen.map((s) => s.url)).toEqual(["https://ai.example.test/ollama/api/chat"]);
+    expect(local.seen[0]!.headers.get("authorization")).toBe("Bearer test-key-0123456789");
+    expect(local.seen[0]!.body).toMatchObject({ model: "qwen3-fast:latest", think: false, stream: false, format: { type: "object", required: ["summary", "tips"] } });
+    expect(JSON.stringify(local.seen[0]!.body.messages)).toMatch(/SYS.*PROMPT/);
   });
 
   it("tells failures apart without repeating the key or the question", async () => {
@@ -54,9 +63,9 @@ describe("AI companies", () => {
       return (err as AiError).reason;
     };
     const error = { type: "error", error: { type: "x", message: "test-key-0123456789 PROMPT" } };
-    for (const p of ["claude", "openai"] as const) expect(await reason(p, 401, error)).toBe("key");
+    for (const p of ["claude", "openai", "local"] as const) expect(await reason(p, 401, error)).toBe("key");
     expect(await reason("gemini", 400, { error: { details: [{ reason: "API_KEY_INVALID" }] } })).toBe("key");
-    for (const p of ["claude", "openai", "gemini"] as const) {
+    for (const p of ["claude", "openai", "gemini", "local"] as const) {
       expect(await reason(p, 404, error)).toBe("model");
       expect(await reason(p, 429, error)).toBe("limit");
       expect(await reason(p, 400, error)).toBe("other");
@@ -66,7 +75,25 @@ describe("AI companies", () => {
     expect(await reason("claude", 200, { ...(answers.claude as object), content: [{ type: "text", text: "{\"summary\":" }] })).toBe("answer");
     expect(await reason("openai", 200, { status: "incomplete", output: [] })).toBe("answer");
     expect(await reason("gemini", 200, { candidates: [{ finishReason: "SAFETY" }] })).toBe("answer");
+    // Cut off before the end, or not the JSON that was asked for.
+    expect(await reason("local", 200, { ...(answers.local as object), done_reason: "length" })).toBe("answer");
+    expect(await reason("local", 200, { message: { content: "Namaste" }, done_reason: "stop" })).toBe("answer");
     expect(await reason("gemini", 200, { candidates: [{ finishReason: "STOP", content: { parts: [{ text: "{\"tips\":1}" }] } }] })).toBe("answer");
+  });
+});
+
+describe("the short month for the local AI (D-43)", () => {
+  it("has the sums by category and the largest entries, and stays small", () => {
+    const entries = Array.from({ length: 500 }, (_, i) => ({ day: "2026-12-01", kind: "expense", category: i % 2 ? "food" : "travel", amount: (i + 1) * 100, note: "n".repeat(60) }));
+    const month = { month: "2026-12", income: 50_000_00, expense: 125_250_00, putAside: 0 };
+    const text = financePrompt([month], null, entries, "2026-12-23", 15);
+    const short = JSON.parse(text);
+    expect(short.byCategory).toEqual({ "expense: travel": 62_500, "expense: food": 62_750 });
+    expect(short.largestEntries).toHaveLength(15);
+    expect(short.largestEntries[0].rupees).toBe(500);
+    expect(short).not.toHaveProperty("entries");
+    expect(text.length).toBeLessThan(4000);
+    expect(JSON.parse(financePrompt([month], null, entries, "2026-12-23")).entries).toHaveLength(500);
   });
 });
 
