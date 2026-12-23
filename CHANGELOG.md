@@ -38,6 +38,7 @@ Versions of the Android app (`versionName`) and the backend (`package.json`). Th
   take them out, and it dries and sheds leaves when more is spent than came in.
 - **Your month:** income on one side, expenses on the other, the balance from last month and what is left; a score out of 100, a saving goal, where the money
   went and the last six months.
+- **Expected:** a second tab shows the EMIs still to come this month and what next month will probably cost. Only you see it.
 - **AI saving tips:** one tap sends the month to the AI company the administrator chose and brings back tips.
 - The people you are connected with can see your months, and you theirs.
 

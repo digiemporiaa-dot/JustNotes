@@ -4,9 +4,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.vaultchat.data.finance.EntryDto
 import app.vaultchat.data.finance.FinanceRemote
+import app.vaultchat.data.finance.LoansDto
+import app.vaultchat.data.finance.LoansRepository
 import app.vaultchat.data.finance.MonthDto
 import app.vaultchat.data.finance.PersonFinanceDto
 import app.vaultchat.data.network.ApiResult
+import app.vaultchat.domain.finance.Expected
+import app.vaultchat.domain.finance.inMonth
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,15 +34,39 @@ data class FinanceState(
     val asking: Boolean = false,
     val problem: FinanceProblem? = null,
     val sessionEnded: Boolean = false,
+    /** The user's own loans, for what is still expected; null until they are read. */
+    val loans: LoansDto? = null,
+    val loansFailed: Boolean = false,
 ) {
     val shown: PersonFinanceDto? get() = data?.people?.let { all -> all.firstOrNull { it.username == person } ?: all.firstOrNull { it.mine } }
+
+    /**
+     * What is still expected of the shown month and the one after it. Only for the user's own: nobody else may see the loans
+     * (D-42). This month counts what was spent and the EMIs to come, the next one a usual month and all its EMIs.
+     */
+    fun expected(): List<Expected>? {
+        val own = shown?.takeIf { it.mine } ?: return null
+        val loans = loans ?: return null
+        val plans = loans.reminders()
+        val next = month.plusMonths(1)
+        return listOf(
+            Expected(month, plans.inMonth(month), own.month.expense, own.month.income),
+            Expected(next, plans.inMonth(next), loans.expenses ?: 0, loans.monthIncome),
+        )
+    }
 }
 
 /** The finance module (D-39): one month at a time, the user's own and the connected people's. */
-class FinanceViewModel(private val remote: FinanceRemote, changes: Flow<Unit>, private val thisMonth: () -> YearMonth = { YearMonth.now() }) : ViewModel() {
-    private val _state = MutableStateFlow(FinanceState(thisMonth()))
+class FinanceViewModel(
+    private val remote: FinanceRemote,
+    changes: Flow<Unit>,
+    private val loans: LoansRepository,
+    private val thisMonth: () -> YearMonth = { YearMonth.now() },
+) : ViewModel() {
+    private val _state = MutableStateFlow(FinanceState(thisMonth(), loans = loans.loans.value))
     val state: StateFlow<FinanceState> = _state.asStateFlow()
     private var loading: Job? = null
+    private var loadingLoans: Job? = null
 
     /** Months already read, so going back to one shows it at once while it is read again. */
     private val read = mutableMapOf<YearMonth, MonthDto>()
@@ -50,6 +78,12 @@ class FinanceViewModel(private val remote: FinanceRemote, changes: Flow<Unit>, p
     fun refresh() {
         loading?.cancel()
         loading = viewModelScope.launch { load() }
+        loadingLoans?.cancel()
+        loadingLoans = viewModelScope.launch {
+            val r = loans.refresh()
+            // Without them the month itself is still shown; only the expected part says so.
+            _state.update { if (r is ApiResult.Ok) it.copy(loans = r.value, loansFailed = false) else it.copy(loansFailed = true) }
+        }
     }
 
     private suspend fun load() {

@@ -2,13 +2,16 @@ package app.vaultchat.domain
 
 import app.vaultchat.domain.finance.EmiPlan
 import app.vaultchat.domain.finance.EmiTimes
+import app.vaultchat.domain.finance.Expected
 import app.vaultchat.domain.finance.Rate
+import app.vaultchat.domain.finance.inMonth
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.YearMonth
 
 class LoansTest {
     private fun plan(due: String, left: Int = 12, dueDay: Int = due.takeLast(2).toInt(), next: Long = 5_000_00) = EmiPlan("a", "Bike", 5_000_00, next, due, dueDay, left)
@@ -54,6 +57,21 @@ class LoansTest {
         // A loan that begins later says nothing in the months before.
         assertTrue(EmiTimes.due(listOf(plan("2027-02-28")), day).isEmpty)
         assertEquals("2027-02-27T09:00", next(listOf(plan("2027-02-28")), "2026-12-23T10:00"))
+    }
+
+    @Test
+    fun `the EMIs of a month are those still to be paid, in order`() {
+        val december = YearMonth.of(2026, 12)
+        val plans = listOf(plan("2027-01-31", dueDay = 31).copy(name = "Home"), plan("2026-12-28", left = 2, next = 4_000_00), plan("2027-01-01", left = 0))
+        assertEquals(listOf("2026-12-28" to 4_000_00L), plans.inMonth(december).map { it.day.toString() to it.amount })
+        assertEquals(listOf("Bike" to "2027-01-28", "Home" to "2027-01-31"), plans.inMonth(december.plusMonths(1)).map { it.name to it.day.toString() })
+        // The bike is paid off by then, and February is short.
+        assertEquals(listOf("2027-02-28"), plans.inMonth(december.plusMonths(2)).map { it.day.toString() })
+        val expected = Expected(december, plans.inMonth(december), 1_000_00, 4_500_00)
+        assertEquals(4_000_00L, expected.emiTotal)
+        assertEquals(5_000_00L, expected.total)
+        assertEquals(-500_00L, expected.left)
+        assertNull(expected.copy(income = null).left)
     }
 
     @Test

@@ -56,6 +56,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -121,7 +122,7 @@ internal val CoinGold = Color(0xFFFFCB4D)
 private const val STAGE = "stage"
 
 /** How much of the sheet shows below the tree before it is pulled up, and the room the tree keeps on a low screen. */
-private val SHEET_PEEK = 232.dp
+private val SHEET_PEEK = 288.dp
 private val TREE_LEAST = 220.dp
 
 internal val EntryKind.color: Color
@@ -145,6 +146,7 @@ fun FinanceScreen(viewModel: FinanceViewModel, onBack: () -> Unit, onLoans: () -
     LaunchedEffect(state.sessionEnded) { if (state.sessionEnded) onSessionEnded() }
     var editing by remember { mutableStateOf<EntryDto?>(null) }
     var goalOpen by remember { mutableStateOf(false) }
+    var expectedOpen by rememberSaveable { mutableStateOf(false) }
     val shown = state.shown
 
     /** A new entry on today, or on the last day of a month gone by. */
@@ -225,6 +227,23 @@ fun FinanceScreen(viewModel: FinanceViewModel, onBack: () -> Unit, onLoans: () -
                     if (shown == null) {
                         if (state.problem == null) item { Box(Modifier.fillMaxWidth().padding(Spacing.xxxl), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
                         return@LazyColumn
+                    }
+                    // Only this month has something still to come, and only the user may see their loans (D-42).
+                    if (shown.mine && state.month == YearMonth.now()) {
+                        item(key = "tabs") { FinanceTabs(expectedOpen) { expectedOpen = it } }
+                        if (expectedOpen) {
+                            val expected = state.expected()
+                            if (expected != null) {
+                                items(expected.size, key = { "expected$it" }) { i -> ExpectedCard(expected[i], now = i == 0) }
+                            } else if (!state.loansFailed) {
+                                item(key = "expected") { Box(Modifier.fillMaxWidth().padding(Spacing.xxxl), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
+                            } else if (state.problem == null) {
+                                item(key = "expected") { ProblemBanner(FinanceProblem.NOT_READ, viewModel::refresh) }
+                            }
+                            item(key = "loans") { LoansLink(onLoans) }
+                            item(key = "expectedNote") { Text(stringResource(R.string.finance_expected_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            return@LazyColumn
+                        }
                     }
                     val income = shown.entries.filter { it.side == EntryKind.INCOME }
                     val spent = shown.entries.filter { it.side != EntryKind.INCOME }
