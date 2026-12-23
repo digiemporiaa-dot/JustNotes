@@ -76,6 +76,10 @@
         <receiver
             android:name=".platform.reminder.ReminderReceiver"
             android:exported="false" />
+        <!-- EMI reminders (D-42). -->
+        <receiver
+            android:name=".platform.reminder.EmiReceiver"
+            android:exported="false" />
         <receiver
             android:name=".platform.reminder.ReminderBootReceiver"
             android:exported="false">

@@ -47,9 +47,12 @@ import app.vaultchat.platform.push.Push
 import app.vaultchat.ui.lock.ChatLockScreen
 import app.vaultchat.domain.realtime.RealtimeSignal
 import app.vaultchat.platform.clock.ClockAlarms
+import app.vaultchat.platform.reminder.EmiReminders
 import app.vaultchat.platform.reminder.Reminders
 import app.vaultchat.ui.finance.FinanceScreen
 import app.vaultchat.ui.finance.FinanceViewModel
+import app.vaultchat.ui.finance.LoansScreen
+import app.vaultchat.ui.finance.LoansViewModel
 import app.vaultchat.ui.wellness.ClockScreen
 import app.vaultchat.ui.wellness.MedicineScreen
 import app.vaultchat.ui.wellness.WaterScreen
@@ -154,6 +157,10 @@ data object ClockRoute
 @Serializable
 data object FinanceRoute
 
+/** Loans, EMIs and the plan to be debt free (D-42). */
+@Serializable
+data object LoansRoute
+
 @Serializable
 data class ChangePasswordRoute(val forced: Boolean)
 
@@ -250,7 +257,7 @@ private fun AnimatedContentTransitionScope<NavBackStackEntry>.tabExit(): ExitTra
 }
 
 /** The screens before the chats lock: the notes and the water and medicine reminders. */
-private val NotesRoutes = listOf("NotesRoute", "NoteEditorRoute", "WaterRoute", "MedicineRoute", "ClockRoute", "FinanceRoute")
+private val NotesRoutes = listOf("NotesRoute", "NoteEditorRoute", "WaterRoute", "MedicineRoute", "ClockRoute", "FinanceRoute", "LoansRoute")
 
 /** The screens behind the chats lock (D-36): the chats and all reached from them, not a call or a game in progress. */
 private val LockedRoutes = listOf(
@@ -399,6 +406,8 @@ fun VaultChatNavHost(container: AppContainer) {
     // opened, and again whenever someone's reminders change.
     LifecycleStartEffect(signedIn) {
         val job = if (!signedIn) null else scope.launch {
+            // The EMI days, for the reminders of a loan added on another phone (D-42).
+            launch { container.loans.refresh() }
             container.wellness.sync()
             container.realtime.signals.collect { if (it is RealtimeSignal.WellnessChanged) container.wellness.sync() }
         }
@@ -413,6 +422,7 @@ fun VaultChatNavHost(container: AppContainer) {
         val route: Any = when (screen) {
             Reminders.SCREEN_WATER -> WaterRoute
             ClockAlarms.SCREEN -> ClockRoute
+            EmiReminders.SCREEN -> LoansRoute
             else -> MedicineRoute
         }
         navController.navigate(route) {
@@ -460,6 +470,7 @@ fun VaultChatNavHost(container: AppContainer) {
                 container.wellness.clear()
                 container.reminders.stopAll()
                 container.clock.stopAll()
+                container.loans.clear()
             }
             val viewModel: LoginViewModel = viewModel(
                 factory = viewModelFactory { initializer { LoginViewModel(container.authRepository, container.apiClient) { container.temporaryPassword = it } } },
@@ -524,7 +535,16 @@ fun VaultChatNavHost(container: AppContainer) {
                     initializer { FinanceViewModel(container.financeApi, container.realtime.signals.filter { it is RealtimeSignal.FinanceChanged }.map { }) }
                 },
             )
-            FinanceScreen(viewModel, onBack = { navController.popBackStack() }, onSessionEnded = { navController.replaceAll(LoginRoute) })
+            FinanceScreen(
+                viewModel,
+                onBack = { navController.popBackStack() },
+                onLoans = { navController.navigate(LoansRoute) { launchSingleTop = true } },
+                onSessionEnded = { navController.replaceAll(LoginRoute) },
+            )
+        }
+        composable<LoansRoute> {
+            val viewModel: LoansViewModel = viewModel(factory = viewModelFactory { initializer { LoansViewModel(container.loans, container.financeApi) } })
+            LoansScreen(viewModel, onBack = { navController.popBackStack() }, onSessionEnded = { navController.replaceAll(LoginRoute) })
         }
         composable<ClockRoute> { ClockScreen(container.wellness, container.clock, onBack = { navController.popBackStack() }) }
         composable<MedicineRoute> { MedicineScreen(container.wellness, onBack = { navController.popBackStack() }) }

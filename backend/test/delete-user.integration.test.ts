@@ -99,6 +99,8 @@ describe.skipIf(!TEST_DB_URL)("deleting a user from the Admin Console (D-41, Pos
       await prisma.financeEntry.create({ data: { id: randomUUID(), userId: mine, day, kind: "income", amount: 100, category: "salary" } });
       await prisma.financePlan.upsert({ where: { userId: mine }, update: {}, create: { userId: mine, goal: 5 } });
       await prisma.financeTip.upsert({ where: { userId_month: { userId: mine, month: new Date("2026-12-01T00:00:00Z") } }, update: {}, create: { userId: mine, month: new Date("2026-12-01T00:00:00Z"), content: {} } });
+      await prisma.loan.create({ data: { id: randomUUID(), userId: mine, name: "Bike", kind: "bike", emi: 500, paid: 1, balance: 900n, nextDue: day, dueDay: 5, payments: { create: { id: randomUUID(), kind: "emi", due: day, day, amount: 500, principal: 500n } } } });
+      await prisma.loanPlan.upsert({ where: { userId: mine }, update: {}, create: { userId: mine, extra: 5 } });
       await prisma.locationShare.upsert({ where: { userId: mine }, update: {}, create: { userId: mine } });
       await prisma.locationPoint.create({ data: { userId: mine, latitude: 1, longitude: 2, accuracyM: 3, precision: "precise", capturedAt: day, receivedAt: day } });
       const hash = () => new Uint8Array(Buffer.from(randomUUID().replace(/-/g, "").repeat(2), "hex"));
@@ -156,6 +158,7 @@ describe.skipIf(!TEST_DB_URL)("deleting a user from the Admin Console (D-41, Pos
     expect(await prisma.note.count({ where: { userId: bob.id } })).toBe(2);
     expect(await prisma.financeEntry.count({ where: { userId: bob.id } })).toBe(2);
     expect(await prisma.medicine.count({ where: { userId: bob.id } })).toBe(3);
+    expect(await prisma.loanPayment.count()).toBe(await prisma.loan.count({ where: { userId: { not: alice.id } } }));
 
     // Only the id stays in the audit log, and the place is free again.
     const event = await prisma.auditEvent.findFirstOrThrow({ where: { action: "admin.user_deleted" } });

@@ -13,7 +13,7 @@ export const AI_PROVIDER_INFO: Record<AiProviderName, { label: string; company: 
 };
 
 export const tipsSchema = z.object({
-  summary: z.string().describe("Two or three sentences on how the month went"),
+  summary: z.string().describe("Two or three sentences on how things stand"),
   tips: z
     .array(
       z.object({

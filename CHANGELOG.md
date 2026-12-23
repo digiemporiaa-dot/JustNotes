@@ -26,6 +26,12 @@ Versions of the Android app (`versionName`) and the backend (`package.json`). Th
 - **Clock alarms:** wake up to birds, bells and a 3D sunrise. Shake the phone or solve three sums to raise the sun; only then does
   the alarm stop. The people you are connected with can see your alarms.
 
+### Loans and EMIs
+- **Debt free by when:** add your loans with EMI, date and tenure and see the month you will be debt free, and how much sooner with a
+  little extra. Only you see it.
+- **EMI reminders** the day before and on the day. "Mark EMI paid" can add it to your Finance expenses.
+- **AI plan:** tap for steps to finish your loans sooner, made from your own income, expenses and EMIs.
+
 ### Finance
 - **A 3D money tree:** it grows, turns greener and fills with gold coins the more of the month is saved. Income drops coins in, expenses
   take them out, and it dries and sheds leaves when more is spent than came in.
