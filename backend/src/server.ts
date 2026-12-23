@@ -83,7 +83,7 @@ async function main() {
   // AI companies and their keys, set in the Admin Console (D-39). Failures are logged without the key or what was sent.
   let logAi: (extra: Record<string, unknown>) => void = () => {};
   const ai = new AiService(database.prisma, requireAdminKey(config), undefined, (extra) => logAi(extra));
-  const app = buildApp({ config, database, auth, connections, calls, chat, media, push, realtime: { hub }, settings, location, snaps, notes: new NoteService(database.prisma, hub), wellness: new WellnessService(database.prisma, hub), finance: new FinanceService(database.prisma, ai, hub), profile: new ProfileService(database.prisma, chat), games, treats, ...(updates ? { updates } : {}) });
+  const app = buildApp({ config, database, auth, connections, calls, chat, media, push, realtime: { hub }, settings, location, snaps, notes: new NoteService(database.prisma, hub), wellness: new WellnessService(database.prisma, hub, undefined, push), finance: new FinanceService(database.prisma, ai, hub), profile: new ProfileService(database.prisma, chat), games, treats, ...(updates ? { updates } : {}) });
   logAi = (extra) => app.log.warn(extra, "ai request failed");
   logPush = (msg, extra) => app.log.warn(extra ?? {}, msg);
   // The database is owned (and closed) by the public app; the admin app shares it.

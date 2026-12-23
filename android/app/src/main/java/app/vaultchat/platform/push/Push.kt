@@ -17,9 +17,9 @@ import androidx.core.content.ContextCompat
 import app.vaultchat.BuildConfig
 import app.vaultchat.MainActivity
 import app.vaultchat.R
-import app.vaultchat.platform.call.TalkPlayer
 import app.vaultchat.VaultChatApplication
 import app.vaultchat.data.push.PushTokenApi
+import app.vaultchat.platform.call.TalkPlayer
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.messaging.FirebaseMessaging
@@ -29,7 +29,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
 object Push {
@@ -217,7 +219,7 @@ object Push {
     }
 }
 
-/** Receives FCM data messages: {t: "call" | "talk" | "call_end", id} and {t: "msg"}. */
+/** Receives FCM data messages: {t: "call" | "talk" | "call_end", id} {t: "msg"} and {t: "wellness"}. */
 class VaultChatMessagingService : FirebaseMessagingService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -231,6 +233,11 @@ class VaultChatMessagingService : FirebaseMessagingService() {
             "msg" -> Push.showNewMessage(applicationContext)
             // A snap (D-27): "New snap", no sender or picture.
             "snap" -> Push.showNewMessage(applicationContext, R.string.snap_new_notification)
+            // Someone set, changed or removed a reminder for this user (D-40): read it now, so it rings with the app closed.
+            // This runs on Firebase's own thread, which may take some seconds.
+            "wellness" -> container().let { c ->
+                if (c.authRepository.currentUser() != null) runBlocking { withTimeoutOrNull(15_000) { c.wellness.sync() } }
+            }
             "game" -> Push.showNewMessage(applicationContext, R.string.game_invite_notification)
         }
     }

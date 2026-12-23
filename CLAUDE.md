@@ -60,7 +60,8 @@ decisions there are either recorded as decided or still open; never decide an op
   face or the user's own 4–6 digit passcode, every time, always on, and not at all on a phone without a screen lock. The
   passcode stays on the phone (keyed hash). Do not weaken it, add an off switch or send the passcode anywhere without the owner.
 - Water and medicine reminders (D-37, owner 2026-12-22): on the notes screen, before the chats lock; seen by the people the
-  user is connected with, changed only by the user. Medicine names are health data: never log them, never show them to the
+  user is connected with, changed only by the user. Since D-40 (owner 2026-12-23) a connected person may set reminders for the user:
+  only those two see them, whoever set them changes them, either removes them; do not widen that. Medicine names are health data: never log them, never show them to the
   administrator. No dosage advice, interaction checks or health claims, without the owner.
 - Clock alarms (D-38, owner 2026-12-22): on the notes screen; only the wake-up task (shakes or sums) stops a ringing alarm; seen
   by the people the user is connected with. Do not add a way round the task without the owner.

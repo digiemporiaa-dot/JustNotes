@@ -72,6 +72,9 @@ internal fun MedicineAlarmScreen(
                                 color = Color.White,
                                 textAlign = TextAlign.Center,
                             )
+                            m.by?.let {
+                                Text(stringResource(R.string.given_by, it.name), style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.8f), textAlign = TextAlign.Center)
+                            }
                         }
                     }
                     Button(

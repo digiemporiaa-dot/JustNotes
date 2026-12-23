@@ -397,12 +397,13 @@ is set to null (deleted from the live database; older backups still hold it unti
 |---|---|---|
 | `water_plans` | `user_id` (PK), `enabled`, `goal`, `start_minute`, `end_minute`, `interval_minutes`, `updated_at` | One row per user who set it up; limits by CHECK (goal 1–20, start < end, interval 30–480) |
 | `water_drinks` | `id` (made by the phone), `user_id`, `day` (DATE, the user's own), `created_at` | One row per glass; deleted after 30 days (`RetentionService`) |
-| `medicines` | `id` (made by the phone), `user_id`, `name` (1–60), `dose` (≤ 60), `times` (INTEGER[], 1–8 minutes after midnight) | Written by the user; health-related text, so never logged |
+| `medicines` | `id` (made by the phone), `user_id`, `name` (1–60), `dose` (≤ 60), `times` (INTEGER[], 1–8 minutes after midnight) | Written by the user; health-related text, so never logged. `set_by_id` (D-40, null = the user's own): the connected person who set it, then only the two see it |
+| `given_water_plans` (D-40, migration `20261223120000_reminders_for_others`) | (`user_id`, `set_by_id`) PK, `goal`, `start_minute`, `end_minute`, `interval_minutes`, `updated_at` | Water reminders someone set for the user, beside their own plan; same limits by CHECK; seen by the two only |
 | `medicine_doses` | (`medicine_id`, `day`, `minute`) PK, `status` `taken` \| `skipped`, `created_at` | Deleted after 30 days, or with the medicine |
 
 | `clock_alarms` (D-38, migration `20261222120000_clock_alarms`) | `id` (made by the phone), `user_id`, `minute`, `days` (bits), `label` (≤ 40), `enabled`, `sound`, `task`, `snooze_minutes` | The phone rings them; kept here so connected people see them |
 
-All rows go with the user (`ON DELETE CASCADE`). They are in the database backups.
+All rows go with the user (`ON DELETE CASCADE`); those set for someone else also go with whoever set them. They are in the database backups.
 
 ## Monthly finance and AI keys (D-39, 2026-12-23, migration `20261223060000_finance`)
 

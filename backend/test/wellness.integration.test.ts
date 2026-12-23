@@ -16,6 +16,7 @@ describe.skipIf(!TEST_DB_URL)("water and medicine reminders (PostgreSQL)", () =>
   let app: FastifyInstance;
   let ip = 0;
   let signals: string[][] = [];
+  let pushes: [string, unknown][] = [];
   const today = new Date().toISOString().slice(0, 10);
   const shift = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 
@@ -29,11 +30,14 @@ describe.skipIf(!TEST_DB_URL)("water and medicine reminders (PostgreSQL)", () =>
   beforeEach(async () => {
     await resetDatabase(database.prisma);
     signals = [];
+    pushes = [];
     app = buildApp({
       config,
       database: { checkReadiness: database.checkReadiness.bind(database), close: async () => {} },
       auth,
-      wellness: new WellnessService(database.prisma, { publish: (ids, e) => void (e.type === "wellness.changed" && signals.push([...ids].sort())) }),
+      wellness: new WellnessService(database.prisma, { publish: (ids, e) => void (e.type === "wellness.changed" && signals.push([...ids].sort())) }, undefined, {
+        notifyUser: async (id, payload) => void pushes.push([id, payload]),
+      }),
       logger: false,
     });
     await app.ready();
@@ -141,6 +145,81 @@ describe.skipIf(!TEST_DB_URL)("water and medicine reminders (PostgreSQL)", () =>
       expect((await req(alice.token, "PUT", `/wellness/alarms/${id}`, { ...alarm, ...bad })).statusCode, JSON.stringify(bad)).toBe(400);
     expect((await req(alice.token, "DELETE", `/wellness/alarms/${id}`)).statusCode).toBe(204);
     expect((await people(bob.token))[1].alarms).toEqual([]);
+  });
+
+  it("lets a connected person set a medicine that only the two of them see", async () => {
+    const [alice, bob, carl, eve] = [await login("alice"), await login("bob"), await login("carl"), await login("eve")];
+    await connect(alice.id, bob.id);
+    await connect(bob.id, carl.id);
+    await connect(alice.id, carl.id);
+    const id = randomUUID();
+    const own = randomUUID();
+    const iron = { name: " Iron ", dose: "1 tablet", times: [1200, 600] };
+    await req(bob.token, "PUT", `/wellness/medicines/${own}`, { name: "Own", dose: "", times: [60] });
+    expect(pushes).toEqual([]);
+    expect((await req(alice.token, "PUT", `/wellness/people/bob/medicines/${id}`, iron)).statusCode).toBe(204);
+    // Nothing of it in the push but that there is something to read.
+    expect(pushes).toEqual([[bob.id, { t: "wellness" }]]);
+
+    const bobs = async () => (await people(bob.token))[0].medicines.find((m: { id: string }) => m.id === id);
+    expect(await bobs()).toMatchObject({ name: "Iron", times: [600, 1200], setBy: { username: "alice", nickname: null } });
+    const row = async (token: string) => (await people(token)).find((p: { username: string }) => p.username === "bob");
+    expect((await row(alice.token)).medicines.map((m: { id: string }) => m.id)).toEqual([own, id]);
+    expect((await row(alice.token)).medicines[0].setBy).toBeNull();
+    expect((await row(carl.token)).medicines.map((m: { id: string }) => m.id)).toEqual([own]);
+    expect(JSON.stringify(await people(carl.token))).not.toContain("Iron");
+    // Not among the giver's own medicines either.
+    expect((await people(alice.token))[0].medicines).toEqual([]);
+
+    // Bob answers it and Alice sees that; only Alice changes it, not Bob, Carl or a stranger.
+    expect((await req(bob.token, "PUT", `/wellness/medicines/${id}/doses/${today}/600`, { status: "taken" })).statusCode).toBe(204);
+    expect((await row(alice.token)).medicines[1].doses).toMatchObject([{ minute: 600, status: "taken" }]);
+    const other = { name: "x", dose: "", times: [1] };
+    expect((await req(bob.token, "PUT", `/wellness/medicines/${id}`, other)).statusCode).toBe(404);
+    expect((await req(carl.token, "PUT", `/wellness/people/bob/medicines/${id}`, other)).statusCode).toBe(404);
+    expect((await req(alice.token, "PUT", `/wellness/people/bob/medicines/${own}`, other)).statusCode).toBe(404);
+    expect((await req(alice.token, "PUT", `/wellness/medicines/${id}`, other)).statusCode).toBe(404);
+    expect((await req(alice.token, "PUT", `/wellness/people/carl/medicines/${id}`, other)).statusCode).toBe(404);
+    for (const who of ["eve", "alice", "nobody"])
+      expect((await req(alice.token, "PUT", `/wellness/people/${who}/medicines/${randomUUID()}`, other)).statusCode, who).toBe(404);
+    expect((await req(eve.token, "DELETE", `/wellness/people/bob/medicines/${id}`)).statusCode).toBe(404);
+    await req(carl.token, "DELETE", `/wellness/people/bob/medicines/${id}`);
+    await req(alice.token, "DELETE", `/wellness/people/bob/medicines/${own}`);
+    expect((await req(alice.token, "PUT", `/wellness/people/bob/medicines/${id}`, { ...iron, times: [700] })).statusCode).toBe(204);
+    expect(await bobs()).toMatchObject({ times: [700] });
+
+    // Either of the two removes it.
+    expect((await req(alice.token, "DELETE", `/wellness/people/bob/medicines/${id}`)).statusCode).toBe(204);
+    expect(await bobs()).toBeUndefined();
+    await req(alice.token, "PUT", `/wellness/people/bob/medicines/${id}`, iron);
+    expect((await req(bob.token, "DELETE", `/wellness/medicines/${id}`)).statusCode).toBe(204);
+    expect(await bobs()).toBeUndefined();
+    expect((await people(bob.token))[0].medicines).toHaveLength(1);
+  });
+
+  it("lets a connected person set water reminders beside the user's own", async () => {
+    const [alice, bob, carl] = [await login("alice"), await login("bob"), await login("carl")];
+    await connect(alice.id, bob.id);
+    await connect(bob.id, carl.id);
+    const given = { goal: 6, startMinute: 540, endMinute: 1200, intervalMinutes: 60 };
+    await req(bob.token, "PUT", "/wellness/water", plan);
+    expect((await req(alice.token, "PUT", "/wellness/people/bob/water", given)).statusCode).toBe(204);
+    expect((await req(carl.token, "PUT", "/wellness/people/bob/water", { ...given, goal: 7 })).statusCode).toBe(204);
+    expect(pushes).toEqual([[bob.id, { t: "wellness" }], [bob.id, { t: "wellness" }]]);
+    const mine = (await people(bob.token))[0];
+    expect(mine.water).toMatchObject(plan);
+    expect(mine.givenWater.map((g: { goal: number; setBy: { username: string } }) => [g.setBy.username, g.goal]).sort()).toEqual([["alice", 6], ["carl", 7]]);
+    expect((await people(alice.token))[1].givenWater).toEqual([{ ...given, setBy: { username: "alice", nickname: null } }]);
+    expect((await people(alice.token))[0].givenWater).toEqual([]);
+
+    await req(alice.token, "PUT", "/wellness/people/bob/water", { ...given, goal: 9 });
+    expect((await people(alice.token))[1].givenWater[0].goal).toBe(9);
+    expect((await req(alice.token, "PUT", "/wellness/people/bob/water", { ...given, startMinute: 1300 })).statusCode).toBe(400);
+    expect((await req(alice.token, "PUT", "/wellness/people/carl/water", given)).statusCode).toBe(404);
+
+    expect((await req(bob.token, "DELETE", "/wellness/water/from/alice")).statusCode).toBe(204);
+    expect((await req(carl.token, "DELETE", "/wellness/people/bob/water")).statusCode).toBe(204);
+    expect((await people(bob.token))[0]).toMatchObject({ givenWater: [], water: plan });
   });
 
   it("refuses impossible values and days far from today", async () => {

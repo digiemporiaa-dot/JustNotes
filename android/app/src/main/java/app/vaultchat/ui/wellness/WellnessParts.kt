@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -35,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -65,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import app.vaultchat.R
 import app.vaultchat.VaultChatApplication
+import app.vaultchat.data.wellness.PersonWellnessDto
 import app.vaultchat.domain.permissions.AppPermission
 import app.vaultchat.domain.permissions.PermissionStatus
 import app.vaultchat.domain.wellness.ClockTimes
@@ -72,6 +76,7 @@ import app.vaultchat.domain.wellness.OwnWellness
 import app.vaultchat.domain.wellness.ReminderTimes
 import app.vaultchat.platform.push.Push
 import app.vaultchat.ui.components.BannerKind
+import app.vaultchat.ui.components.InitialsAvatar
 import app.vaultchat.ui.components.StatusBanner
 import app.vaultchat.ui.components.VaultIconButton
 import app.vaultchat.ui.permissions.openAppSettings
@@ -127,10 +132,10 @@ fun WellnessCards(own: OwnWellness, onWater: () -> Unit, onMedicine: () -> Unit,
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
             ModuleCard(
                 title = stringResource(R.string.water_title),
-                line = if (own.plan.enabled || drinks > 0) stringResource(R.string.water_short, drinks, own.plan.goal) else stringResource(R.string.wellness_set_up),
+                line = if (own.waterPlans.isNotEmpty() || drinks > 0) stringResource(R.string.water_short, drinks, own.waterGoal) else stringResource(R.string.wellness_set_up),
                 icon = painterResource(R.drawable.ic_water),
                 color = WaterBlue,
-                fill = (drinks.toFloat() / own.plan.goal).coerceIn(0f, 1f),
+                fill = (drinks.toFloat() / own.waterGoal).coerceIn(0f, 1f),
                 onClick = onWater,
                 modifier = Modifier.weight(1f),
             )
@@ -313,4 +318,33 @@ internal fun SectionTitle(text: String) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(top = Spacing.sm).semantics { heading() },
     )
+}
+
+/** Who a reminder is for (D-40, owner 2026-12-23): the user, where [me], or one of the people they are connected with. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ForWhom(people: List<PersonWellnessDto>, chosen: String?, me: Boolean, onChoose: (String?) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+        Text(stringResource(R.string.given_for), style = MaterialTheme.typography.titleMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            if (me) FilterChip(selected = chosen == null, onClick = { onChoose(null) }, label = { Text(stringResource(R.string.given_me)) })
+            people.forEach { p ->
+                FilterChip(
+                    selected = chosen == p.username,
+                    onClick = { onChoose(p.username) },
+                    label = { Text(p.name, maxLines = 1) },
+                    leadingIcon = { InitialsAvatar(p.name, size = 24.dp, avatar = p.avatar) },
+                )
+            }
+        }
+        people.firstOrNull { it.username == chosen }?.let {
+            Text(stringResource(R.string.given_private, it.name), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** What was meant for someone else did not reach the server. */
+@Composable
+internal fun NotGiven() {
+    Text(stringResource(R.string.given_failed), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
 }

@@ -22,9 +22,17 @@ data class WaterPlan(
     }
 }
 
-/** A medicine taken every day at [times] (minutes after midnight), as the user wrote it. */
+/** The connected person who set a reminder for someone else (D-40); [name] is what the reader calls them. */
 @Serializable
-data class Medicine(val id: String, val name: String, val dose: String = "", val times: List<Int>) {
+data class Giver(val username: String, val name: String)
+
+/** Water reminders [by] a connected person, beside the user's own plan (D-40). */
+@Serializable
+data class GivenWater(val by: Giver, val plan: WaterPlan)
+
+/** A medicine taken every day at [times] (minutes after midnight), as the user, or whoever set it for them ([by]), wrote it. */
+@Serializable
+data class Medicine(val id: String, val name: String, val dose: String = "", val times: List<Int>, val by: Giver? = null) {
     companion object {
         const val TEXT_MAX = 60
         const val TIMES_MAX = 8
@@ -52,7 +60,18 @@ data class OwnWellness(
     val doses: List<Dose> = emptyList(),
     /** Clock alarms (D-38). */
     val alarms: List<ClockAlarm> = emptyList(),
+    /** Water reminders others set for the user (D-40). */
+    val givenWater: List<GivenWater> = emptyList(),
 ) {
+    /** The water plans that remind: the user's own when it is on, and those set for them. */
+    val waterPlans: List<WaterPlan> get() = (if (plan.enabled) listOf(plan) else emptyList()) + givenWater.map { it.plan }
+
+    /** The day's glasses to reach: the user's own goal or, when only others remind them, the highest of theirs. */
+    val waterGoal: Int get() = if (plan.enabled || givenWater.isEmpty()) plan.goal else givenWater.maxOf { it.plan.goal }
+
+    /** What others set for the user, to notice something new. */
+    val given: Set<String> get() = (medicines.filter { it.by != null }.map { it.id } + givenWater.map { it.by.username }).toSet()
+
     fun drinksOn(day: LocalDate): Int = day.toString().let { d -> drinks.count { it.day == d } }
 
     fun status(medicineId: String, day: LocalDate, minute: Int): DoseStatus? =
@@ -70,7 +89,7 @@ data class OwnWellness(
 @Serializable
 data class WellnessChange(
     val kind: Kind,
-    /** The drink's, medicine's or alarm's id. */
+    /** The drink's, medicine's or alarm's id; for [Kind.REMOVE_GIVEN_WATER] the username of who set it. */
     val id: String = "",
     val day: String = "",
     val minute: Int = 0,
@@ -80,7 +99,7 @@ data class WellnessChange(
     val alarm: ClockAlarm? = null,
 ) {
     @Serializable
-    enum class Kind { PLAN, DRINK, UNDO_DRINK, MEDICINE, REMOVE_MEDICINE, DOSE, ALARM, REMOVE_ALARM }
+    enum class Kind { PLAN, DRINK, UNDO_DRINK, MEDICINE, REMOVE_MEDICINE, DOSE, ALARM, REMOVE_ALARM, REMOVE_GIVEN_WATER }
 
     /** About a clock alarm, which a server from before D-38 does not know. */
     val aboutAlarm: Boolean get() = kind == Kind.ALARM || kind == Kind.REMOVE_ALARM
@@ -101,6 +120,7 @@ data class WellnessChange(
             else -> w.copy(alarms = w.alarms + alarm)
         }
         Kind.REMOVE_ALARM -> w.copy(alarms = w.alarms.filterNot { it.id == id })
+        Kind.REMOVE_GIVEN_WATER -> w.copy(givenWater = w.givenWater.filterNot { it.by.username == id })
         Kind.DOSE -> {
             val rest = w.doses.filterNot { it.medicineId == id && it.day == day && it.minute == minute }
             w.copy(doses = if (status == null) rest else rest + Dose(id, day, minute, status))
@@ -115,15 +135,21 @@ data class DoseTime(val day: LocalDate, val minute: Int) {
 
 /** When the phone reminds next. */
 object ReminderTimes {
-    /** The next water reminder after [now]; none for the rest of a day whose goal is reached. */
+    /** The next water reminder after [now]; a plan whose goal is reached is quiet for the rest of the day. */
     fun nextWater(w: OwnWellness, now: LocalDateTime): LocalDateTime? {
-        val times = w.plan.reminders()
         for (offset in 0L..1L) {
             val day = now.toLocalDate().plusDays(offset)
-            if (w.drinksOn(day) >= w.plan.goal) continue
-            times.map { DoseTime(day, it).at }.firstOrNull { it > now }?.let { return it }
+            val drinks = w.drinksOn(day)
+            w.waterPlans.filter { drinks < it.goal }.flatMap { it.reminders() }.map { DoseTime(day, it).at }.filter { it > now }.minOrNull()?.let { return it }
         }
         return null
+    }
+
+    /** The plan whose reminder is (or was last) due at [now], with glasses left to drink. */
+    fun waterDue(w: OwnWellness, now: LocalDateTime): WaterPlan? {
+        val drinks = w.drinksOn(now.toLocalDate())
+        val minute = now.hour * 60 + now.minute
+        return w.waterPlans.filter { drinks < it.goal }.maxByOrNull { p -> p.reminders().filter { it <= minute }.maxOrNull() ?: -1 }
     }
 
     /** The next dose time after [now] with something still to take. */
