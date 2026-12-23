@@ -179,6 +179,8 @@ async function main() {
     await calls.sweep().catch((err: unknown) => app.log.warn({ err }, "startup call sweep failed"));
     await retention.purge().catch((err: unknown) => app.log.warn({ err }, "startup retention purge failed"));
     await loans.settle().catch((err: unknown) => app.log.warn({ err }, "startup loan sweep failed"));
+    await snaps.sweep().catch((err: unknown) => app.log.warn({ err }, "startup snap sweep failed"));
+    await snaps.removeStrays().catch((err: unknown) => app.log.warn({ err }, "startup snap file check failed"));
   }
   if (!media) app.log.warn("LiveKit not configured: calling returns 503 MEDIA_UNAVAILABLE");
   if (!push.enabled) app.log.warn("FCM not configured: incoming calls ring only while the app is open");

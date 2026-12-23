@@ -68,7 +68,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -118,7 +117,6 @@ import app.vaultchat.ui.theme.Spacing
 import app.vaultchat.ui.theme.screenBackground
 import java.time.Instant
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Just Notes: the screen the app opens on (D-31, owner 2026-11-23). The user's own notes (white cards) and those
@@ -192,13 +190,13 @@ fun NotesScreen(
                 SearchField(query, onChange = { query = it }, modifier = Modifier.padding(horizontal = Spacing.screen))
                 Spacer(Modifier.height(Spacing.md))
             }
-            if (state.offline && state.notes.isEmpty()) {
+            if (state.offline) {
                 StatusBanner(
                     kind = BannerKind.WARNING,
-                    title = stringResource(R.string.notes_offline),
+                    title = stringResource(if (state.notes.isEmpty()) R.string.notes_offline else R.string.notes_offline_kept),
                     actionLabel = stringResource(R.string.notes_retry),
                     onAction = { viewModel.refresh() },
-                    modifier = Modifier.padding(horizontal = Spacing.screen),
+                    modifier = Modifier.padding(start = Spacing.screen, end = Spacing.screen, bottom = Spacing.sm),
                 )
             }
             PullToRefreshBox(
@@ -225,7 +223,7 @@ fun NotesScreen(
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         itemsIndexed(shown, key = { _, n -> n.id }) { index, note ->
-                            NoteCard(note, onClick = { onOpen(note.id) }, modifier = Modifier.staggeredAppear(index))
+                            NoteCard(note, waiting = note.id in state.waiting, onClick = { onOpen(note.id) }, modifier = Modifier.staggeredAppear(index))
                         }
                     }
                 }
@@ -299,7 +297,7 @@ private fun SearchField(query: String, onChange: (String) -> Unit, modifier: Mod
 
 /** A note in the list: the user's own on a white card, a connected person's in mint green (owner 2026-11-23). */
 @Composable
-private fun NoteCard(note: NoteDto, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun NoteCard(note: NoteDto, waiting: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     Surface(
@@ -371,9 +369,9 @@ private fun NoteCard(note: NoteDto, onClick: () -> Unit, modifier: Modifier = Mo
             Spacer(Modifier.height(Spacing.sm))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    relativeTime(note.updatedAt),
+                    if (waiting) stringResource(R.string.note_waiting) else relativeTime(note.updatedAt),
                     style = MaterialTheme.typography.labelSmall,
-                    color = colors.outline,
+                    color = if (waiting) colors.tertiary else colors.outline,
                     modifier = Modifier.weight(1f),
                     maxLines = 1,
                 )
@@ -418,7 +416,6 @@ fun NoteEditorScreen(
     onSessionEnded: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
     var leaving by remember { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
@@ -429,12 +426,9 @@ fun NoteEditorScreen(
     fun leave() {
         if (leaving) return
         leaving = true
-        val saving = viewModel.leave()
-        // Wait a moment for the last save so the list shows it; it carries on in the background if slower.
-        scope.launch {
-            withTimeoutOrNull(1_500) { saving.join() }
-            onBack()
-        }
+        // Kept on the phone at once, so the list shows it; sending it carries on in the background.
+        viewModel.leave()
+        onBack()
     }
     BackHandler(onBack = ::leave)
 
@@ -582,7 +576,7 @@ fun NoteEditorScreen(
     }
 }
 
-/** "Saving…", "Saved" with a tick, or "Not saved" in red; nothing before the first change. */
+/** "Saving…", "Saved" with a tick, "Saved on this phone" without a network, or "Not saved" in red; nothing before the first change. */
 @Composable
 private fun SaveChip(save: SaveState) {
     val colors = MaterialTheme.colorScheme
@@ -592,7 +586,7 @@ private fun SaveChip(save: SaveState) {
             Row(Modifier.padding(horizontal = Spacing.md, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 when (save) {
                     SaveState.SAVING -> CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = colors.onSurfaceVariant)
-                    SaveState.SAVED -> Icon(AppIcons.Done, contentDescription = null, tint = colors.primary, modifier = Modifier.size(14.dp))
+                    SaveState.SAVED, SaveState.KEPT -> Icon(AppIcons.Done, contentDescription = null, tint = colors.primary, modifier = Modifier.size(14.dp))
                     else -> {}
                 }
                 if (!failed) Spacer(Modifier.width(6.dp))
@@ -600,6 +594,7 @@ private fun SaveChip(save: SaveState) {
                     when (save) {
                         SaveState.SAVING -> stringResource(R.string.note_saving)
                         SaveState.SAVED -> stringResource(R.string.note_saved)
+                        SaveState.KEPT -> stringResource(R.string.note_kept)
                         else -> stringResource(R.string.note_save_failed_short)
                     },
                     style = MaterialTheme.typography.labelMedium,

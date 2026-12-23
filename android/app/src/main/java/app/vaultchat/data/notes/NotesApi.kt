@@ -49,24 +49,30 @@ data class NotesDto(val items: List<NoteDto>)
 private data class NoteBody(val title: String, val body: String)
 
 @Serializable
+private data class NewNoteBody(val id: String, val title: String, val body: String)
+
+@Serializable
 private data class LineBody(val body: String)
 
 /** Notes kept on the server: the user's own and those of the people they are connected with (D-31). */
-class NotesApi(private val http: HttpJson, private val caller: AuthorizedCaller) {
-    suspend fun list(): ApiResult<NotesDto> = caller.call { http.get("api/v1/notes", NotesDto.serializer(), it) }
+class NotesApi(private val http: HttpJson, private val caller: AuthorizedCaller) : NotesRemote {
+    override suspend fun list(): ApiResult<NotesDto> = caller.call { http.get("api/v1/notes", NotesDto.serializer(), it) }
 
-    suspend fun create(title: String, body: String): ApiResult<NoteDto> =
-        caller.call { http.post("api/v1/notes", NoteBody(title, body), NoteBody.serializer(), NoteDto.serializer(), it) }
+    override suspend fun get(id: String): ApiResult<NoteDto> = caller.call { http.get("api/v1/notes/$id", NoteDto.serializer(), it) }
 
-    suspend fun update(id: String, title: String, body: String): ApiResult<NoteDto> =
+    /** The phone chooses [id], so sending the same note again cannot make a second one. */
+    override suspend fun create(id: String, title: String, body: String): ApiResult<NoteDto> =
+        caller.call { http.post("api/v1/notes", NewNoteBody(id, title, body), NewNoteBody.serializer(), NoteDto.serializer(), it) }
+
+    override suspend fun update(id: String, title: String, body: String): ApiResult<NoteDto> =
         caller.call { http.patch("api/v1/notes/$id", NoteBody(title, body), NoteBody.serializer(), NoteDto.serializer(), it) }
 
-    suspend fun delete(id: String): ApiResult<Unit> = caller.call { http.delete("api/v1/notes/$id", it) }
+    override suspend fun delete(id: String): ApiResult<Unit> = caller.call { http.delete("api/v1/notes/$id", it) }
 
-    suspend fun addLine(id: String, body: String): ApiResult<NoteDto> =
+    override suspend fun addLine(id: String, body: String): ApiResult<NoteDto> =
         caller.call { http.post("api/v1/notes/$id/lines", LineBody(body), LineBody.serializer(), NoteDto.serializer(), it) }
 
-    suspend fun deleteLine(id: String, lineId: String): ApiResult<Unit> =
+    override suspend fun deleteLine(id: String, lineId: String): ApiResult<Unit> =
         caller.call { http.delete("api/v1/notes/$id/lines/$lineId", it) }
 
     companion object {

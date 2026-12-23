@@ -140,10 +140,31 @@ export class NoteService {
     return rows.map((n) => view(userId, n, nicknames));
   }
 
-  async create(userId: string, input: { title: string; body: string }): Promise<NoteView> {
+  /** One note the user can see. */
+  get(userId: string, id: string): Promise<NoteView> {
+    return this.noteView(userId, id);
+  }
+
+  /**
+   * [input.id] is chosen by the phone, so a note sent again because the first answer got lost does not become a second
+   * note: its text is saved into the one that is already there.
+   */
+  async create(userId: string, input: { id?: string | undefined; title: string; body: string }): Promise<NoteView> {
+    const text = { title: input.title, body: input.body };
+    if (input.id) {
+      const known = await this.prisma.note.findUnique({ where: { id: input.id }, select: { userId: true } });
+      if (known && known.userId !== userId) throw appError(409, "CONFLICT");
+      if (known) return this.update(userId, input.id, text);
+    }
     const count = await this.prisma.note.count({ where: { userId } });
     if (count >= NOTES_PER_USER_MAX) throw appError(409, "CONFLICT");
-    const created = await this.prisma.note.create({ data: { userId, title: input.title, body: input.body }, include });
+    const created = await this.prisma.note
+      .create({ data: { ...(input.id ? { id: input.id } : {}), userId, ...text }, include })
+      .catch((err: unknown) => {
+        // The same note sent twice at the same moment: the phone tries again and finds the first one.
+        if ((err as { code?: string }).code === "P2002") throw appError(409, "CONFLICT");
+        throw err;
+      });
     this.changed(userId, created.id);
     return view(userId, created);
   }

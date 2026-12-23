@@ -1,3 +1,4 @@
+import { gunzipSync } from "node:zlib";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../src/app.js";
@@ -87,6 +88,35 @@ describe.skipIf(!TEST_DB_URL)("notes (PostgreSQL)", () => {
     const [userAId, userBId] = [ua, ub].sort();
     await database.prisma.connection.create({ data: { userAId: userAId!, userBId: userBId! } });
   }
+
+  it("a note sent again with the phone's own id stays one note, and nobody else can take that id", async () => {
+    const [alice, bob] = [await login("alice"), await login("bob")];
+    const id = "0b9f6a52-7a0f-4a55-9a51-0c1a2b3c4d5e";
+    expect((await req(alice, "POST", "/notes", { id, body: "written on the train" })).json().id).toBe(id);
+    // The answer got lost and the user went on writing: the same note again, with newer text.
+    const again = await req(alice, "POST", "/notes", { id, body: "written on the train, and at home" });
+    expect(again.statusCode).toBe(201);
+    const items = (await req(alice, "GET", "/notes")).json().items;
+    expect(items.map((n: { id: string; body: string }) => [n.id, n.body])).toEqual([[id, "written on the train, and at home"]]);
+    expect((await req(bob, "POST", "/notes", { id, body: "mine" })).statusCode).toBe(409);
+    expect((await req(alice, "POST", "/notes", { id: "not-an-id", body: "x" })).statusCode).toBe(400);
+    // One note on its own, for its writer only here.
+    expect((await req(alice, "GET", `/notes/${id}`)).json()).toMatchObject({ id, body: "written on the train, and at home", mine: true });
+    expect((await req(bob, "GET", `/notes/${id}`)).statusCode).toBe(404);
+  });
+
+  it("compresses a long list for a phone that accepts it", async () => {
+    const alice = await login("alice");
+    await req(alice, "POST", "/notes", { body: "milk, eggs, bread, ".repeat(500) });
+    const get = (encoding?: string) =>
+      app.inject({ method: "GET", url: "/api/v1/notes", headers: { authorization: `Bearer ${alice}`, ...(encoding ? { "accept-encoding": encoding } : {}) } });
+    const plain = await get();
+    const small = await get("gzip");
+    expect(plain.headers["content-encoding"]).toBeUndefined();
+    expect(small.headers["content-encoding"]).toBe("gzip");
+    expect(small.rawPayload.length).toBeLessThan(plain.rawPayload.length / 5);
+    expect(JSON.parse(gunzipSync(small.rawPayload).toString())).toEqual(plain.json());
+  });
 
   it("hides notes from people the writer is not connected with", async () => {
     const alice = await login("alice");

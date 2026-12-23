@@ -6,6 +6,8 @@ import app.vaultchat.data.network.ApiResult
 import app.vaultchat.data.notes.NoteDto
 import app.vaultchat.data.notes.NoteLineDto
 import app.vaultchat.data.notes.NotesApi
+import app.vaultchat.data.notes.NotesRepository
+import app.vaultchat.data.notes.SendResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -17,12 +19,13 @@ import kotlinx.coroutines.flow.filterIsInstance
 import app.vaultchat.domain.realtime.RealtimeSignals
 import app.vaultchat.domain.realtime.RealtimeSignal
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import java.util.UUID
 
 data class NotesState(
     val loading: Boolean = true,
     val notes: List<NoteDto> = emptyList(),
+    /** Ids of the user's notes with text the server does not have yet. */
+    val waiting: Set<String> = emptySet(),
     val offline: Boolean = false,
     /** A pull-to-refresh is running. */
     val refreshing: Boolean = false,
@@ -31,14 +34,18 @@ data class NotesState(
 )
 
 /** The list of the user's own notes, the screen the app opens on (D-31, owner 2026-11-23). */
-class NotesViewModel(private val api: NotesApi, signals: RealtimeSignals? = null) : ViewModel() {
+class NotesViewModel(private val repo: NotesRepository, signals: RealtimeSignals? = null) : ViewModel() {
     private val _state = MutableStateFlow(NotesState())
     val state: StateFlow<NotesState> = _state.asStateFlow()
 
     init {
+        // The phone's copy shows at once, also without a network.
+        viewModelScope.launch {
+            repo.state.collect { on -> _state.update { it.copy(notes = on.notes, waiting = on.waiting, loading = it.loading && on.notes.isEmpty()) } }
+        }
         // Live notes (owner 2026-11-26): a note or a line added by anyone shows at once, without pulling to refresh.
         signals?.let { live ->
-            viewModelScope.launch { live.signals.filterIsInstance<RealtimeSignal.NotesChanged>().collect { refresh() } }
+            viewModelScope.launch { live.signals.filterIsInstance<RealtimeSignal.NotesChanged>().collect { repo.refreshOne(it.noteId) } }
         }
     }
 
@@ -46,18 +53,23 @@ class NotesViewModel(private val api: NotesApi, signals: RealtimeSignals? = null
     fun refresh(pulled: Boolean = false) {
         if (pulled) _state.update { it.copy(refreshing = true) }
         viewModelScope.launch {
-            when (val r = api.list()) {
-                is ApiResult.Ok -> _state.update { it.copy(loading = false, refreshing = false, notes = r.value.items, offline = false) }
-                is ApiResult.HttpError -> _state.update {
-                    if (r.status == 401) it.copy(signedOut = true) else it.copy(loading = false, refreshing = false, offline = true)
-                }
-                ApiResult.NetworkError -> _state.update { it.copy(loading = false, refreshing = false, offline = true) }
+            val r = repo.refresh()
+            _state.update {
+                if (r is ApiResult.HttpError && r.status == 401) it.copy(signedOut = true)
+                else it.copy(loading = false, refreshing = false, offline = r !is ApiResult.Ok)
             }
         }
     }
 }
 
-enum class SaveState { IDLE, SAVING, SAVED, FAILED }
+enum class SaveState {
+    IDLE,
+    SAVING,
+    SAVED,
+    /** Safe on the phone; sent when the server can be reached. */
+    KEPT,
+    FAILED,
+}
 
 data class EditorState(
     val loading: Boolean,
@@ -80,11 +92,11 @@ data class EditorState(
 )
 
 /**
- * One note being read or written. Changes are saved on their own shortly after typing stops, and once more when
- * leaving; a new note is created on the server only when it has some text.
+ * One note being read or written. Text is kept on the phone a moment after typing stops and sent shortly after that; leaving
+ * does both at once. A new note is kept only once it has some text.
  */
 class NoteEditorViewModel(
-    private val api: NotesApi,
+    private val repo: NotesRepository,
     noteId: String?,
     /** Outlives this screen, so the last save still finishes after Back. */
     private val outlive: CoroutineScope,
@@ -92,58 +104,55 @@ class NoteEditorViewModel(
     checklist: Boolean = false,
     signals: RealtimeSignals? = null,
 ) : ViewModel() {
-    private var id: String? = noteId
+    /** The phone chooses the id, so a note can be written, closed and opened again before the server knows it. */
+    private val id: String = noteId ?: UUID.randomUUID().toString()
     private val _state = MutableStateFlow(
         EditorState(loading = noteId != null, exists = noteId != null, body = if (noteId == null && checklist) Checklist.OPEN else ""),
     )
     val state: StateFlow<EditorState> = _state.asStateFlow()
-    private val saving = Mutex()
     private var pending: Job? = null
+
+    /** Typed here and not yet kept on the phone. */
     private var dirty = false
 
+    /** The note was there once: when it goes away, it was deleted. */
+    private var seen = false
+
     init {
-        // Live notes: lines added by others (and, on someone else's note, their edits) show while it is open.
-        signals?.let { live ->
-            viewModelScope.launch {
-                live.signals.filterIsInstance<RealtimeSignal.NotesChanged>().collect { signal -> if (signal.noteId == id) reloadFromServer() }
+        viewModelScope.launch {
+            if (noteId != null && repo.find(id) == null) repo.refreshOne(id)
+            if (noteId != null && repo.find(id) == null) {
+                // Neither on the phone nor on the server, or not to be reached: nothing here to write on.
+                _state.update { it.copy(loading = false, mine = false, exists = false, save = SaveState.FAILED) }
             }
+            // Lines added by others, and changes made elsewhere, show while the note is open.
+            repo.state.collect { show(it.notes.firstOrNull { n -> n.id == id }, waiting = id in it.waiting) }
         }
+        // The network is back: what was kept goes out, and the note says so.
+        signals?.let { live -> viewModelScope.launch { live.connected.collect { if (it && _state.value.save == SaveState.KEPT) send() } } }
     }
 
-    /** Reads this note again; the user's own unsaved typing is never replaced. */
-    private suspend fun reloadFromServer() {
-        val current = id ?: return
-        val r = api.list()
-        if (r !is ApiResult.Ok) return
-        val note = r.value.items.firstOrNull { it.id == current }
+    /** The user's own unsaved typing is never replaced. */
+    private fun show(note: NoteDto?, waiting: Boolean) {
         if (note == null) {
-            if (!_state.value.mine) _state.update { it.copy(deleted = true) }
+            if (seen && !dirty) _state.update { it.copy(deleted = true) }
             return
         }
+        seen = true
+        val replaceText = !note.mine || !dirty
         _state.update {
-            val replaceText = !note.mine || !dirty
             it.copy(
-                lines = note.lines,
-                updatedAt = note.updatedAt,
+                loading = false,
                 title = if (replaceText) note.title else it.title,
                 body = if (replaceText) note.body else it.body,
+                mine = note.mine,
+                authorUsername = note.authorName,
+                authorAvatar = note.authorAvatar,
+                lines = note.lines,
+                updatedAt = note.updatedAt,
+                exists = repo.draft(id)?.isNew != true,
+                save = if (it.save == SaveState.IDLE && waiting) SaveState.KEPT else it.save,
             )
-        }
-    }
-
-    init {
-        if (noteId != null) {
-            viewModelScope.launch {
-                // There is no single-note read: the note comes from the user's own list.
-                when (val r = api.list()) {
-                    is ApiResult.Ok -> {
-                        val note = r.value.items.firstOrNull { it.id == noteId }
-                        _state.update { if (note == null) it.copy(loading = false, deleted = true) else it.copy(loading = false, title = note.title, body = note.body, mine = note.mine, authorUsername = note.authorName, authorAvatar = note.authorAvatar, lines = note.lines, updatedAt = note.updatedAt) }
-                    }
-                    is ApiResult.HttpError -> _state.update { if (r.status == 401) it.copy(signedOut = true) else it.copy(loading = false, save = SaveState.FAILED) }
-                    ApiResult.NetworkError -> _state.update { it.copy(loading = false, save = SaveState.FAILED) }
-                }
-            }
         }
     }
 
@@ -166,81 +175,75 @@ class NoteEditorViewModel(
         dirty = true
         pending?.cancel()
         pending = viewModelScope.launch {
-            delay(SAVE_AFTER_MS)
-            save()
+            delay(KEEP_AFTER_MS)
+            keep()
+            delay(SEND_AFTER_MS)
+            send()
         }
     }
 
-    /** Saves what is not saved yet; called on leaving the note. The returned job ends when it is saved. */
-    fun leave(): Job {
-        pending?.cancel()
-        return outlive.launch { if (dirty) save() }
+    /** Puts the text on the phone. */
+    private fun keep() {
+        if (!dirty) return
+        val s = _state.value
+        dirty = false
+        // An empty checklist counts as empty.
+        repo.keep(id, s.title, s.body, empty = s.title.isBlank() && (s.body.isBlank() || Checklist.isEmpty(s.body)))
     }
 
-    private suspend fun save() = saving.withLock {
-        if (!dirty) return@withLock
-        val s = _state.value
-        val existing = id
-        // A new note is created only once it has some text (an empty checklist counts as empty).
-        if (existing == null && s.title.isBlank() && (s.body.isBlank() || Checklist.isEmpty(s.body))) return@withLock
+    /** Keeps and sends what is not saved yet; called on leaving the note. */
+    fun leave() {
+        pending?.cancel()
+        keep()
+        if (repo.draft(id) != null) outlive.launch { repo.send(id) }
+    }
+
+    /** The screen went away some other way (the app was closed, a call came in): the text stays on the phone. */
+    override fun onCleared() = keep()
+
+    private suspend fun send() {
+        if (repo.draft(id) == null) return
         _state.update { it.copy(save = SaveState.SAVING) }
-        val result = if (existing == null) api.create(s.title, s.body) else api.update(existing, s.title, s.body)
-        when (result) {
-            is ApiResult.Ok -> {
-                id = result.value.id
-                // Text typed while this request was on its way is saved by the next round.
-                dirty = _state.value.title != s.title || _state.value.body != s.body
-                _state.update { it.copy(save = SaveState.SAVED, exists = true, updatedAt = result.value.updatedAt) }
+        val r = repo.send(id)
+        _state.update {
+            when (r) {
+                SendResult.SENT -> it.copy(save = SaveState.SAVED, exists = true)
+                SendResult.KEPT -> it.copy(save = SaveState.KEPT)
+                SendResult.REFUSED -> it.copy(save = SaveState.FAILED)
+                SendResult.SIGNED_OUT -> it.copy(signedOut = true)
             }
-            is ApiResult.HttpError -> _state.update { if (result.status == 401) it.copy(signedOut = true) else it.copy(save = SaveState.FAILED) }
-            ApiResult.NetworkError -> _state.update { it.copy(save = SaveState.FAILED) }
         }
     }
 
     /** Adds [text] as a line under the note; true once the server has it. */
     fun addLine(text: String, done: (Boolean) -> Unit) {
-        val existing = id ?: return
         val body = text.trim().take(NotesApi.LINE_MAX)
         if (body.isEmpty() || _state.value.sendingLine) return
         _state.update { it.copy(sendingLine = true, lineFailed = false) }
         viewModelScope.launch {
-            when (val r = api.addLine(existing, body)) {
-                is ApiResult.Ok -> {
-                    _state.update { it.copy(sendingLine = false, lines = r.value.lines, updatedAt = r.value.updatedAt) }
-                    done(true)
-                }
-                is ApiResult.HttpError -> {
-                    _state.update {
-                        when (r.status) {
-                            401 -> it.copy(signedOut = true)
-                            404 -> it.copy(deleted = true)
-                            else -> it.copy(sendingLine = false, lineFailed = true)
-                        }
-                    }
-                    done(false)
-                }
-                ApiResult.NetworkError -> {
-                    _state.update { it.copy(sendingLine = false, lineFailed = true) }
-                    done(false)
+            val r = repo.addLine(id, body)
+            _state.update {
+                when {
+                    r is ApiResult.Ok -> it.copy(sendingLine = false)
+                    r is ApiResult.HttpError && r.status == 401 -> it.copy(signedOut = true)
+                    r is ApiResult.HttpError && r.status == 404 -> it.copy(deleted = true)
+                    else -> it.copy(sendingLine = false, lineFailed = true)
                 }
             }
+            done(r is ApiResult.Ok)
         }
     }
 
     /** Removes a line the user added, or any line under their own note. */
     fun deleteLine(lineId: String) {
-        val existing = id ?: return
         viewModelScope.launch {
-            when (val r = api.deleteLine(existing, lineId)) {
-                is ApiResult.Ok -> _state.update { s -> s.copy(lines = s.lines.filterNot { it.id == lineId }, lineFailed = false) }
-                is ApiResult.HttpError -> _state.update {
-                    when (r.status) {
-                        401 -> it.copy(signedOut = true)
-                        404 -> it.copy(lines = it.lines.filterNot { l -> l.id == lineId })
-                        else -> it.copy(lineFailed = true)
-                    }
+            val r = repo.deleteLine(id, lineId)
+            _state.update {
+                when {
+                    r is ApiResult.Ok -> it.copy(lineFailed = false)
+                    r is ApiResult.HttpError && r.status == 401 -> it.copy(signedOut = true)
+                    else -> it.copy(lineFailed = true)
                 }
-                ApiResult.NetworkError -> _state.update { it.copy(lineFailed = true) }
             }
         }
     }
@@ -248,35 +251,21 @@ class NoteEditorViewModel(
     fun delete() {
         if (!_state.value.mine) return
         pending?.cancel()
-        viewModelScope.launch { saving.withLock { deleteLocked() } }
-    }
-
-    private suspend fun deleteLocked() {
-        run {
-            val existing = id
-            if (existing == null) {
-                dirty = false
-                _state.update { it.copy(deleted = true) }
-                return
-            }
-            when (val r = api.delete(existing)) {
-                is ApiResult.Ok -> {
-                    dirty = false
-                    _state.update { it.copy(deleted = true) }
+        keep()
+        viewModelScope.launch {
+            val r = repo.delete(id)
+            _state.update {
+                when {
+                    r is ApiResult.Ok -> it.copy(deleted = true)
+                    r is ApiResult.HttpError && r.status == 401 -> it.copy(signedOut = true)
+                    else -> it.copy(save = SaveState.FAILED)
                 }
-                is ApiResult.HttpError -> _state.update {
-                    when (r.status) {
-                        401 -> it.copy(signedOut = true)
-                        404 -> it.copy(deleted = true)
-                        else -> it.copy(save = SaveState.FAILED)
-                    }
-                }
-                ApiResult.NetworkError -> _state.update { it.copy(save = SaveState.FAILED) }
             }
         }
     }
 
     private companion object {
-        const val SAVE_AFTER_MS = 800L
+        const val KEEP_AFTER_MS = 250L
+        const val SEND_AFTER_MS = 550L
     }
 }

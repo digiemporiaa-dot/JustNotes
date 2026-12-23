@@ -39,6 +39,14 @@ jobs:
       FCM_API_KEY: ${{ vars.VAULTCHAT_FCM_API_KEY }}
       FCM_SENDER_ID: ${{ vars.VAULTCHAT_FCM_SENDER_ID }}
     steps:
+      # The phones get what was checked and merged, never a branch by mistake. A build that is only for download may
+      # come from any branch.
+      - name: Updates for the phones come from main only
+        if: ${{ inputs.publish && github.ref != 'refs/heads/main' }}
+        working-directory: .
+        run: |
+          echo "::error::Run this on main, or turn off \"Send this build to the phones\"."
+          exit 1
       - uses: actions/checkout@v4
       # Each run gets a higher version number than the last. Offset 1000 because the phones already run
       # builds in the 1000s (the server rejects a versionCode not greater than the one it already offers).

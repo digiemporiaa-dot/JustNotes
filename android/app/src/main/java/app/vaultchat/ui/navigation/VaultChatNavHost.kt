@@ -408,6 +408,8 @@ fun VaultChatNavHost(container: AppContainer) {
         val job = if (!signedIn) null else scope.launch {
             // The EMI days, for the reminders of a loan added on another phone (D-42).
             launch { container.loans.refresh() }
+            // Notes written without a network go out as soon as the server can be reached.
+            launch { container.realtime.connected.collect { if (it) container.notes.flush() } }
             container.wellness.sync()
             container.realtime.signals.collect { if (it is RealtimeSignal.WellnessChanged) container.wellness.sync() }
         }
@@ -468,6 +470,7 @@ fun VaultChatNavHost(container: AppContainer) {
                 container.chatLock.lock()
                 container.passcodeLock.clear()
                 container.wellness.clear()
+                container.notes.clear()
                 container.reminders.stopAll()
                 container.clock.stopAll()
                 container.loans.clear()
@@ -507,7 +510,7 @@ fun VaultChatNavHost(container: AppContainer) {
         }
         composable<NotesRoute> {
             val viewModel: NotesViewModel = viewModel(
-                factory = viewModelFactory { initializer { NotesViewModel(container.notesApi, container.realtime) } },
+                factory = viewModelFactory { initializer { NotesViewModel(container.notes, container.realtime) } },
             )
             NotesScreen(
                 viewModel = viewModel,
@@ -552,7 +555,7 @@ fun VaultChatNavHost(container: AppContainer) {
             val route = entry.toRoute<NoteEditorRoute>()
             val viewModel: NoteEditorViewModel = viewModel(
                 factory = viewModelFactory {
-                    initializer { NoteEditorViewModel(container.notesApi, route.id, container.applicationScope, route.checklist, container.realtime) }
+                    initializer { NoteEditorViewModel(container.notes, route.id, container.applicationScope, route.checklist, container.realtime) }
                 },
             )
             NoteEditorScreen(

@@ -375,6 +375,7 @@
     <string name="notes_new">New note</string>
     <string name="notes_empty_title">No notes yet</string>
     <string name="notes_empty_body">Tap New note to write your first one.</string>
+    <string name="notes_offline_kept">No connection. You can go on writing; it is sent later.</string>
     <string name="notes_offline">Can\'t reach the server. Pull down or try again.</string>
     <string name="notes_retry">Try again</string>
     <string name="notes_untitled">Untitled</string>
@@ -388,6 +389,8 @@
     <string name="note_cancel">Keep note</string>
     <string name="note_saving">Saving…</string>
     <string name="note_saved">Saved</string>
+    <string name="note_kept">Saved on this phone</string>
+    <string name="note_waiting">On this phone, not sent yet</string>
     <string name="notes_search_hint">Search your notes</string>
     <string name="notes_search_clear">Clear search</string>
     <string name="notes_no_match_title">No matching notes</string>

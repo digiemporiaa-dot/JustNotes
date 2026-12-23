@@ -1,7 +1,11 @@
 package app.vaultchat
 
 import app.vaultchat.data.profile.ProfileApi
+import app.vaultchat.data.JsonFile
 import app.vaultchat.data.notes.NotesApi
+import app.vaultchat.data.notes.NotesRepository
+import app.vaultchat.data.notes.SavedDrafts
+import app.vaultchat.data.notes.SavedNotes
 import android.content.Context
 import android.os.Build
 import app.vaultchat.data.auth.AuthApi
@@ -90,7 +94,16 @@ class AppContainer(context: Context) {
 
     /** Location sharing with the administrator (D-06); the app is used only while it is on. */
     val locationApi = LocationApi(httpJson, caller)
-    val notesApi = NotesApi(httpJson, caller)
+
+    /** The notes, kept on the phone first and sent when the server can be reached. */
+    val notes = NotesRepository(
+        NotesApi(httpJson, caller),
+        JsonFile(java.io.File(appContext.filesDir, "notes.json"), SavedNotes.serializer()),
+        JsonFile(java.io.File(appContext.filesDir, "note-drafts.json"), SavedDrafts.serializer()),
+        applicationScope,
+        disk = Dispatchers.IO.limitedParallelism(1),
+        userId = { authRepository.currentUser()?.id },
+    )
     val profileApi = ProfileApi(httpJson, caller)
 
     /** Monthly finance (D-39). An AI answer can take the server up to five minutes (the local AI, D-43). */
