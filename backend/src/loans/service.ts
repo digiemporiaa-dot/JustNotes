@@ -1,8 +1,9 @@
+import { randomUUID } from "node:crypto";
 import type { AiTips } from "../ai/client.js";
 import type { AiService } from "../ai/service.js";
 import { appError } from "../errors.js";
 import { cleanTips, FINANCE_CATEGORIES, type FinanceService, type TipsView } from "../finance/service.js";
-import type { Loan, PrismaClient } from "../generated/prisma/client.js";
+import type { Loan, Prisma, PrismaClient } from "../generated/prisma/client.js";
 import { dueAfter, emisLeft, nextEmi, owed, payFirst, payoff, type Debt, type Payoff } from "./plan.js";
 
 export const LOAN_KINDS = ["home", "car", "bike", "personal", "education", "gold", "card", "gadget", "family", "other"] as const;
@@ -13,6 +14,10 @@ export const TENURE_MAX = 480;
 export const RATE_MAX = 6000;
 /** AI plans a user may ask for in a day: each one costs the owner money. */
 export const ADVICE_PER_DAY = 5;
+/** An EMI is added by itself from 04:00 UTC of its day: 9:30 in India, after the phone's reminder of that morning. */
+const AUTO_AFTER_MS = 4 * 60 * 60 * 1000;
+/** Several EMIs caught up at once have the same time. */
+const NEWEST: Prisma.LoanPaymentOrderByWithRelationInput[] = [{ createdAt: "desc" }, { due: { sort: "desc", nulls: "last" } }, { id: "asc" }];
 const PAYMENTS_SHOWN = 24;
 const PAYMENTS_PER_LOAN_MAX = 2000;
 
@@ -25,6 +30,8 @@ export interface LoanInput {
   tenure: number;
   paid: number;
   nextDue: string;
+  /** Mark each EMI as paid and add it to the expenses on its day. Left out: as it was, and on for a new loan. */
+  auto?: boolean;
 }
 export interface PaymentInput {
   id: string;
@@ -37,8 +44,9 @@ export interface PaymentInput {
   /** Also note it as an expense in the finance module, which connected people see. */
   finance: boolean;
 }
-export interface LoanView extends Omit<LoanInput, "nextDue"> {
+export interface LoanView extends Omit<LoanInput, "nextDue" | "auto"> {
   id: string;
+  auto: boolean;
   left: number;
   balance: number;
   /** What the next EMI will be: the last one is often smaller. Null once the loan is finished, as is the day. */
@@ -100,7 +108,7 @@ export class LoanService {
 
   async list(userId: string): Promise<LoansView> {
     const [rows, plan, usual, ai] = await Promise.all([
-      this.prisma.loan.findMany({ where: { userId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], include: { payments: { orderBy: [{ createdAt: "desc" }, { id: "asc" }], take: PAYMENTS_SHOWN } } }),
+      this.prisma.loan.findMany({ where: { userId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], include: { payments: { orderBy: NEWEST, take: PAYMENTS_SHOWN } } }),
       this.prisma.loanPlan.findUnique({ where: { userId } }),
       this.usualMonth(userId),
       this.ai?.current() ?? null,
@@ -127,6 +135,7 @@ export class LoanService {
           nextAmount: left > 0 ? nextEmi(d).amount : null,
           nextDue: left > 0 ? d.due : null,
           dueDay: r.dueDay,
+          auto: r.autoFrom !== null,
           payments: r.payments.map((p) => ({ id: p.id, kind: p.kind, due: p.due ? iso(p.due) : null, day: iso(p.day), amount: p.amount })),
         };
       }),
@@ -179,7 +188,10 @@ export class LoanService {
       const balance = same ? Number(old.balance) : owed(input.emi, input.rate, count);
       // Also refuses numbers no loan has, which could not be paid off in that time.
       if (!same && (count < 1 || emisLeft({ emi: input.emi, rate: input.rate, balance }) !== count)) throw appError(400, "VALIDATION_FAILED");
-      const data = { name, kind: input.kind, emi: input.emi, rate: input.rate, paid: input.paid, balance: BigInt(balance), nextDue: due, dueDay };
+      // EMIs of the past may already be in the expenses: only those from today on are added by themselves.
+      const auto = input.auto ?? (old ? old.autoFrom !== null : true);
+      const autoFrom = !auto ? null : old?.autoFrom && due === old.nextDue ? old.autoFrom : date(iso(this.now()));
+      const data = { name, kind: input.kind, emi: input.emi, rate: input.rate, paid: input.paid, balance: BigInt(balance), nextDue: due, dueDay, autoFrom };
       if (old) {
         await tx.loan.update({ where: { id }, data });
         return;
@@ -189,6 +201,57 @@ export class LoanService {
       // Someone else's loan has this id.
       if (created.count === 0) throw appError(404, "NOT_FOUND");
     });
+    await this.settle(id);
+  }
+
+  /**
+   * Marks the EMIs whose day has come as paid and adds them to the expenses of that month (owner 2026-12-23), for one loan
+   * or all. Run every few minutes; days missed while the server was down are caught up, each in its own month.
+   */
+  async settle(id?: string): Promise<number> {
+    const until = date(iso(new Date(this.now().getTime() - AUTO_AFTER_MS)));
+    const ready = await this.prisma.$queryRaw<{ id: string; user_id: string }[]>`
+      SELECT id::text AS id, user_id::text AS user_id FROM loans
+      WHERE balance > 0 AND next_due >= auto_from AND next_due <= ${until}::date AND (${id ?? null}::uuid IS NULL OR id = ${id ?? null}::uuid)
+      ORDER BY next_due LIMIT 500`;
+    let settled = 0;
+    let failure: unknown = null;
+    for (const r of ready) {
+      try {
+        const count = await this.prisma.$transaction(async (tx) => {
+          let n = 0;
+          for (let loan = await lock(tx, r.user_id, r.id); loan?.autoFrom && loan.balance > 0n && loan.nextDue >= loan.autoFrom && loan.nextDue <= until; loan = await tx.loan.findUnique({ where: { id: r.id } })) {
+            // Set back by a form that was open while it was added: the user decides.
+            if (await tx.loanPayment.findFirst({ where: { loanId: loan.id, due: loan.nextDue }, select: { id: true } })) break;
+            await this.record(tx, r.user_id, loan, { id: randomUUID(), kind: "emi", ...nextEmi(debt(loan)), day: loan.nextDue, finance: true });
+            n++;
+          }
+          return n;
+        });
+        settled += count;
+        if (count > 0) this.finance?.changed(r.user_id);
+      } catch (err) {
+        // One loan that fails does not hold up the others.
+        failure ??= err;
+      }
+    }
+    if (failure) throw failure;
+    return settled;
+  }
+
+  /** Writes one payment of a loan held by [lock], and its expense. */
+  private async record(tx: Tx, userId: string, loan: Loan, p: { id: string; kind: "emi" | "extra"; amount: number; principal: number; day: Date; finance: boolean }): Promise<void> {
+    const emi = p.kind === "emi";
+    await tx.loanPayment.create({ data: { id: p.id, loanId: loan.id, kind: p.kind, due: emi ? loan.nextDue : null, day: p.day, amount: p.amount, principal: BigInt(p.principal), createdAt: this.now() } });
+    await tx.loan.update({
+      where: { id: loan.id },
+      data: { balance: loan.balance - BigInt(p.principal), ...(emi ? { paid: loan.paid + 1, nextDue: date(dueAfter(iso(loan.nextDue), loan.dueDay)) } : {}) },
+    });
+    if (!p.finance) return;
+    // Without the loan's name: connected people see this entry.
+    const entry = { id: p.id, userId, day: p.day, kind: "expense", amount: p.amount, category: "loan", note: emi ? "EMI" : "Extra payment" };
+    const { count } = await tx.financeEntry.createMany({ data: entry, skipDuplicates: true });
+    if (count === 0) throw appError(409, "CONFLICT");
   }
 
   /** What was noted in the finance module stays there. */
@@ -211,17 +274,7 @@ export class LoanService {
       if (input.kind === "extra" && !input.amount) throw appError(400, "VALIDATION_FAILED");
       if ((await tx.loanPayment.count({ where: { loanId } })) >= PAYMENTS_PER_LOAN_MAX) throw appError(409, "CONFLICT");
       const { amount, principal } = input.kind === "emi" ? nextEmi(d) : { amount: input.amount!, principal: Math.min(input.amount!, d.balance) };
-      await tx.loanPayment.create({ data: { id: input.id, loanId, kind: input.kind, due: input.kind === "emi" ? loan.nextDue : null, day, amount, principal: BigInt(principal), createdAt: this.now() } });
-      await tx.loan.update({
-        where: { id: loanId },
-        data: { balance: BigInt(d.balance - principal), ...(input.kind === "emi" ? { paid: loan.paid + 1, nextDue: date(dueAfter(d.due, loan.dueDay)) } : {}) },
-      });
-      if (input.finance) {
-        // Without the loan's name: connected people see this entry.
-        const entry = { id: input.id, userId, day, kind: "expense", amount, category: "loan", note: input.kind === "emi" ? "EMI" : "Extra payment" };
-        const { count } = await tx.financeEntry.createMany({ data: entry, skipDuplicates: true });
-        if (count === 0) throw appError(409, "CONFLICT");
-      }
+      await this.record(tx, userId, loan, { id: input.id, kind: input.kind, amount, principal, day, finance: input.finance });
       return input.finance;
     });
     if (noted) this.finance?.changed(userId);
@@ -232,7 +285,7 @@ export class LoanService {
     const removed = await this.prisma.$transaction(async (tx) => {
       const loan = await lock(tx, userId, loanId);
       if (!loan) throw appError(404, "NOT_FOUND");
-      const payments = await tx.loanPayment.findMany({ where: { loanId }, orderBy: [{ createdAt: "desc" }, { id: "asc" }], take: 1 });
+      const payments = await tx.loanPayment.findMany({ where: { loanId }, orderBy: NEWEST, take: 1 });
       const last = payments[0];
       if (last?.id !== paymentId) {
         if (await tx.loanPayment.findFirst({ where: { id: paymentId, loanId }, select: { id: true } })) throw appError(409, "CONFLICT");
@@ -241,7 +294,10 @@ export class LoanService {
       await tx.loanPayment.delete({ where: { id: paymentId } });
       await tx.loan.update({
         where: { id: loanId },
-        data: { balance: loan.balance + last.principal, ...(last.due ? { paid: Math.max(0, loan.paid - 1), nextDue: last.due } : {}) },
+        data: { balance: loan.balance + last.principal, ...(last.due ? { paid: Math.max(0, loan.paid - 1), nextDue: last.due } : {}),
+          // An EMI taken back did not go out: it waits for the user, and the ones after it are added by themselves again.
+          ...(last.due && loan.autoFrom ? { autoFrom: new Date(Math.max(loan.autoFrom.getTime(), last.due.getTime() + DAY_MS)) } : {}),
+        },
       });
       return (await tx.financeEntry.deleteMany({ where: { id: paymentId, userId } })).count;
     });
@@ -277,10 +333,12 @@ export class LoanService {
   }
 }
 
+type Tx = Pick<PrismaClient, "$queryRaw" | "loan" | "loanPayment" | "financeEntry">;
+
 const debt = (r: Loan): Debt => ({ emi: r.emi, rate: r.rate, balance: Number(r.balance), due: iso(r.nextDue) });
 
 /** Reads the user's loan and holds it, so two changes at once follow each other. */
-async function lock(tx: Pick<PrismaClient, "$queryRaw" | "loan">, userId: string, id: string): Promise<Loan | null> {
+async function lock(tx: Tx, userId: string, id: string): Promise<Loan | null> {
   await tx.$queryRaw`SELECT 1 FROM loans WHERE id = ${id}::uuid AND user_id = ${userId}::uuid FOR UPDATE`;
   return tx.loan.findFirst({ where: { id, userId } });
 }

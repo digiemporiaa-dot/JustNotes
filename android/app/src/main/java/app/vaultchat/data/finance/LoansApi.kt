@@ -26,6 +26,8 @@ data class LoanDto(
     val nextAmount: Long? = null,
     val nextDue: String? = null,
     val dueDay: Int,
+    /** Each EMI is marked as paid and added to the expenses on its day; null from a server that cannot do that yet. */
+    val auto: Boolean? = null,
     /** Newest first. */
     val payments: List<LoanPaymentDto> = emptyList(),
 )
@@ -57,7 +59,17 @@ data class LoansDto(
 }
 
 @Serializable
-data class LoanBody(val name: String, val kind: String, val emi: Long, val rate: Int?, val tenure: Int, val paid: Int, val nextDue: String)
+data class LoanBody(
+    val name: String,
+    val kind: String,
+    val emi: Long,
+    val rate: Int?,
+    val tenure: Int,
+    val paid: Int,
+    val nextDue: String,
+    /** Null (left out) keeps it as it was; for a new loan that is on. */
+    val auto: Boolean? = null,
+)
 
 /** [finance]: also note it as an expense in the finance module, which connected people see. */
 @Serializable

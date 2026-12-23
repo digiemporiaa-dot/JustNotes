@@ -168,6 +168,7 @@ class LoansViewModelTest {
         // An extra payment has no due day, and a missing rate is sent as such.
         assertEquals("""{"id":"p","kind":"extra","amount":100,"day":"2026-12-23","finance":false}""", Json.encodeToString(PaymentBody.serializer(), PaymentBody("p", "extra", amount = 100, day = "2026-12-23", finance = false)))
         assertTrue(Json.encodeToString(LoanBody.serializer(), LoanBody("Bike", "bike", 1, null, 2, 0, "2026-12-28")).contains("\"rate\":null"))
+        assertFalse("left out unless changed", Json.encodeToString(LoanBody.serializer(), LoanBody("Bike", "bike", 1, null, 2, 0, "2026-12-28")).contains("auto"))
         val d = LoansDto(financeIncome = 50_000_00, expenses = 20_000_00, emis = 5_000_00)
         assertEquals(25_000_00L, d.leftOver)
         assertEquals(35_000_00L, d.copy(income = 60_000_00).leftOver)

@@ -678,6 +678,8 @@ model Loan {
   nextDue   DateTime @map("next_due") @db.Date
   /// Day of the month EMIs fall on; 31 is the last day of a shorter month
   dueDay    Int      @map("due_day") @db.SmallInt
+  /// EMIs due from this day on are marked as paid by themselves; null = the user marks each one
+  autoFrom  DateTime? @map("auto_from") @db.Date
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 

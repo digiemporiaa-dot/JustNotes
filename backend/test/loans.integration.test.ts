@@ -19,6 +19,8 @@ describe.skipIf(!TEST_DB_URL)("loans and EMIs (PostgreSQL)", () => {
   let database: PrismaDatabase;
   let auth: AuthService;
   let app: FastifyInstance;
+  let loans: LoanService;
+  let clock: Date | null = null;
   let ai: AiService;
   let ip = 0;
   let signals: string[][] = [];
@@ -43,16 +45,18 @@ describe.skipIf(!TEST_DB_URL)("loans and EMIs (PostgreSQL)", () => {
     await database.prisma.aiProvider.deleteMany();
     signals = [];
     asked = [];
+    clock = null;
     answer = async () => good;
     logs = captureLogs(config);
     ai = new AiService(database.prisma, config.ADMIN_TOTP_ENC_KEY!, async (r) => (asked.push(r), answer()));
     const finance = new FinanceService(database.prisma, ai, { publish: (ids, e) => void (e.type === "finance.changed" && signals.push([...ids].sort())) });
+    loans = new LoanService(database.prisma, ai, finance, () => clock ?? new Date());
     app = buildApp({
       config,
       database: { checkReadiness: database.checkReadiness.bind(database), close: async () => {} },
       auth,
       finance,
-      loans: new LoanService(database.prisma, ai, finance),
+      loans,
       logger: logs.logger,
     });
     await app.ready();
@@ -91,7 +95,7 @@ describe.skipIf(!TEST_DB_URL)("loans and EMIs (PostgreSQL)", () => {
     const id = await add(alice.token, loan({ name: "  HDFC bike " }));
     const balance = owed(5_000_00, 1200, 20);
     let view = await read(alice.token);
-    expect(view.loans).toEqual([{ id, name: "HDFC bike", kind: "bike", emi: 5_000_00, rate: 1200, tenure: 24, paid: 4, left: 20, balance, nextAmount: 5_000_00, nextDue: due, dueDay: Number(due.slice(8)), payments: [] }]);
+    expect(view.loans).toEqual([{ id, name: "HDFC bike", kind: "bike", emi: 5_000_00, rate: 1200, tenure: 24, paid: 4, left: 20, balance, nextAmount: 5_000_00, nextDue: due, dueDay: Number(due.slice(8)), auto: true, payments: [] }]);
     expect(view).toMatchObject({ emis: 5_000_00, first: id, pace: { months: expect.any(Number) } });
 
     // Only the name changed: the exact balance stays, also after an extra payment.
@@ -140,6 +144,88 @@ describe.skipIf(!TEST_DB_URL)("loans and EMIs (PostgreSQL)", () => {
     l = view.loans[0];
     expect(l).toMatchObject({ paid: 4, left: 2, balance: owed(5_000_00, 1200, 2), nextDue: due, payments: [] });
     expect((await month(alice.token))[0].entries).toEqual([]);
+  });
+
+  const entries = (id: string) => database.prisma.financeEntry.findMany({ where: { userId: id }, orderBy: { day: "asc" }, select: { day: true, amount: true, category: true, note: true } });
+  const at = (iso: string) => (clock = new Date(iso));
+
+  it("adds each EMI to the expenses of its month by itself", async () => {
+    const alice = await login("alice");
+    at("2027-01-10T12:00:00Z");
+    const id = await add(alice.token, loan({ tenure: 6, paid: 3, nextDue: "2027-01-31" }));
+    signals = [];
+    // Not before 9:30 in India on the day, when the phone has reminded.
+    at("2027-01-31T03:59:00Z");
+    expect(await loans.settle()).toBe(0);
+    at("2027-01-31T04:00:00Z");
+    // Two runs at once add it once.
+    expect((await Promise.all([loans.settle(), loans.settle()])).sort()).toEqual([0, 1]);
+    expect(await loans.settle()).toBe(0);
+    await vi.waitFor(() => expect(signals).toEqual([[alice.id]]));
+    expect((await read(alice.token)).loans[0]).toMatchObject({ paid: 4, left: 2, nextDue: "2027-02-28", payments: [{ kind: "emi", due: "2027-01-31", day: "2027-01-31", amount: 5_000_00 }] });
+
+    // Paid by hand before its day: not added again.
+    at("2027-02-20T12:00:00Z");
+    expect((await pay(alice.token, id, { due: "2027-02-28", day: "2027-02-20" })).statusCode).toBe(204);
+    at("2027-03-01T12:00:00Z");
+    expect(await loans.settle()).toBe(0);
+    // The server was off on the last day; the EMI still lands in its own month, and then it is over.
+    at("2027-05-02T12:00:00Z");
+    expect(await loans.settle()).toBe(1);
+    expect((await read(alice.token)).loans[0]).toMatchObject({ paid: 6, left: 0 });
+    // Two months caught up at once are taken back newest first.
+    const two = await add(alice.token, loan({ name: "Two", nextDue: "2027-05-20" }));
+    at("2027-06-25T12:00:00Z");
+    expect(await loans.settle()).toBe(2);
+    const paid = (await read(alice.token)).loans.find((l: { id: string }) => l.id === two).payments;
+    expect(paid.map((p: { due: string }) => p.due)).toEqual(["2027-06-20", "2027-05-20"]);
+    for (const p of paid) expect((await req(alice.token, "DELETE", `/loans/${two}/payments/${p.id}`)).statusCode).toBe(204);
+    expect(await loans.settle()).toBe(0);
+    expect((await entries(alice.id)).map((e) => [e.day.toISOString().slice(0, 10), e.amount, e.category, e.note])).toEqual([
+      ["2027-01-31", 5_000_00, "loan", "EMI"],
+      ["2027-02-20", 5_000_00, "loan", "EMI"],
+      ["2027-03-31", expect.any(Number), "loan", "EMI"],
+    ]);
+  });
+
+  it("leaves a missed EMI, past ones and loans without it to the user", async () => {
+    const alice = await login("alice");
+    at("2027-01-10T12:00:00Z");
+    const body = loan({ nextDue: "2027-01-15" });
+    const id = await add(alice.token, body);
+    at("2027-01-15T12:00:00Z");
+    expect(await loans.settle()).toBe(1);
+    // It bounced: taken back, it does not come again until marked by hand.
+    const payment = (await read(alice.token)).loans[0].payments[0].id;
+    expect((await req(alice.token, "DELETE", `/loans/${id}/payments/${payment}`)).statusCode).toBe(204);
+    at("2027-01-16T12:00:00Z");
+    expect(await loans.settle()).toBe(0);
+    // Renaming it does not bring it back either.
+    await add(alice.token, { ...body, name: "Bike" }, id);
+    expect(await entries(alice.id)).toEqual([]);
+    expect((await pay(alice.token, id, { due: "2027-01-15", day: "2027-01-16" })).statusCode).toBe(204);
+    at("2027-02-15T12:00:00Z");
+    expect(await loans.settle()).toBe(1);
+    expect(await entries(alice.id)).toHaveLength(2);
+
+    // Saved from a form opened before that: not added a second time.
+    await add(alice.token, loan({ nextDue: "2027-02-15", paid: 5, tenure: 24 }), id);
+    expect(await loans.settle()).toBe(0);
+    await req(alice.token, "DELETE", `/loans/${id}`);
+
+    // Added with an EMI of last month: that one may be in the expenses already.
+    const old = await add(alice.token, loan({ nextDue: "2027-01-05" }));
+    // Switched off, and kept off by an app that does not know the switch.
+    const off = await add(alice.token, loan({ nextDue: "2027-02-16", auto: false }));
+    await add(alice.token, loan({ nextDue: "2027-02-16", name: "Off" }), off);
+    // Due today: added at once.
+    await add(alice.token, loan({ nextDue: "2027-02-15" }));
+    expect(await entries(alice.id)).toHaveLength(3);
+    at("2027-02-20T12:00:00Z");
+    expect(await loans.settle()).toBe(0);
+    const view = (await read(alice.token)).loans as { id: string; auto: boolean; nextDue: string }[];
+    expect(view.find((l) => l.id === old)).toMatchObject({ auto: true, nextDue: "2027-01-05" });
+    expect(view.find((l) => l.id === off)).toMatchObject({ auto: false, nextDue: "2027-02-16" });
   });
 
   it("lets two taps at the same moment pay one EMI", async () => {

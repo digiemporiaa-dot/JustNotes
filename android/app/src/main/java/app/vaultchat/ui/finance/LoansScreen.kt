@@ -268,10 +268,11 @@ private fun LoanCard(loan: LoanDto, today: LocalDate, first: Boolean, busy: Bool
                 color = if (days < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(top = Spacing.xs),
             )
+            if (loan.auto == true && days >= 0) Text(stringResource(R.string.loans_auto_line), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (loan.rate == null) Text(stringResource(R.string.loans_no_rate), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
-                // Prominent when it is time for it, a quiet button before.
-                if (days <= 5) Button(onClick = { onPay(false) }, enabled = !busy) { Text(stringResource(R.string.loans_mark_paid)) } else TextButton(onClick = { onPay(false) }, enabled = !busy) { Text(stringResource(R.string.loans_mark_paid)) }
+                // Prominent when it is time for it, a quiet button before and while it is done by itself.
+                if (days < 0 || (days <= 5 && loan.auto != true)) Button(onClick = { onPay(false) }, enabled = !busy) { Text(stringResource(R.string.loans_mark_paid)) } else TextButton(onClick = { onPay(false) }, enabled = !busy) { Text(stringResource(R.string.loans_mark_paid)) }
                 TextButton(onClick = { onPay(true) }, enabled = !busy) { Text(stringResource(R.string.loans_pay_extra)) }
             }
         }

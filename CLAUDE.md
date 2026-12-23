@@ -73,7 +73,8 @@ decisions there are either recorded as decided or still open; never decide an op
   administrator. Entries go to the AI company chosen in the Admin Console only when the user taps "Get saving tips" (5 a day),
   without a name, and the app names the company. Do not send them automatically or let AI set the score without the owner.
 - Loans and EMIs (D-42, owner 2026-12-23): opened from Finance, seen by the user alone: never show them to connected people or the
-  administrator, never log names or amounts. A paid EMI may add a Finance expense, without the loan's name. The server works out the
+  administrator, never log names or amounts. On its day each EMI is added to that month's Finance expenses
+  by itself (owner; a switch per loan), without the loan's name. The server works out the
   debt-free dates, not the AI; the loans go to the AI company only on the user's tap (5 a day), without the user's name, and the app names
   the company. Do not widen that without the owner.
 - Do not claim end-to-end encryption, guaranteed screenshot prevention, or guaranteed deletion. (Chats set

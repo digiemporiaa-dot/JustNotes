@@ -828,6 +828,8 @@ the deployed system.
 - **Checked:** `test/loan-plan.test.ts` (6), `test/loans.integration.test.ts` (7), the loan tables in `test/delete-user.integration.test.ts`;
   whole suite 220 tests, typecheck, lint and `deploy/postgres/verify-roles.sh` pass locally against PostgreSQL 16. App: `LoansTest` (5),
   `LoansViewModelTest` (4); all 215 unit tests, `assembleDebug` and `lintDebug` pass locally.
+- **EMIs added by themselves (owner 2026-12-23, after v1035):** migration `20261223220000_loans_auto`, `LoanService.settle` every 10 minutes and at
+  start, a switch per loan in the app. Two more in `test/loans.integration.test.ts`. **Needs another backend redeploy, then a new APK.**
 - **Not checked:** the screens and the 9:00 reminder on a phone, and a real answer from an AI company. Balances are worked out from the EMI,
   tenure and rate, so they differ a little from the lender's statement; without a rate the interest cannot be shown.
 - Status: **needs a backend redeploy (runs the migration), then a new APK.**
