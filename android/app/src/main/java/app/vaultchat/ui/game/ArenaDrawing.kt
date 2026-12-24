@@ -576,14 +576,14 @@ fun DrawScope.drawBullets(view: ArenaView, bullets: List<Bullet>, nowMs: Long, m
     }
 }
 
-/** Sparks where a bullet struck a block; a pop, the damage and "Headshot!" where it struck a trooper. */
-fun DrawScope.drawImpacts(view: ArenaView, impacts: List<Impact>, nowMs: Long, text: TextMeasurer, headshot: String) {
+/** [effects] false: the 3D view shows the sparks, so only the numbers. Sparks where a bullet struck a block; a pop, the damage and "Headshot!" where it struck a trooper. */
+fun DrawScope.drawImpacts(view: ArenaView, impacts: List<Impact>, nowMs: Long, text: TextMeasurer, headshot: String, effects: Boolean = true) {
     for (hit in impacts) {
         val age = (nowMs - hit.atMs).coerceAtLeast(0)
         val k = (age / 900f).coerceIn(0f, 1f)
         val c = view.at(hit.at)
         if (hit.side == null) {
-            if (age > 320) continue
+            if (age > 320 || !effects) continue
             val q = age / 320f
             for (s in 0 until 6) {
                 val a = (s * 1.05 + hit.atMs % 7).toFloat()
@@ -594,7 +594,7 @@ fun DrawScope.drawImpacts(view: ArenaView, impacts: List<Impact>, nowMs: Long, t
             drawCircle(Color(0x88B9A98F), view.m(0.12 + 0.25 * q), Offset(c.x, c.y - view.m(0.2 * q)))
             continue
         }
-        if (age < 220) {
+        if (age < 220 && effects) {
             val q = age / 220f
             drawCircle(Color.White.copy(alpha = 1f - q), view.m(0.2 + 0.45 * q), c, style = Stroke(view.m(0.07)))
             star(c, view.m(0.22) * (1f - q * 0.5f), q * 3f, Color(0xFFFFF3B0).copy(alpha = 1f - q))
@@ -617,6 +617,34 @@ fun DrawScope.drawImpacts(view: ArenaView, impacts: List<Impact>, nowMs: Long, t
             }
         }
     }
+}
+
+/** Where the gun points while the right stick is held: dots along the aim, up to the first block. */
+fun DrawScope.drawAimGuide(view: ArenaView, arena: Arena, me: Soldier, aim: Double) {
+    val from = Soldier.muzzle(me.feet, aim)
+    val dir = Vec(cos(aim), sin(aim))
+    val reach = AIM_GUIDE_M * (arena.firstBlock(from, from + dir * AIM_GUIDE_M) ?: 1.0)
+    var d = 0.6
+    while (d < reach) {
+        drawCircle(Color.White.copy(alpha = (0.5 * (1 - d / AIM_GUIDE_M)).toFloat()), view.m(0.045), view.at(from + dir * d))
+        d += 0.55
+    }
+}
+
+private const val AIM_GUIDE_M = 13.0
+
+/** Red at the edges of the screen: a flash when this player is struck, and a slow pulse while little health is left. */
+fun DrawScope.drawDanger(struckMsAgo: Long?, lowHealth: Boolean, nowMs: Long) {
+    val struck = struckMsAgo?.let { (1f - it / 380f).coerceIn(0f, 1f) } ?: 0f
+    val low = if (lowHealth) 0.2f + 0.1f * sin(nowMs / 260.0).toFloat() else 0f
+    val a = max(struck * 0.45f, low)
+    if (a <= 0.01f) return
+    drawRect(
+        Brush.radialGradient(
+            0.55f to Color.Transparent, 1f to Color(0xFFE5173A).copy(alpha = a),
+            center = Offset(size.width / 2f, size.height / 2f), radius = max(size.width, size.height) * 0.6f,
+        ),
+    )
 }
 
 /** When the other trooper is off the screen: a pointer at the edge, toward them. */

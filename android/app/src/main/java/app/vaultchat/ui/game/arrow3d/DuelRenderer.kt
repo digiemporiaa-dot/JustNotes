@@ -11,12 +11,12 @@ import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 
 /**
- * What the game screen hands the 3D view: the scenery for this game's field and, every frame, a fresh [Snapshot3d].
+ * What a game screen hands the 3D view: the world of this game and, every frame, a fresh snapshot [S].
  * Written on the main thread, read on the drawing thread.
  */
-class DuelGlState {
-    @Volatile var scene: Scene3d? = null
-    val snapshot = AtomicReference<Snapshot3d?>(null)
+class DuelGlState<S : Any> {
+    @Volatile var scene: World3d<S>? = null
+    val snapshot = AtomicReference<S?>(null)
 
     /** Set when this phone cannot draw the 3D view (no OpenGL ES 3, a program that will not build): the 2D one is used. */
     @Volatile var failed: Boolean = false
@@ -30,11 +30,11 @@ class DuelGlState {
 }
 
 /**
- * Draws the 3D Arrow Duel with OpenGL ES 3.0 (owner 2026-12-10): a shadow map from the moon, the lit scene, the night
+ * Draws a 3D game (Arrow Duel, owner 2026-12-10; Jet Duel, 2026-12-24) with OpenGL ES 3.0: a shadow map from its [Look3d]'s sun, the lit scene, the
  * sky, see-through things (ice) and soft points (flames, sparks, mist), in that order. The same passes as the desktop
  * preview the look was checked with.
  */
-class DuelRenderer(private val state: DuelGlState) : GLSurfaceView.Renderer {
+class DuelRenderer<S : Any>(private val state: DuelGlState<S>) : GLSurfaceView.Renderer {
     private class Program(val id: Int, private val names: Map<String, Int>) {
         operator fun get(name: String): Int = names[name] ?: -1
     }
@@ -46,7 +46,7 @@ class DuelRenderer(private val state: DuelGlState) : GLSurfaceView.Renderer {
     private var sky: Program? = null
     private var points: Program? = null
     private var meshes: List<GpuMesh> = emptyList()
-    private var meshesFor: Scene3d? = null
+    private var meshesFor: World3d<S>? = null
     private var shadowFbo = 0
     private var shadowTex = 0
     private var emptyVao = 0
@@ -104,16 +104,14 @@ class DuelRenderer(private val state: DuelGlState) : GLSurfaceView.Renderer {
             if (meshesFor !== scene) upload(scene)
             val vw = state.viewWidth.takeIf { it > 0 } ?: width
             val vh = state.viewHeight.takeIf { it > 0 } ?: height
-            val camera = Camera3d(vw.toFloat(), vh.toFloat(), snap.mirror, snap.zoom)
-            val frame = scene.frame(snap, camera)
-            draw(frame, lit, height.toFloat() / vh)
+            draw(scene.draw(snap, vw.toFloat(), vh.toFloat()), scene.look, lit, height.toFloat() / vh)
         } catch (e: RuntimeException) {
             fail(e)
         }
     }
 
-    private fun draw(frame: Frame3d, lit: Program, pixelScale: Float) {
-        // 1. Shadows: depth as the moon sees it.
+    private fun draw(frame: Frame3d, look: Look3d, lit: Program, pixelScale: Float) {
+        // 1. Shadows: depth as the sun sees it.
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, shadowFbo)
         GLES30.glViewport(0, 0, SHADOW_SIZE, SHADOW_SIZE)
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
@@ -144,10 +142,14 @@ class DuelRenderer(private val state: DuelGlState) : GLSurfaceView.Renderer {
         GLES30.glUseProgram(lit.id)
         GLES30.glUniformMatrix4fv(lit["uViewProj"], 1, false, cam.viewProj, 0)
         GLES30.glUniformMatrix4fv(lit["uLightVP"], 1, false, frame.lightViewProj, 0)
-        GLES30.glUniform3f(lit["uSunDir"], Scene3d.SUN.x, Scene3d.SUN.y, Scene3d.SUN.z)
-        GLES30.glUniform3fv(lit["uSunColor"], 1, Scene3d.SUN_COLOR, 0)
+        air(lit, look)
+        GLES30.glUniform3fv(lit["uSunColor"], 1, look.sunColor, 0)
+        GLES30.glUniform3fv(lit["uSkyLight"], 1, look.skyLight, 0)
+        GLES30.glUniform3fv(lit["uGroundLight"], 1, look.groundLight, 0)
+        GLES30.glUniform3fv(lit["uRim"], 1, look.rim, 0)
+        GLES30.glUniform3fv(lit["uMist"], 1, look.mist, 0)
         GLES30.glUniform3f(lit["uCamPos"], cam.eye.x, cam.eye.y, cam.eye.z)
-        GLES30.glUniform1f(lit["uFog"], Scene3d.FOG)
+        GLES30.glUniform1f(lit["uFog"], look.fog)
         GLES30.glUniform1f(lit["uTime"], frame.timeS)
         GLES30.glUniform1f(lit["uShadowTexel"], 1f / SHADOW_SIZE)
         GLES30.glUniform4fv(lit["uLightPos[0]"], Shaders.MAX_LIGHTS, frame.lightPos, 0)
@@ -166,7 +168,9 @@ class DuelRenderer(private val state: DuelGlState) : GLSurfaceView.Renderer {
         GLES30.glUseProgram(sk.id)
         GLES30.glUniformMatrix4fv(sk["uInvViewProj"], 1, false, cam.invViewProj, 0)
         GLES30.glUniform3f(sk["uCamPos"], cam.eye.x, cam.eye.y, cam.eye.z)
-        GLES30.glUniform3f(sk["uSunDir"], Scene3d.SUN.x, Scene3d.SUN.y, Scene3d.SUN.z)
+        air(sk, look)
+        GLES30.glUniform1f(sk["uStars"], look.stars)
+        GLES30.glUniform3fv(sk["uCloud"], 1, look.cloud, 0)
         GLES30.glUniform1f(sk["uTime"], frame.timeS)
         GLES30.glBindVertexArray(emptyVao)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
@@ -206,6 +210,18 @@ class DuelRenderer(private val state: DuelGlState) : GLSurfaceView.Renderer {
         GLES30.glBindVertexArray(0)
     }
 
+    /** The sky's colours, which the sky and everything that fades into it share. */
+    private fun air(p: Program, look: Look3d) {
+        GLES30.glUniform3f(p["uSunDir"], look.sun.x, look.sun.y, look.sun.z)
+        GLES30.glUniform3fv(p["uZenith"], 1, look.zenith, 0)
+        GLES30.glUniform3fv(p["uMid"], 1, look.mid, 0)
+        GLES30.glUniform3fv(p["uHorizon"], 1, look.horizon, 0)
+        GLES30.glUniform3fv(p["uBelow"], 1, look.below, 0)
+        GLES30.glUniform3fv(p["uGlow"], 1, look.glow, 0)
+        GLES30.glUniform4f(p["uGlowDir"], look.glowDir.x, look.glowDir.y, look.glowDir.z, look.glowPower)
+        GLES30.glUniform1f(p["uDisc"], look.disc)
+    }
+
     private fun drawLit(p: Program, d: Draw) {
         if (d.cull) GLES30.glEnable(GLES30.GL_CULL_FACE) else GLES30.glDisable(GLES30.GL_CULL_FACE)
         GLES30.glUniformMatrix4fv(p["uModel"], 1, false, d.model, 0)
@@ -224,7 +240,7 @@ class DuelRenderer(private val state: DuelGlState) : GLSurfaceView.Renderer {
         GLES30.glDrawElements(GLES30.GL_TRIANGLES, m.count, GLES30.GL_UNSIGNED_INT, 0)
     }
 
-    private fun upload(scene: Scene3d) {
+    private fun upload(scene: World3d<S>) {
         for (m in meshes) {
             GLES30.glDeleteVertexArrays(1, intArrayOf(m.vao), 0)
             GLES30.glDeleteBuffers(2, m.buffers, 0)

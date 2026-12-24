@@ -956,6 +956,34 @@ The audit report is not in the repository (it lists open weaknesses, and the rep
 - **Not checked:** whether it helps. Compare a call with the ones measured before: 14 and 19 stops in 162 s, 26 and 29 in 154 s.
 - Status: **needs a redeploy** (no migration) and a new APK on both phones. Either works without the other.
 
+## Jet Duel in 3D (owner 2026-12-24)
+
+- **What:** "games ko or better kro 3d build and all"; picked: Jet Duel first, in the colourful dusk of its 2D look. `ui/game/jet3d/` (`JetScenery` the
+  world from the game's `Arena`, `JetScene` the troopers, bullets, sparks, lights and camera). All made in code: no model or image files.
+- **Shared engine:** `ui/game/arrow3d/World3d.kt`: `DuelRenderer`, `DuelGlView` and the shaders now draw any `World3d`, with its light and sky in a
+  `Look3d`; new materials wood, rock and water. Arrow Duel: see the next section.
+- **Same game:** rules, hit areas, network and server unchanged. The camera shows the play line exactly where the 2D view does, so sticks, names and
+  numbers fit; what hangs beyond a block's outline stays behind the play line. Phones without OpenGL ES 3.0 keep the 2D drawing.
+- **Also:** aim dots in Jet Duel; a jolt when struck and a red edge when struck or low on health in both games.
+- **Checked:** `Jet3dTest` (4: camera, nothing in the way except the rules' blocks, block outlines, frames in every pose) and `Arrow3dTest` (6) pass
+  locally with kotlinc 2.1 and JUnit; the real meshes and GPU programs rendered in headless Edge (WebGL2). About 145,000 triangles.
+- **Not checked:** the Compose screens are not compiled locally (no Android SDK), CI has to show it; smoothness, heat and battery on phones.
+- Status: App only: **needs a new APK**, no redeploy.
+
+## Arrow Duel, new look (owner 2026-12-24)
+
+- **What:** "2nd game bhi kro" and a picture of an archer in a clear, colourful cartoon style ("need this type of graphics"). The dark night of
+  2026-12-10 became a bright day, and the hooded archers became archers after that picture: `ArcherModel` (body, face, hair and ponytail made in
+  code; mine green, the other red), `Valley` (river, pines, far castle, boulders, ivy, doors), banners in the archers' colours, a flag that flies
+  with the rules' wind, a fourth light for a blast, a strike or a glowing arrow. The picture itself is not in the app.
+- **Fixed:** shapes placed with left-handed axes were drawn inside out (the archer facing left; the Jet Duel troopers use the same function).
+- **Overlay:** darker cards, stick and aim dots, because they now lie over a bright sky.
+- **Same game:** rules, hit areas, network and server unchanged; the 2D fallback keeps its old look.
+- **Checked:** `Arrow3dTest` (8, two new: nothing but the towers stands where arrows fly; no part is inside out) and `Jet3dTest` (4) pass locally;
+  frames rendered in headless Edge. About 158,000 triangles (78,000 before) and up to about 400 draws a frame.
+- **Not checked:** Compose code not compiled locally; nothing seen on a phone (smoothness, heat, battery).
+- Status: App only: **needs a new APK**, no redeploy.
+
 ## Next task
 
 1. **Owner: first two-phone test** following `docs/PHONE_TEST_GUIDE.md` (no Firebase needed for it);

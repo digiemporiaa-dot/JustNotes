@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
@@ -82,17 +84,25 @@ import app.vaultchat.domain.game.DuelPhase
 import app.vaultchat.domain.game.DuelState
 import app.vaultchat.domain.game.GameLink
 import app.vaultchat.domain.game.GameRepository
+import app.vaultchat.domain.game.Side
 import app.vaultchat.domain.game.Sticks
 import app.vaultchat.domain.game.Vec
 import app.vaultchat.domain.game.Weapon
 import app.vaultchat.domain.realtime.RealtimeSignals
 import app.vaultchat.domain.treat.TreatKind
 import app.vaultchat.ui.components.AppIcons
+import app.vaultchat.ui.game.arrow3d.DuelGlState
+import app.vaultchat.ui.game.arrow3d.DuelGlView
+import app.vaultchat.ui.game.arrow3d.supports3d
+import app.vaultchat.ui.game.jet3d.JetScene
+import app.vaultchat.ui.game.jet3d.JetSnapshot
+import app.vaultchat.ui.game.jet3d.TrooperLook
 import app.vaultchat.ui.treat.TreatStyle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -216,6 +226,24 @@ private fun ArenaField(controller: DuelController, state: DuelState, peerName: S
     val headshot = stringResource(R.string.game_headshot)
     val stickRadius = with(LocalDensity.current) { 64.dp.toPx() }
     var lastHp by remember(gameId) { mutableStateOf(state.myHp) }
+    // The 3D view (owner 2026-12-24) where the phone can draw it; the 2D drawing while it loads, and where it cannot.
+    val context = LocalContext.current
+    var use3d by remember { mutableStateOf(supports3d(context)) }
+    val gl = remember(gameId) { DuelGlState<JetSnapshot>() }
+    var sceneReady by remember(gameId) { mutableStateOf(false) }
+    /** When the game ended, so that the one without lives falls then. */
+    val overAt = remember(gameId) { longArrayOf(0L) }
+    DisposableEffect(gl) {
+        val main = Handler(Looper.getMainLooper())
+        gl.onFailed = { main.post { use3d = false } }
+        onDispose { gl.onFailed = null }
+    }
+    LaunchedEffect(gl, arena, use3d) {
+        if (!use3d || (gl.scene as? JetScene)?.arena === arena) return@LaunchedEffect
+        gl.scene = withContext(Dispatchers.Default) { JetScene(arena, ArenaView.VISIBLE_H.toFloat()) }
+        sceneReady = true
+    }
+    val three = use3d && sceneReady
 
     LaunchedEffect(gameId) {
         var last = 0L
@@ -236,6 +264,7 @@ private fun ArenaField(controller: DuelController, state: DuelState, peerName: S
         lastHp = state.myHp
     }
 
+    if (use3d) DuelGlView(gl, Modifier.fillMaxSize())
     Canvas(
         Modifier.fillMaxSize().pointerInput(gameId) {
             awaitPointerEventScope {
@@ -287,15 +316,26 @@ private fun ArenaField(controller: DuelController, state: DuelState, peerName: S
             camera[0] += (target.x - camera[0]) * 0.12
             camera[1] += (target.y - camera[1]) * 0.12
         }
-        val view = ArenaView.of(size.width, size.height, Vec(camera[0], camera[1]))
-        drawBackdrop(view, timeS)
-        drawBlocks(view, arena, timeS)
-        val peerWeapon = s.peerWeapon
-        drawSoldier(view, s.peer, s.peerAim, DuelColors.Peer, peerWeapon, s.peerDown(now) || (s.phase == DuelPhase.OVER && s.peerLives == 0), timeS, walk[1], now - s.peerLastShotMs)
-        drawNameTag(view, s.peer.feet, peerName, DuelColors.Peer, text)
-        drawSoldier(view, s.me, s.myAim, DuelColors.Me, s.weapon, s.myDown(now) || (s.phase == DuelPhase.OVER && s.myLives == 0), timeS, walk[0], now - s.myLastShotMs)
-        drawBullets(view, s.bullets, now, DuelColors.Me, DuelColors.Peer)
-        drawImpacts(view, s.impacts, now, text, headshot)
+        val shake = cameraShake(s, now)
+        val still = ArenaView.of(size.width, size.height, Vec(camera[0], camera[1]))
+        val view = ArenaView(still.width, still.height, still.camX + shake.x, still.camY + shake.y, still.scale)
+        if (s.phase != DuelPhase.OVER) overAt[0] = 0L else if (overAt[0] == 0L) overAt[0] = now
+        if (three) {
+            gl.snapshot.set(JetSnapshot(now, view.camX.toFloat(), view.camY.toFloat(), listOf(look(s, false, now, walk[1], overAt[0]), look(s, true, now, walk[0], overAt[0])), s.bullets, s.impacts))
+            drawNameTag(view, s.peer.feet, peerName, DuelColors.Peer, text)
+            if (thumbs.rightId != null && !s.myDown(now) && s.phase != DuelPhase.OVER) drawAimGuide(view, arena, s.me, s.myAim)
+            drawImpacts(view, s.impacts, now, text, headshot, effects = false)
+        } else {
+            drawBackdrop(view, timeS)
+            drawBlocks(view, arena, timeS)
+            val peerWeapon = s.peerWeapon
+            drawSoldier(view, s.peer, s.peerAim, DuelColors.Peer, peerWeapon, s.peerDown(now) || (s.phase == DuelPhase.OVER && s.peerLives == 0), timeS, walk[1], now - s.peerLastShotMs)
+            drawNameTag(view, s.peer.feet, peerName, DuelColors.Peer, text)
+            drawSoldier(view, s.me, s.myAim, DuelColors.Me, s.weapon, s.myDown(now) || (s.phase == DuelPhase.OVER && s.myLives == 0), timeS, walk[0], now - s.myLastShotMs)
+            drawBullets(view, s.bullets, now, DuelColors.Me, DuelColors.Peer)
+            drawImpacts(view, s.impacts, now, text, headshot)
+        }
+        drawDanger(lastHit(s, s.mySide)?.let { now - it }, s.phase == DuelPhase.PLAYING && s.myHp in 1..30, now)
         drawPeerPointer(view, s.peer.feet, DuelColors.Peer)
 
         if (s.phase == DuelPhase.PLAYING || s.phase == DuelPhase.COUNTDOWN) {
@@ -305,6 +345,38 @@ private fun ArenaField(controller: DuelController, state: DuelState, peerName: S
             drawStick(if (thumbs.rightId != null) thumbs.rightOrigin else Offset(size.width - rest, size.height - rest), stickRadius, thumbs.right, thumbs.rightId != null, DuelColors.Gold)
         }
     }
+}
+
+/** One trooper for the 3D view, copied from the state on the main thread. */
+private fun look(s: DuelState, mine: Boolean, now: Long, walk: Double, overAt: Long): TrooperLook {
+    val downUntil = if (mine) s.myDownUntilMs else s.peerDownUntilMs
+    val lost = s.phase == DuelPhase.OVER && (if (mine) s.myLives else s.peerLives) == 0
+    val side = if (mine) s.mySide else s.mySide.other
+    return TrooperLook(
+        soldier = if (mine) s.me else s.peer,
+        aim = if (mine) s.myAim else s.peerAim,
+        weapon = if (mine) s.weapon else s.peerWeapon,
+        mine = mine,
+        walk = walk,
+        sinceShotMs = now - (if (mine) s.myLastShotMs else s.peerLastShotMs),
+        downForMs = when {
+            lost -> now - overAt
+            now < downUntil -> (DuelController.RESPAWN_MS - (downUntil - now)).coerceAtLeast(0)
+            else -> null
+        },
+        sinceBackMs = if (downUntil in 1..now) now - downUntil else Long.MAX_VALUE,
+        sinceHitMs = lastHit(s, side)?.let { now - it } ?: Long.MAX_VALUE,
+    )
+}
+
+/** When a bullet last struck the trooper on [side]; null if none did lately. */
+private fun lastHit(s: DuelState, side: Side): Long? = s.impacts.lastOrNull { it.side == side }?.atMs
+
+/** The picture jolts when this player is struck and a little with each of their shots; metres. */
+private fun cameraShake(s: DuelState, now: Long): Vec {
+    val struck = lastHit(s, s.mySide)?.let { (1.0 - (now - it) / 260.0).coerceIn(0.0, 1.0) } ?: 0.0
+    val shot = (1.0 - (now - s.myLastShotMs) / 90.0).coerceIn(0.0, 1.0)
+    return Vec(sin(now * 0.09) * 0.14, cos(now * 0.113) * 0.11) * (struck * struck) - Vec(cos(s.myAim), sin(s.myAim)) * (0.05 * shot)
 }
 
 /** The server's treat for a won duel whose draw came up empty. */

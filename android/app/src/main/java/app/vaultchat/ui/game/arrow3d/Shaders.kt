@@ -1,8 +1,9 @@
 package app.vaultchat.ui.game.arrow3d
 
 /**
- * The GPU programs of the 3D Arrow Duel (owner 2026-12-10, "Realistic 3D", a dark night look after the owner's mood
- * picture), GLSL ES 3.00 (OpenGL ES 3.0). Original shading written for this game: cool moonlight with soft shadows from a
+ * The GPU programs of the 3D Arrow Duel (owner 2026-12-10, "Realistic 3D"; bright daylight since the owner's
+ * picture of 2026-12-24) and, since 2026-12-24, of the 3D Jet Duel (each world's light and sky: [Look3d]), GLSL ES 3.00 (OpenGL ES 3.0).
+ * Original shading written for these games: sunlight with soft shadows from a
  * shadow map, warm flickering torch light, a starry sky that the distance and a low mist fade into, and brick, soil and
  * grass detail made from noise (no image files).
  */
@@ -19,6 +20,10 @@ object Shaders {
     const val SKIN = 8
     const val CLOTH = 9
     const val METAL = 10
+    const val WOOD = 11
+    /** Natural stone in layers, mossy where it faces up. */
+    const val ROCK = 12
+    const val WATER = 13
 
     /** Vertex layout: position 3, normal 3, colour 3, aux 1 (grass height 0..1, sway). */
     const val STRIDE = 10
@@ -26,10 +31,18 @@ object Shaders {
     /** Torch lights at most. */
     const val MAX_LIGHTS = 4
 
-    /** The night sky's colour for a view direction (no stars); far things fade into it. */
+    /** The sky's colour for a view direction (no stars, no disc); far things fade into it. */
     private const val SKY = """
 uniform vec3 uSunDir;
 uniform float uTime;
+uniform vec3 uZenith;
+uniform vec3 uMid;
+uniform vec3 uHorizon;
+uniform vec3 uBelow;
+// The glow round the low sun; w: how narrow.
+uniform vec3 uGlow;
+uniform vec4 uGlowDir;
+uniform float uDisc;
 
 float hash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise2(vec2 p) {
@@ -41,15 +54,11 @@ float noise2(vec2 p) {
 
 vec3 skyColor(vec3 d) {
     float h = clamp(d.y, -0.2, 1.0);
-    vec3 zenith = vec3(0.006, 0.010, 0.026);
-    vec3 mid = vec3(0.018, 0.028, 0.058);
-    vec3 horizon = vec3(0.065, 0.08, 0.115);
-    vec3 c = mix(horizon, mid, smoothstep(0.0, 0.18, h));
-    c = mix(c, zenith, smoothstep(0.18, 0.85, h));
-    // A faint glow round the moon (off the screen, upper left).
-    float s = max(dot(d, uSunDir), 0.0);
-    c += vec3(0.10, 0.13, 0.20) * pow(s, 6.0) * 0.35;
-    if (h < 0.0) c = mix(c, vec3(0.035, 0.04, 0.05), smoothstep(0.0, -0.2, h));
+    vec3 c = mix(uHorizon, uMid, smoothstep(0.0, 0.18, h));
+    c = mix(c, uZenith, smoothstep(0.18, 0.85, h));
+    float s = max(dot(d, uGlowDir.xyz), 0.0);
+    c += uGlow * pow(s, uGlowDir.w);
+    if (h < 0.0) c = mix(c, uBelow, smoothstep(0.0, -0.2, h));
     return c;
 }
 """
@@ -123,6 +132,10 @@ uniform float uShadowTexel;
 uniform vec4 uLightPos[4];
 uniform vec3 uLightColor[4];
 uniform int uLightCount;
+uniform vec3 uSkyLight;
+uniform vec3 uGroundLight;
+uniform vec3 uRim;
+uniform vec3 uMist;
 """ + SKY + TONE + """
 float hash3(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
 float noise3(vec3 p) {
@@ -213,9 +226,42 @@ void main() {
         rough = 0.8;
     } else if (uMaterial == 10) {
         metal = 1.0;
+    } else if (uMaterial == 11) {
+        // Planks, with the grain along them.
+        vec3 an = abs(n);
+        vec2 uv = an.x > 0.6 ? vWorld.zy : (an.y > 0.6 ? vWorld.xz : vWorld.xy);
+        float plank = uv.y / 0.3;
+        float id = floor(plank);
+        float gap = min(fract(plank), 1.0 - fract(plank)) * 0.3;
+        float grain = noise2(vec2(uv.x * 1.6 + id * 7.3, uv.y * 26.0));
+        albedo *= (0.72 + 0.35 * hash2(vec2(id, 3.0))) * (0.8 + 0.35 * grain) * mix(0.3, 1.0, smoothstep(0.004, 0.02, gap));
+        rough = 0.75;
+    } else if (uMaterial == 12) {
+        float big = noise3(vWorld * vec3(0.7, 1.1, 0.7));
+        float fine = noise3(vWorld * 5.0);
+        float layer = noise2(vec2(vWorld.y * 5.0 + big * 2.5, 3.0));
+        albedo *= (0.6 + 0.5 * big) * (0.78 + 0.34 * layer) * (0.85 + 0.25 * fine);
+        n = normalize(n + (vec3(noise3(vWorld * 3.0), noise3(vWorld * 3.0 + 5.0), noise3(vWorld * 3.0 + 9.0)) - 0.5) * 0.55 * (1.0 - smoothstep(0.7, 0.95, n.y)));
+        float moss = smoothstep(0.55, 0.85, n.y + (fine - 0.5) * 0.4);
+        albedo = mix(albedo, vec3(0.075, 0.17, 0.035) * (0.6 + 0.8 * noise2(vWorld.xz * 6.0)), moss);
+        rough = 0.92;
+    } else if (uMaterial == 13) {
+        // Still water: the sky in it, broken by small waves, brighter the flatter one looks at it.
+        float wx = noise2(vWorld.xz * vec2(0.35, 1.1) + vec2(uTime * 0.25, uTime * 0.12)) - 0.5;
+        float wz = noise2(vWorld.xz * vec2(0.9, 2.3) - vec2(uTime * 0.18, uTime * 0.3)) - 0.5;
+        n = normalize(vec3(wx * 0.10, 1.0, (wx + wz) * 0.09));
+        vec3 r = reflect(-v, n);
+        r.y = abs(r.y);
+        float f = 0.12 + 0.88 * pow(1.0 - max(dot(n, v), 0.0), 3.0);
+        vec3 w = mix(albedo, skyColor(normalize(r)), f);
+        w += uGlow * 1.6 * pow(max(dot(r, uGlowDir.xyz), 0.0), 220.0);
+        vec3 far = vWorld - uCamPos;
+        w = mix(w, skyColor(normalize(far)), 1.0 - exp(-length(far) * uFog));
+        frag = vec4(tone(w), uAlpha);
+        return;
     }
 
-    // Moonlight, with shadows.
+    // Sunlight, with shadows.
     float ndl = dot(n, uSunDir);
     float sh = uMaterial == 5 ? 1.0 : shadowAt(max(ndl, 0.0));
     float diffuseTerm = max(ndl, 0.0);
@@ -223,16 +269,21 @@ void main() {
     vec3 diffuseColor = albedo * (1.0 - metal * 0.85);
     vec3 color = diffuseColor * uSunColor * sh * diffuseTerm;
     color += albedo * uSunColor * sh * translucent * max(-ndl, 0.0);
-    // Night sky above, dark ground below.
-    vec3 sky = vec3(0.045, 0.06, 0.1);
-    vec3 ground = vec3(0.02, 0.02, 0.022);
-    color += diffuseColor * mix(ground, sky, n.y * 0.5 + 0.5) * ao;
+    // The sky's light from above, the ground's from below.
+    color += diffuseColor * mix(uGroundLight, uSkyLight, n.y * 0.5 + 0.5) * ao;
     vec3 h = normalize(uSunDir + v);
     float gloss = 1.0 - rough;
     vec3 specColor = mix(vec3(0.04), albedo, metal);
     float fres = pow(1.0 - max(dot(h, v), 0.0), 5.0);
     float spec = pow(max(dot(n, h), 0.0), mix(8.0, 220.0, gloss * gloss));
     color += uSunColor * sh * spec * gloss * max(ndl, 0.0) * (specColor + (1.0 - specColor) * fres) * 3.0;
+
+    // Metal mirrors the sky above and the ground below.
+    if (metal > 0.0) {
+        vec3 r = reflect(-v, n);
+        vec3 env = mix(uGroundLight * 1.5, skyColor(r) + uSkyLight, smoothstep(-0.35, 0.35, r.y));
+        color += env * specColor * (0.6 + 0.8 * gloss);
+    }
 
     // Torches: warm light that falls off with distance.
     for (int i = 0; i < 4; i++) {
@@ -250,18 +301,18 @@ void main() {
         color += uLightColor[i] * fall * pow(max(dot(n, hl), 0.0), mix(8.0, 220.0, gloss * gloss)) * gloss * (specColor + (1.0 - specColor) * fres) * 2.0;
     }
 
-    // A cool rim from the moonlit sky keeps the figures apart from the dark.
+    // A rim of light from the sky keeps the figures apart from what is behind them.
     float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
     float rimK = uMaterial == 9 || uMaterial == 8 || uMaterial == 10 ? 0.5 : 0.12;
-    color += vec3(0.16, 0.2, 0.3) * rim * rimK * ao * max(n.y * 0.5 + 0.6, 0.0);
+    color += uRim * rim * rimK * ao * max(n.y * 0.5 + 0.6, 0.0);
 
-    // The air: far things fade into the night, and a mist lies low in the valley.
+    // The air: far things fade into the sky, and a mist lies low in the valley.
     vec3 toPoint = vWorld - uCamPos;
     float dist = length(toPoint);
     float fog = 1.0 - exp(-dist * uFog * (uMaterial == 5 ? 2.0 : 1.0));
     color = mix(color, skyColor(normalize(toPoint)), clamp(fog, 0.0, 1.0));
     float mist = exp(-max(vWorld.y + 1.0, 0.0) * 0.12) * smoothstep(30.0, 160.0, dist);
-    color = mix(color, vec3(0.03, 0.037, 0.052), clamp(mist * 0.75, 0.0, 1.0));
+    color = mix(color, uMist, clamp(mist * 0.75, 0.0, 1.0));
 
     float alpha = uAlpha;
     if (uMaterial == 7) {
@@ -304,6 +355,8 @@ in vec2 vNdc;
 out vec4 frag;
 uniform mat4 uInvViewProj;
 uniform vec3 uCamPos;
+uniform float uStars;
+uniform vec3 uCloud;
 """ + SKY + TONE + """
 // Stars: one in some cells of a grid over the sky, twinkling.
 float stars(vec3 d, float cells, float seed) {
@@ -325,12 +378,14 @@ void main() {
     if (d.y > 0.0) {
         float fade = smoothstep(0.0, 0.12, d.y);
         float s = stars(d, 160.0, 0.0) * 1.2 + stars(d, 90.0, 31.0) * 2.0;
-        c += vec3(0.85, 0.9, 1.0) * s * fade;
-        // Thin dark cloud drifting low.
+        c += vec3(0.85, 0.9, 1.0) * s * fade * uStars;
+        // The low sun.
+        if (uDisc > 0.0) c += uGlow * 9.0 * smoothstep(cos(uDisc), cos(uDisc * 0.86), dot(d, uGlowDir.xyz));
+        // Thin cloud drifting low.
         vec2 p = d.xz / max(d.y, 0.02) * 0.6 + vec2(uTime * 0.003, 0.0);
         float cl = noise2(p * 1.3) * 0.55 + noise2(p * 2.9) * 0.3 + noise2(p * 6.1) * 0.15;
         cl = smoothstep(0.55, 0.85, cl) * smoothstep(0.02, 0.2, d.y) * (1.0 - smoothstep(0.35, 0.7, d.y));
-        c = mix(c, vec3(0.03, 0.038, 0.055), cl * 0.6);
+        c = mix(c, uCloud, cl * 0.6);
     }
     frag = vec4(tone(c), 1.0);
 }

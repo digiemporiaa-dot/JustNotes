@@ -32,6 +32,15 @@ Versions of the Android app (`versionName`) and the backend (`package.json`). Th
 - **Nothing gets lost without internet:** what you write is saved on the phone at once and sent later by itself; your own notes open without
   a connection too.
 
+### Games
+- **Jet Duel is now 3D:** an evening valley with a lake, floating rocks, trees and lanterns, troopers with real armour, jetpack flames and
+  smoke, glowing bullets, sparks and shadows. Same map, controls and rules. Older phones keep the 2D picture.
+- **Clearer fights in both games:** the picture jolts when you are hit and glows red at the edges, also while your health is low. Jet Duel shows
+  dots where your gun points.
+- **Arrow Duel looks new:** a bright day with a river, pines and a castle, and archers with real faces, ponytails, wrist wraps and wooden bows
+  (yours in green, the other in red). Each tower has its archer's banner, a flag on the middle tower shows the wind, and bombs and glowing
+  arrows light up what is near. The archer facing left is no longer drawn inside out.
+
 ### Calls
 - **Fewer picture stops:** video is held back by 0.1 to 0.2 seconds, so short hiccups of the network do not show. Needs the new server.
 - **Steadier picture:** the size changes in steps, and stays at 720p when 1080p was too much twice in a call.
