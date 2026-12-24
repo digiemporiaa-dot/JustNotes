@@ -33,6 +33,8 @@ Versions of the Android app (`versionName`) and the backend (`package.json`). Th
   a connection too.
 
 ### Calls
+- **Fewer picture stops:** video is held back by 0.1 to 0.2 seconds, so short hiccups of the network do not show. Needs the new server.
+- **Steadier picture:** the size changes in steps, and stays at 720p when 1080p was too much twice in a call.
 - **End means end:** the microphone and camera stop the moment you tap End, also on a bad network, and a call you cancel right away no longer
   rings.
 - **No more endless "busy"** after the server restarted during a call, and the phone stops ringing when the caller's phone went off.

@@ -4,7 +4,8 @@ import { AccessToken, RoomServiceClient, TrackSource, WebhookReceiver } from "li
 export interface MediaGateway {
   /** Public signalling URL handed to the app (wss:// in production). */
   readonly publicUrl: string;
-  createRoom(name: string, emptyTimeoutSeconds: number): Promise<void>;
+  /** [video]: the phones hold the picture back a little (see VIDEO_BUFFER_MS). */
+  createRoom(name: string, emptyTimeoutSeconds: number, video?: boolean): Promise<void>;
   deleteRoom(name: string): Promise<void>;
   /** Room-scoped, short-lived join token (docs/08-calling.md §6). */
   joinToken(identity: string, displayName: string, room: string, listenOnly?: boolean): Promise<string>;
@@ -25,6 +26,13 @@ export interface MediaWebhookEvent {
 
 export const JOIN_TOKEN_TTL_SECONDS = 600;
 
+/**
+ * How long a phone keeps received video before showing it, so that data arriving in bursts does not stop the picture (owner
+ * 2026-12-24: 5 to 11 stops a minute with hardly any loss). LiveKit aims at ten times the measured jitter between these two;
+ * without the upper one it was 250 ms on the owner's phones, too long for talking.
+ */
+export const VIDEO_BUFFER_MS = { min: 100, max: 200 } as const;
+
 export class LiveKitGateway implements MediaGateway {
   private readonly rooms: RoomServiceClient;
   private readonly webhooks: WebhookReceiver;
@@ -39,9 +47,15 @@ export class LiveKitGateway implements MediaGateway {
     this.webhooks = new WebhookReceiver(apiKey, apiSecret);
   }
 
-  async createRoom(name: string, emptyTimeoutSeconds: number): Promise<void> {
+  async createRoom(name: string, emptyTimeoutSeconds: number, video = false): Promise<void> {
     // Only the backend creates rooms (LiveKit `room.auto_create: false`), each for exactly two people.
-    await this.rooms.createRoom({ name, maxParticipants: 2, emptyTimeout: emptyTimeoutSeconds, departureTimeout: 20 });
+    await this.rooms.createRoom({
+      name,
+      maxParticipants: 2,
+      emptyTimeout: emptyTimeoutSeconds,
+      departureTimeout: 20,
+      ...(video ? { minPlayoutDelay: VIDEO_BUFFER_MS.min, maxPlayoutDelay: VIDEO_BUFFER_MS.max } : {}),
+    });
   }
 
   async deleteRoom(name: string): Promise<void> {

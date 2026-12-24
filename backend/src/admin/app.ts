@@ -643,7 +643,7 @@ export function buildAdminApp(deps: AdminAppDeps): FastifyInstance {
     });
     const quality = (summary: unknown) => {
       const s = (summary ?? {}) as Record<string, unknown>;
-      const pick = ["rttMsAvg", "jitterMsMax", "lossPct", "recvKbpsAvg", "recvResMax", "recvFpsAvg", "qualityLimitation", "videoFreezes", "path", "reconnects"];
+      const pick = ["rttMsAvg", "jitterMsMax", "lossPct", "recvKbpsAvg", "recvResMax", "recvFpsAvg", "qualityLimitation", "videoFreezes", "videoFreezeSec", "recvSizeChanges", "path", "reconnects"];
       const shown = pick.filter((k) => s[k] !== undefined && s[k] !== null).map((k) => `${esc(k)}=${esc(String(s[k]))}`).join(" · ");
       return `${shown || "—"}<details><summary class="muted">all values</summary><code>${esc(JSON.stringify(s))}</code></details>`;
     };

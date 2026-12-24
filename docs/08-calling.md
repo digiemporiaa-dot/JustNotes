@@ -249,13 +249,22 @@ from there is still to be read from a call (Admin Console → Calls, `rttMsAvg`)
   itself when the upload falls.
 - **30 fps, 60 only on a fast upload.** 60 fps starts after 20 s of a good link with at least 5 Mbps to spare and stops within 4 s when it
   falls below 4.3 Mbps, gets lossy or the phone cannot keep up (`LinkAdvice.smooth`); each time in a row it waits longer.
-- **A weak receiver asks for less.** Topic `vaultchat.video_max`, payload `360`, `180` or `0` (no limit), reliable, repeated every 10 s while a limit
+- **A weak receiver asks for less.** Topic `vaultchat.video_max`, payload `720`, `360`, `180` or `0` (no limit), reliable, repeated every 10 s while a limit
   holds. The sender scales the encoder down (`SentVideo`), the camera is not touched. Also used while the call is minimised (360p). An older
   app does not ask: on a weak network it gets the full picture or none, so both phones should be updated. An older sender still sends three
   copies and is limited through the height the view reports, as before.
 - **Measured (2026-12-24, computer only):** ffmpeg/libvpx realtime at the bitrate left for the shown picture, WebRTC's `ConferenceMotion` clip
   (720p50), SSIM in dB: 1 Mbps upload 11.0 → 12.3, 2 Mbps 12.5 → 13.6, 4 Mbps 13.8 → 14.6. VP9 would give another 0.3-0.4 dB but its hardware
   encoders on Android need a test on the phones first (**Open**). **Not yet seen on real phones.**
+
+### Fewer stops (owner 2026-12-24)
+
+- **Measured** in two calls between the owner's phones: 5 to 11 picture stops a minute with 0-0.7 % loss and single delays of up to 951 ms; also at 360p,
+  so size alone is not the cause. Where the bursts come from (mobile network or the way to the server) is **open**.
+- **Buffer:** the backend creates rooms of video calls with `min_playout_delay` 100 and `max_playout_delay` 200 ms (`VIDEO_BUFFER_MS`). livekit-server v1.13.7
+  aims at ten times the jitter within them (`pkg/sfu/playoutdelay.go`, read 2026-12-24). It hides short bursts, not a delay of half a second or more.
+- **Steps:** a picture above 720p goes down to 720p before 360p and comes back up the same way; after the second time it stays at 720p for the call
+  (`LinkPolicy`). An older app does not know `720` and sends its full size.
 
 **Since 2026-12-23 (audit fixes):** Video that was
 paused for a weak connection comes back after 20 s, then 1 min, then 3 min of a good one, if it keeps failing. A phone with little memory
@@ -424,7 +433,7 @@ No media, no IP addresses, no location. A hidden "debug overlay" shows live valu
 reads `Room.getPublisherRTCStats` / `getSubscriberRTCStats` (API names checked in the livekit-android
 2.29.1 sources). Summary keys: `rttMsMin/Avg/Max`, `jitterMsAvg/Max`, `lossPct`, `sendKbpsAvg`,
 `recvKbpsAvg`, `sendResMax`, `recvResMax`, `sendFpsAvg`, `recvFpsAvg`, `qualityLimitedPct`,
-`qualityLimitation`, `videoFreezes`, `audioConcealmentEvents`, `path`, `statsSamples`.
+`qualityLimitation`, `videoFreezes`, `videoFreezeSec`, `recvSizeChanges`, `audioConcealmentEvents`, `path`, `statsSamples`.
 
 ## 12. Battery and thermal
 

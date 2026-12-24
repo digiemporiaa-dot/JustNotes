@@ -949,6 +949,13 @@ The audit report is not in the repository (it lists open weaknesses, and the rep
 - **Not checked:** not compiled or run locally (no Android SDK), CI has to show it; the volume going up and back on a phone.
 - Status: App only: **needs a new APK**, no redeploy.
 
+## Fewer picture stops in calls (owner 2026-12-24)
+
+- Buffer of 100-200 ms for received video, size changes in steps, `videoFreezeSec` and `recvSizeChanges` in the call record (docs/08 "Fewer stops").
+- **Tests:** `test/call-media.test.ts`, two in `LinkPolicyTest` and `CallStatsTest`. The app is not compiled or run locally (no Android SDK), CI has to show it.
+- **Not checked:** whether it helps. Compare a call with the ones measured before: 14 and 19 stops in 162 s, 26 and 29 in 154 s.
+- Status: **needs a redeploy** (no migration) and a new APK on both phones. Either works without the other.
+
 ## Next task
 
 1. **Owner: first two-phone test** following `docs/PHONE_TEST_GUIDE.md` (no Firebase needed for it);

@@ -115,7 +115,7 @@ export class CallService {
 
     const room = `call_${randomUUID()}`;
     try {
-      await media.createRoom(room, kind === "talk" ? (TALK_WAIT_MS + TALK_MAX_MS) / SECOND + 30 : (await this.ringSeconds()) + 30);
+      await media.createRoom(room, kind === "talk" ? (TALK_WAIT_MS + TALK_MAX_MS) / SECOND + 30 : (await this.ringSeconds()) + 30, kind === "video");
     } catch {
       throw appError(503, "MEDIA_UNAVAILABLE");
     }

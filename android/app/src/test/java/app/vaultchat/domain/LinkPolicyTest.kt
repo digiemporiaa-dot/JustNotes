@@ -77,8 +77,33 @@ class LinkPolicyTest {
         assertEquals(ReceiveCap.MEDIUM, p.current.receiveCap)
         t = p.feed(9, reading(), t)
         assertEquals(ReceiveCap.MEDIUM, p.current.receiveCap)
-        p.feed(1, reading(), t)
+        t = p.feed(1, reading(), t)
+        assertEquals(ReceiveCap.HIGH, p.current.receiveCap)
+        p.feed(10, reading(), t)
         assertEquals(ReceiveCap.NONE, p.current.receiveCap)
+    }
+
+    @Test
+    fun `1080p goes down and up through 720p, and stays there after the second time`() {
+        val p = LinkPolicy()
+        val large = 1080
+        fun weak(size: Int) = reading(down = LinkLevel.SHAKY).copy(recvSize = size)
+        fun good(size: Int) = reading().copy(recvSize = size)
+        var t = p.feed(2, weak(large), 0)
+        assertEquals(ReceiveCap.HIGH, p.current.receiveCap)
+        // Still weak at 720p: only after two more samples 360p.
+        t = p.feed(1, weak(720), t)
+        assertEquals(ReceiveCap.HIGH, p.current.receiveCap)
+        t = p.feed(1, weak(720), t)
+        assertEquals(ReceiveCap.MEDIUM, p.current.receiveCap)
+        t = p.feed(10, good(360), t)
+        assertEquals("not straight to 1080p", ReceiveCap.HIGH, p.current.receiveCap)
+        t = p.feed(10, good(720), t)
+        assertEquals(ReceiveCap.NONE, p.current.receiveCap)
+        t = p.feed(2, weak(large), t)
+        assertEquals(ReceiveCap.HIGH, p.current.receiveCap)
+        p.feed(300, good(720), t)
+        assertEquals("ten good minutes later", ReceiveCap.HIGH, p.current.receiveCap)
     }
 
     @Test
