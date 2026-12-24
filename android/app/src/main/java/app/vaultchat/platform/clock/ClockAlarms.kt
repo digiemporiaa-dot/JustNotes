@@ -18,6 +18,7 @@ import app.vaultchat.VaultChatApplication
 import app.vaultchat.data.wellness.WellnessRepository
 import app.vaultchat.domain.wellness.ClockAlarm
 import app.vaultchat.domain.wellness.ClockTimes
+import app.vaultchat.platform.NotificationIds
 import app.vaultchat.platform.push.Push
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -163,7 +164,7 @@ class ClockAlarms(context: Context, private val repository: WellnessRepository, 
 
         /** With Reminders.EXTRA_SCREEN: open the clock's screen. */
         const val SCREEN = "clock"
-        const val NOTIFICATION = 3801
+        internal const val NOTIFICATION = NotificationIds.CLOCK
         internal const val ACTION_RING = "app.vaultchat.clock.RING"
         internal const val ACTION_AGAIN = "app.vaultchat.clock.AGAIN"
         internal const val EXTRA_ALARM = "alarm"

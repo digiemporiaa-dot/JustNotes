@@ -297,7 +297,8 @@ class ChatController(
             is ChatResult.Failure -> when (r.reason) {
                 ChatFailure.LEASE_EXPIRED -> {
                     leaseId = null
-                    _state.update { it.copy(messages = emptyList(), outgoing = emptyList(), reactions = emptyMap(), notice = ChatNotice.LEFT_WHILE_AWAY) }
+                    // Not [ChatState.outgoing]: what the server does not have yet exists only here.
+                    _state.update { it.copy(messages = emptyList(), reactions = emptyMap(), notice = ChatNotice.LEFT_WHILE_AWAY) }
                     false
                 }
                 ChatFailure.NETWORK, ChatFailure.UNEXPECTED, ChatFailure.RATE_LIMITED -> true // try again next beat
@@ -354,7 +355,7 @@ class ChatController(
             }
             is ChatResult.Failure -> when (r.reason) {
                 ChatFailure.CLEARED -> {
-                    _state.update { s -> s.copy(outgoing = s.outgoing.without(out), restoredDraft = out.text, notice = ChatNotice.CLEARED_NOT_SENT) }
+                    _state.update { s -> s.copy(outgoing = s.outgoing.without(out), restoredDraft = listOfNotNull(s.restoredDraft, out.text).joinToString("\n"), notice = ChatNotice.CLEARED_NOT_SENT) }
                     sync()
                 }
                 ChatFailure.TOO_LONG, ChatFailure.INVALID ->

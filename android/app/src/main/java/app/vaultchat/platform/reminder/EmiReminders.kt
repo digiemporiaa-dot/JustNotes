@@ -22,6 +22,7 @@ import app.vaultchat.data.finance.SavedEmis
 import app.vaultchat.domain.finance.EmiPlan
 import app.vaultchat.domain.finance.EmiTimes
 import app.vaultchat.domain.finance.Money
+import app.vaultchat.platform.NotificationIds
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.time.LocalDate
@@ -106,7 +107,7 @@ class EmiReminders(context: Context, private val repository: LoansRepository) {
         const val SCREEN = "emi"
         private const val ACTION = "app.vaultchat.reminder.EMI"
         private const val CHANNEL = "emi_reminders"
-        private const val ID = 3704
+        private const val ID = NotificationIds.EMI
         private const val REQUEST = 3713
         private const val FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     }

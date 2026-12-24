@@ -260,7 +260,8 @@ fun ChatScreen(
     LaunchedEffect(state.messages) { if (replyTo != null && state.messages.none { it.id == replyTo?.id }) replyTo = null }
     LaunchedEffect(state.restoredDraft) {
         state.restoredDraft?.let {
-            if (draftState.value.isBlank()) draftState.value = it
+            // In front of what was typed meanwhile, so neither is lost.
+            draftState.value = if (draftState.value.isBlank()) it else it + "\n" + draftState.value
             controller.draftRestored()
         }
     }

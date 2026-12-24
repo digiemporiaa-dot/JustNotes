@@ -16,6 +16,7 @@ import androidx.core.content.ContextCompat
 import app.vaultchat.MainActivity
 import app.vaultchat.R
 import app.vaultchat.VaultChatApplication
+import app.vaultchat.platform.NotificationIds
 import app.vaultchat.platform.push.Push
 
 /**
@@ -69,7 +70,7 @@ class CallForegroundService : Service() {
 
     companion object {
         /** Its own number: 1002 is the new-message notification, which replaced this one during a call. */
-        private const val NOTIFICATION_ID = 1004
+        private const val NOTIFICATION_ID = NotificationIds.ONGOING_CALL
         private const val EXTRA_VIDEO = "video"
 
         fun start(context: Context, video: Boolean) {
