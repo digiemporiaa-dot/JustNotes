@@ -40,6 +40,8 @@ class FakeChatRepo : ChatRepository {
     private var leases = 0
     var heartbeatFailure: ChatFailure? = null
     var sendFailure: ChatFailure? = null
+    /** This many sends find the chat just cleared. */
+    var clearsBeforeSend = 0
     var leaveFailure: ChatFailure? = null
     val reads = mutableListOf<Long>()
     val sends = mutableListOf<Triple<String, Long, String>>()
@@ -79,6 +81,10 @@ class FakeChatRepo : ChatRepository {
         replies += replyToId
         sends += Triple(clientMessageId, epoch, text)
         sendFailure?.let { return ChatResult.Failure(it) }
+        if (clearsBeforeSend > 0) {
+            clearsBeforeSend--
+            clearAll()
+        }
         if (epoch != this.epoch) return ChatResult.Failure(ChatFailure.CLEARED)
         val m = ChatMessage("m$nextSeq", nextSeq++, "me", text, 0)
         server += m
@@ -229,16 +235,32 @@ class ChatControllerTest {
     }
 
     @Test
-    fun `a send refused because the chat was cleared puts the text back and resyncs`() = runTest {
+    fun `a new message goes again by itself when older ones just disappeared`() = runTest {
         repo.peerSays("seen")
         val c = controller()
         c.start()
         runCurrent()
         repo.clearAll()
+        c.send("hello")
+        runCurrent()
+        assertEquals(listOf("hello"), c.texts())
+        assertEquals(listOf(0L, 1L), repo.sends.map { it.second })
+        assertEquals("the same message", 1, repo.sends.map { it.first }.toSet().size)
+        assertTrue(c.state.value.outgoing.isEmpty())
+        assertNull(c.state.value.restoredDraft)
+    }
+
+    @Test
+    fun `a send refused twice because the chat was cleared puts the text back and resyncs`() = runTest {
+        repo.peerSays("seen")
+        val c = controller()
+        c.start()
+        runCurrent()
+        repo.clearsBeforeSend = 2
         c.send("composed before the clear")
         runCurrent()
         assertEquals("composed before the clear", c.state.value.restoredDraft)
-        assertEquals(ChatNotice.CLEARED, c.state.value.notice)
+        assertEquals(ChatNotice.CLEARED_NOT_SENT, c.state.value.notice)
         assertTrue(c.texts().isEmpty())
         c.draftRestored()
         assertNull(c.state.value.restoredDraft)

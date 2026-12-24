@@ -705,11 +705,14 @@ model LoanPayment {
   amount    Int
   /// What it took off the balance
   principal BigInt
+  /// The expense the user typed for this EMI, used instead of a second one; it stays when the payment is taken back
+  entryId   String?   @map("entry_id") @db.Uuid
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
   loan Loan @relation(fields: [loanId], references: [id], onDelete: Cascade)
 
   @@index([loanId, createdAt])
+  @@index([entryId])
   @@map("loan_payments")
 }
 

@@ -251,10 +251,23 @@ describe.skipIf(!TEST_DB_URL)("loans and EMIs (PostgreSQL)", () => {
     expect(await entries(alice.id)).toHaveLength(4);
     const paid = (await read(alice.token)).loans[0];
     expect(paid).toMatchObject({ id, paid: 6, nextDue: "2027-03-05" });
-    expect(paid.payments[1]).toMatchObject({ id: typed.id, due: "2027-01-05", day: "2027-01-07" });
+    expect(paid.payments[1]).toMatchObject({ due: "2027-01-05", day: "2027-01-07" });
     // One noted EMI stands for one loan: a second loan with the same EMI gets its own.
     await add(alice.token, loan({ name: "Two", nextDue: "2027-01-05" }));
     expect(await entries(alice.id)).toHaveLength(6);
+
+    // Taken back: the expense the app added goes, the one the user typed stays.
+    const typedLeft = () => database.prisma.financeEntry.count({ where: { id: typed.id } });
+    for (const p of paid.payments) expect((await req(alice.token, "DELETE", `/loans/${id}/payments/${p.id}`)).statusCode).toBe(204);
+    expect((await read(alice.token)).loans[0]).toMatchObject({ paid: 4, nextDue: "2027-01-05" });
+    expect(await entries(alice.id)).toHaveLength(5);
+    expect(await typedLeft()).toBe(1);
+    // Paid again by hand: still one expense for it, and it still stays.
+    const again = randomUUID();
+    expect((await pay(alice.token, id, { id: again, due: "2027-01-05", day: "2027-02-15" })).statusCode).toBe(204);
+    expect(await entries(alice.id)).toHaveLength(5);
+    expect((await req(alice.token, "DELETE", `/loans/${id}/payments/${again}`)).statusCode).toBe(204);
+    expect(await typedLeft()).toBe(1);
   });
 
   it("lets two taps at the same moment pay one EMI", async () => {

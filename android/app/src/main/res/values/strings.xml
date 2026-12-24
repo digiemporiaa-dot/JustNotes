@@ -158,6 +158,7 @@
     <string name="snap_waiting">📸 %1$s sent you a snap · tap to view</string>
     <string name="snap_waiting_more">📸 %1$d snaps from %2$s · tap to view</string>
     <string name="snap_opening">Opening…</string>
+    <string name="snap_open_failed">The snap could not be downloaded. Try again in the next few minutes.</string>
     <string name="snap_gone">This snap is no longer available.</string>
     <string name="snap_replay">Replay</string>
     <string name="snap_tap_to_close">Tap to close</string>

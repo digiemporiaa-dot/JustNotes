@@ -67,7 +67,8 @@ before the retry, a naive retry would re-insert it — the message would "come b
 rejects any send composed before a clear. A retry of a message that **still exists** (under option D, an
 unseen message survives a clear) returns it instead, so it is neither refused nor duplicated. The client
 learns the current epoch from `GET /messages`. The app then shows: "The chat was cleared. Your message was
-not sent." and puts the text back in the input box so the user can decide to resend it.
+not sent." and puts the text back in the input box so the user can decide to resend it. Since 2026-12-24 a message refused on its
+**first** try, which the server cannot have had, is sent once more by itself with the new epoch; a retried one still goes back to the input box.
 
 ### 3.2 Leaving the chat (the clear) — `POST /api/v1/conversations/{id}/leave`
 

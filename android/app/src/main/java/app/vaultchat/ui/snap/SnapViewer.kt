@@ -60,16 +60,22 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.vaultchat.R
 import app.vaultchat.domain.snap.OpenedSnap
+import app.vaultchat.domain.snap.SnapFailure
 import app.vaultchat.domain.snap.SnapKind
 import app.vaultchat.domain.snap.SnapRepository
 import app.vaultchat.domain.snap.SnapResult
 import app.vaultchat.domain.snap.SnapRules
 import app.vaultchat.ui.theme.VaultGreen
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-private enum class Stage { OPENING, SHOWING, AFTER, GONE }
+private enum class Stage { OPENING, SHOWING, AFTER, GONE, FAILED }
+
+/** A download that breaks off is tried this often before the user is asked. */
+private const val OPEN_TRIES = 3
 
 /**
  * Viewing snaps (D-27): opens the waiting snaps from one person, oldest first. Opening downloads a snap and
@@ -86,6 +92,7 @@ fun SnapViewerScreen(repo: SnapRepository, snapIds: List<String>, onClose: () ->
         onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
     }
     var index by remember { mutableIntStateOf(0) }
+    var attempt by remember { mutableIntStateOf(0) }
     var stage by remember { mutableStateOf(Stage.OPENING) }
     var snap by remember { mutableStateOf<OpenedSnap?>(null) }
     var replaysLeft by remember { mutableIntStateOf(SnapRules.REPLAYS) }
@@ -100,12 +107,20 @@ fun SnapViewerScreen(repo: SnapRepository, snapIds: List<String>, onClose: () ->
     DisposableEffect(Unit) { onDispose { dropCurrent() } }
     BackHandler(onBack = onClose)
 
-    LaunchedEffect(index) {
+    LaunchedEffect(index, attempt) {
         if (index >= snapIds.size) return@LaunchedEffect onClose()
         dropCurrent()
         stage = Stage.OPENING
-        when (val r = repo.open(snapIds[index])) {
+        val id = snapIds[index]
+        var result = repo.open(id)
+        for (n in 1 until OPEN_TRIES) {
+            if ((result as? SnapResult.Failure)?.reason != SnapFailure.NETWORK) break
+            delay(n * 1_500L)
+            result = repo.open(id)
+        }
+        when (val r = result) {
             is SnapResult.Ok -> {
+                launch { repo.received(id) }
                 snap = r.value
                 if (r.value.kind == SnapKind.VIDEO) {
                     videoFile = withContext(Dispatchers.IO) {
@@ -117,7 +132,10 @@ fun SnapViewerScreen(repo: SnapRepository, snapIds: List<String>, onClose: () ->
                 stage = Stage.SHOWING
                 showing++
             }
-            is SnapResult.Failure -> stage = Stage.GONE
+            is SnapResult.Failure -> stage = when (r.reason) {
+                SnapFailure.NOT_FOUND, SnapFailure.SESSION_ENDED -> Stage.GONE
+                else -> Stage.FAILED
+            }
         }
     }
     fun next() {
@@ -139,13 +157,15 @@ fun SnapViewerScreen(repo: SnapRepository, snapIds: List<String>, onClose: () ->
                             Text(stringResource(R.string.snap_opening), modifier = Modifier.padding(top = 12.dp))
                         }
                     }
-                    Stage.GONE -> Box(Modifier.fillMaxSize().screenBackground().padding(24.dp), contentAlignment = Alignment.Center) {
+                    Stage.GONE, Stage.FAILED -> Box(Modifier.fillMaxSize().screenBackground().padding(24.dp), contentAlignment = Alignment.Center) {
                         Column(
                             Modifier.staggeredAppear(0).panel(RoundedCornerShape(28.dp)).padding(horizontal = 24.dp, vertical = 24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
-                            Text(stringResource(R.string.snap_gone), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+                            val failed = stage == Stage.FAILED
+                            Text(stringResource(if (failed) R.string.snap_open_failed else R.string.snap_gone), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+                            if (failed) ViewerButton(stringResource(R.string.action_retry), primary = true) { attempt++ }
                             ViewerButton(stringResource(R.string.call_close), primary = false, onClick = ::next)
                         }
                     }

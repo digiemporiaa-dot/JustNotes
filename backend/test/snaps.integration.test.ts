@@ -105,6 +105,38 @@ describe.skipIf(!TEST_DB_URL)("snaps and streaks (PostgreSQL)", () => {
     expect((await req(bob, "GET", "/snaps")).json().items).toEqual([]);
   });
 
+  it("hands an opened snap out again until the phone has it, to the same person and not for long", async () => {
+    const { alice, bob, connectionId } = await pair();
+    const send = async () => (await upload(alice, connectionId, "photo", JPEG)).json().id as string;
+    const open = (token: string, id: string, again = true) => req(token, "POST", `/snaps/${id}/open${again ? "?again=true" : ""}`, {});
+    const id = await send();
+    for (let i = 0; i < 2; i++) {
+      const opened = await open(bob, id);
+      expect(opened.statusCode).toBe(200);
+      expect(opened.rawPayload.equals(JPEG)).toBe(true);
+    }
+    // The file and the row went when it was first opened.
+    expect(readdirSync(dir)).toHaveLength(0);
+    expect((await req(bob, "GET", "/snaps")).json().items).toEqual([]);
+    expect((await open(alice, id)).statusCode).toBe(404);
+    // Someone else's confirmation changes nothing; the recipient's ends it.
+    expect((await req(alice, "POST", `/snaps/${id}/received`, {})).statusCode).toBe(204);
+    expect((await open(bob, id)).statusCode).toBe(200);
+    for (let i = 0; i < 2; i++) expect((await req(bob, "POST", `/snaps/${id}/received`, {})).statusCode).toBe(204);
+    expect((await open(bob, id)).statusCode).toBe(404);
+
+    // Never confirmed: gone after five minutes.
+    const late = await send();
+    expect((await open(bob, late)).statusCode).toBe(200);
+    clockMs = Date.now() + 5 * 60_000 + 1000;
+    expect((await open(bob, late)).statusCode).toBe(404);
+    clockMs = null;
+    // An older app, which does not confirm, still gets it once.
+    const old = await send();
+    expect((await open(bob, old, false)).statusCode).toBe(200);
+    expect((await open(bob, old)).statusCode).toBe(404);
+  });
+
   it("marks a snap view once when the sender asks, in the list and when opened", async () => {
     const { alice, bob, connectionId } = await pair();
     const sent = await app.inject({

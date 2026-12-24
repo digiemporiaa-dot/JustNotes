@@ -79,9 +79,32 @@ export async function snapRoutes(app: FastifyInstance, opts: { auth: AuthService
     async (request) => ({ items: (await snaps.inbox(authOf(request).user.id)).map((s) => ({ ...s, createdAt: s.createdAt.toISOString() })) }),
   );
 
-  // Opening a snap hands out its bytes once and deletes it on the server.
-  app.post<{ Params: { id: string } }>(
+  // Opening a snap hands out its bytes and deletes it on the server; ?again=true: see SnapService.open.
+  app.post<{ Params: { id: string }; Querystring: { again?: boolean } }>(
     "/snaps/:id/open",
+    {
+      onRequest: user,
+      bodyLimit: 1_024,
+      config: { rateLimit: { max: 60, timeWindow: MINUTE } },
+      schema: {
+        params: idParams,
+        querystring: { type: "object", additionalProperties: false, properties: { again: { type: "boolean" } } },
+        body: { type: "object", additionalProperties: false, properties: {} },
+      },
+    },
+    async (request, reply) => {
+      const opened = await snaps.open(authOf(request).user.id, request.params.id, request.query.again === true);
+      // The app shows a view-once snap a single time, with no replay.
+      return reply
+        .type(TYPES[opened.kind])
+        .header("Cache-Control", "no-store")
+        .header("X-Snap-View-Once", opened.viewOnce ? "true" : "false")
+        .send(opened.bytes);
+    },
+  );
+
+  app.post<{ Params: { id: string } }>(
+    "/snaps/:id/received",
     {
       onRequest: user,
       bodyLimit: 1_024,
@@ -89,13 +112,8 @@ export async function snapRoutes(app: FastifyInstance, opts: { auth: AuthService
       schema: { params: idParams, body: { type: "object", additionalProperties: false, properties: {} } },
     },
     async (request, reply) => {
-      const opened = await snaps.open(authOf(request).user.id, request.params.id);
-      // The app shows a view-once snap a single time, with no replay.
-      return reply
-        .type(TYPES[opened.kind])
-        .header("Cache-Control", "no-store")
-        .header("X-Snap-View-Once", opened.viewOnce ? "true" : "false")
-        .send(opened.bytes);
+      snaps.received(authOf(request).user.id, request.params.id);
+      return reply.code(204).send();
     },
   );
 }

@@ -32,8 +32,10 @@ interface SnapRepository {
     /** Sends a snap; returns the streak with that person afterwards. [viewOnce]: no replay for them. */
     suspend fun send(connectionId: String, kind: SnapKind, bytes: ByteArray, viewOnce: Boolean = false): SnapResult<Int>
     suspend fun inbox(): SnapResult<List<WaitingSnap>>
-    /** Downloads the snap; the server deletes it at the same moment, so this works once. */
+    /** Downloads the snap; the server deletes it at the same moment, but repeats a broken download for a few minutes. */
     suspend fun open(snapId: String): SnapResult<OpenedSnap>
+    /** Tells the server that the opened snap arrived, so it keeps nothing of it. */
+    suspend fun received(snapId: String)
 }
 
 object SnapRules {

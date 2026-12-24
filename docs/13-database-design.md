@@ -422,7 +422,7 @@ The finance rows go with the user (`ON DELETE CASCADE`). All four tables are in 
 | Table | Holds | Notes |
 |---|---|---|
 | `loans` | `id` (made by the phone), `user_id`, `name` (≤ 40), `kind`, `emi` (paise), `rate` (hundredths of a percent, or null), `paid`, `balance` (paise; 0 = finished), `next_due`, `due_day` (31 = last day of the month), `auto_from` (the day EMIs being added by themselves was switched on; null = off), `auto_hold` (EMIs due up to this day were taken back and wait for the user) | Seen by the user alone, never logged. The tenure is `paid` and the EMIs the balance still needs |
-| `loan_payments` | `id` (also of the Finance entry made with it), `loan_id`, `kind` `emi` \| `extra`, `due`, `day`, `amount`, `principal` | `principal` is what it took off the balance, to undo it |
+| `loan_payments` | `id` (also of the Finance entry made with it), `loan_id`, `kind` `emi` \| `extra`, `due`, `day`, `amount`, `principal`, `entry_id` | `principal` is what it took off the balance, to undo it; `entry_id` is the expense the user typed for this EMI, which stays when the payment is taken back |
 | `loan_plans` | `user_id` (PK), `income`, `extra`, `advice` (JSONB), `advice_at`, `asked_day`, `asked` | What the plan is made from and the last AI answer |
 
 They go with the user (`ON DELETE CASCADE`), payments with their loan, and are in the database backups.

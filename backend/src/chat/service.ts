@@ -525,7 +525,7 @@ export class ChatService {
     if (wait > 0) throw new AppError(429, "RATE_LIMITED", DEFAULT_MESSAGES.RATE_LIMITED, undefined, wait);
   }
 
-  /** Content-free "new message" push, only when the recipient is not in the chat, throttled. */
+  /** Content-free "new message" push, only when the recipient is not in the chat, throttled. Kept for a phone that is off as long as a message (D-02). */
   private async notifyPeer(senderId: string, conversationId: string, now: Date) {
     if (!this.push?.enabled) return;
     const peer = await this.prisma.conversationParticipant.findFirst({ where: { conversationId, userId: { not: senderId } } });
@@ -534,6 +534,6 @@ export class ChatService {
     const last = this.lastMessagePush.get(peer.userId) ?? 0;
     if (now.getTime() - last < CHAT_POLICY.messagePushIntervalMs) return;
     this.lastMessagePush.set(peer.userId, now.getTime());
-    await this.push.notifyUser(peer.userId, { t: "msg" }, { highPriority: false, ttlSeconds: 3600 });
+    await this.push.notifyUser(peer.userId, { t: "msg" }, { highPriority: false, ttlSeconds: 24 * 3600 });
   }
 }
