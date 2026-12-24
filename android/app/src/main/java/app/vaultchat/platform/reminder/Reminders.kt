@@ -13,6 +13,7 @@ import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
+import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -66,9 +67,12 @@ class Reminders(context: Context, private val repository: WellnessRepository, pr
         private set
 
     init {
-        // The app was stopped in the middle of a reminder.
-        FullAlarmVolume.putBack(this.context)
         val system = this.context.getSystemService(NotificationManager::class.java)
+        // A notification goes on ringing when Android stops the app: this run takes it over, so it can still be ended.
+        _ringing.value = runCatching { system.activeNotifications.firstOrNull { it.id == ID_MEDICINE }?.notification?.extras }.getOrNull()
+            ?.let { Intent().putExtras(it).dose() }
+        // The app was stopped in the middle of a reminder that is over now.
+        if (_ringing.value == null) FullAlarmVolume.putBack(this.context)
         system.createNotificationChannel(
             NotificationChannel(CHANNEL_WATER, this.context.getString(R.string.channel_water), NotificationManager.IMPORTANCE_DEFAULT),
         )
@@ -292,10 +296,15 @@ class Reminders(context: Context, private val repository: WellnessRepository, pr
             .addAction(0, context.getString(R.string.medicine_later), pending(answer(ACTION_LATER, dose), REQUEST_LATER))
             .addAction(0, context.getString(R.string.medicine_taken), pending(answer(ACTION_TAKEN, dose), REQUEST_TAKEN))
 
-    /** Without the voice: the alarm sound, repeated until it is answered unless [once]. */
+    /** Without the voice: the alarm sound, as loud as the voice (owner 2026-12-24) and repeated until it is answered, unless [once]. */
     private fun soundMedicine(dose: DoseTime, due: List<Medicine>, once: Boolean) {
-        val n = medicineBuilder(dose, due).setChannelId(CHANNEL_MEDICINE).setTimeoutAfter(RING_MS).build()
-        if (!once) n.flags = n.flags or Notification.FLAG_INSISTENT
+        val n = medicineBuilder(dose, due).setChannelId(CHANNEL_MEDICINE).setTimeoutAfter(RING_MS)
+            .addExtras(Bundle().apply { Intent().putDose(dose).extras?.let { putAll(it) } })
+            .build()
+        if (!once) {
+            n.flags = n.flags or Notification.FLAG_INSISTENT
+            FullAlarmVolume.raise(context)
+        }
         notify(ID_MEDICINE, n)
     }
 
@@ -347,6 +356,12 @@ class Reminders(context: Context, private val repository: WellnessRepository, pr
     fun silenced() {
         _ringing.value = null
         hush(SpokenKind.MEDICINE)
+        volumeBack()
+    }
+
+    /** After [soundMedicine]; the voice puts the volume back itself when it ends. */
+    private fun volumeBack() {
+        if (speaking == null) FullAlarmVolume.putBack(context)
     }
 
     private fun quiet() {
@@ -354,6 +369,7 @@ class Reminders(context: Context, private val repository: WellnessRepository, pr
         _ringing.value = null
         hush(SpokenKind.MEDICINE)
         manager.cancel(ID_MEDICINE)
+        volumeBack()
     }
 
     /**
