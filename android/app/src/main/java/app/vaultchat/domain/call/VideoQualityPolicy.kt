@@ -42,17 +42,33 @@ object VideoQualityPolicy {
         // Lower ordinal = larger size.
         if (capable.ordinal < max.ordinal) max else capable
 
+    /** What is sent of the camera's picture: how many times smaller, how much data at most, and how many frames a second. */
+    data class Sent(val scaleDownBy: Double, val maxBitrate: Int, val fps: Int)
+
     /**
-     * How much smaller than the camera's picture ([height] px) each of the [copies] sent at once is, smallest copy first: the
-     * smallest at 180p, the middle one at 360p (or three quarters, when the camera itself is that small), the last in full.
+     * What to send of a picture of [height] px at [fps], when nobody needs more than [cap] px (null: no limit). A smaller
+     * picture is sent at 30 fps at most: on the weak network it is meant for, sharpness is worth more.
      */
-    fun layerScales(height: Int, copies: Int): List<Double> {
-        val low = maxOf(1.0, height / 180.0)
-        return when {
-            copies <= 1 -> listOf(1.0)
-            copies == 2 -> listOf(low, 1.0)
-            else -> listOf(low, if (height > 360) height / 360.0 else minOf(low, 4.0 / 3.0)) + List(copies - 2) { 1.0 }
+    fun sent(height: Int, fps: Int, cap: Int?): Sent {
+        val sentHeight = if (cap != null) minOf(height, cap) else height
+        val sentFps = if (cap != null && cap < height) minOf(fps, 30) else fps
+        return Sent(height.toDouble() / sentHeight, maxBitrate(sentHeight, sentFps), sentFps)
+    }
+
+    /**
+     * The most data a picture may take, bits per second. Only one copy is sent since 2026-12-24 (owner: sharper video), so 720p
+     * may use what its two small copies took before. 60 fps needs about 1.4 times as much for the same sharpness, as there is
+     * less movement between two frames.
+     */
+    fun maxBitrate(height: Int, fps: Int): Int {
+        val at30 = when {
+            height >= 1080 -> 4_500_000
+            height >= 720 -> 3_000_000
+            height >= 540 -> 1_600_000
+            height >= 360 -> 800_000
+            else -> 250_000
         }
+        return if (fps > 30) at30 * 14 / 10 else at30
     }
 
     /** "1080p" / "720p" / "540p" / "360p" from the server; null for anything else. */

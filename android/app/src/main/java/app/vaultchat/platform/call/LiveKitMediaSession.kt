@@ -82,6 +82,9 @@ import kotlinx.coroutines.withContext
 private const val TOPIC_SWITCH_CAMERA = "vaultchat.switch_camera"
 /** Camera zoom: "set:<zoom>" asks the receiver to zoom its camera, "is:<zoom>" reports the sender's zoom. */
 private const val TOPIC_CAMERA_ZOOM = "vaultchat.camera_zoom"
+/** "360", "180" or "0" (no limit): the tallest video the receiver of this message is asked to send, for a weak network. */
+private const val TOPIC_VIDEO_MAX = "vaultchat.video_max"
+private val VIDEO_MAX_VALUES = listOf(360, 180)
 private val SWITCH_CAMERA_PAYLOAD = ByteArray(0)
 
 // LiveKit's CameraX camera (for the back camera's light) is built on CameraX's Camera2 interop.
@@ -89,16 +92,20 @@ private val SWITCH_CAMERA_PAYLOAD = ByteArray(0)
 class LiveKitMediaSession(appContext: Context) : MediaSession {
     private val cameraManager: CameraManager? = appContext.getSystemService(CameraManager::class.java)
 
-    // Adaptive stream: receive only the resolution actually shown. Dynacast: stop encoding layers
-    // nobody watches. Both are off by default in the SDK (docs/08-calling.md §8).
+    // Adaptive stream and dynacast: a video nobody sees (minimised, paused) is not sent at all. Both are off by default in
+    // the SDK (docs/08-calling.md §8).
     /** What this phone can send; [capQuality] then limits it to the admin's setting. */
     private val capable: CaptureQuality = chooseQuality(appContext)
 
     /**
      * 60 fps when the camera can deliver it at 720p and the phone is not hot or saving power (owner 2026-11-23: a
-     * higher frame rate in video calls), else 30. Used for sizes up to 720p; 1080p stays at 30.
+     * higher frame rate in video calls), else 30. Used for sizes up to 720p, and since 2026-12-24 (owner: sharper video)
+     * only while the network has plenty to spare ([smooth]). At 30 fps the camera also gets more light into each frame.
      */
     private val smoothFps: Int = chooseFrameRate(appContext)
+
+    /** The network is fast enough for [smoothFps]; follows [LinkAdvice.smooth]. */
+    @Volatile private var smooth = false
 
     /** The phone got warm during this call: 30 fps from then on, so it does not go back and forth. */
     @Volatile private var warm = false
@@ -138,7 +145,6 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
             adaptiveStream = true,
             dynacast = true,
             videoTrackCaptureDefaults = LocalVideoTrackOptions(captureParams = preset(quality).capture),
-            // Simulcast lets the server drop to a lower layer instantly when the receiver's network weakens.
             videoTrackPublishDefaults = publishDefaults(quality),
         ),
         LiveKitOverrides(
@@ -188,12 +194,50 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
     private val _receiveCap = MutableStateFlow<Int?>(null)
 
     /**
-     * The tallest received video this phone asks the server for, px (360 or 180), or null for no limit. With
-     * adaptive stream the server picks the other person's simulcast layer from the size of the view showing it (it
-     * compares heights; livekit-server v1.13.7 MediaTrackReceiver.GetQualityForDimension), so the call screen reports
-     * at most this height for the view. LiveKit's setVideoQuality does nothing on adaptive-stream tracks.
+     * The tallest received video this phone wants, px (360 or 180), or null for no limit. The other phone sends one copy and is
+     * asked to make it smaller ([syncVideoMax]). One with an older app still sends three; there the server picks the copy from
+     * the height of the view showing it (livekit-server v1.13.7 MediaTrackReceiver.GetQualityForDimension), so the call screen
+     * reports at most this height.
      */
     val receiveCap: StateFlow<Int?> = _receiveCap.asStateFlow()
+
+    private val _peerMax = MutableStateFlow<Int?>(null)
+
+    /** The tallest video the other phone asked for, px, as its network is weak; null for no limit. */
+    val peerMax: StateFlow<Int?> = _peerMax.asStateFlow()
+
+    /** The other person is shown in the small floating picture only: 360p is more than enough. */
+    var remoteSmall: Boolean = false
+        set(value) {
+            field = value
+            syncVideoMax()
+        }
+
+    /** What the other phone was last asked for (0: no limit), and when. */
+    private var askedMax = 0
+    private var askedAtMs = 0L
+
+    /** Tells the other phone the tallest video wanted here, when that changed; a limit is repeated in case it got lost. */
+    private fun syncVideoMax() {
+        if (!joined || released || room.remoteParticipants.isEmpty()) return
+        val want = listOfNotNull(_receiveCap.value, if (remoteSmall) 360 else null).minOrNull() ?: 0
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        if (want == askedMax && (want == 0 || nowMs - askedAtMs < ASK_AGAIN_MS)) return
+        val before = askedMax
+        askedMax = want
+        askedAtMs = nowMs
+        scope.launch {
+            try {
+                room.localParticipant.publishData("$want".encodeToByteArray(), DataPublishReliability.RELIABLE, topic = TOPIC_VIDEO_MAX)
+                    .onFailure { if (askedMax == want) askedMax = before }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Not delivered: asked again with the next reading of the network.
+                if (askedMax == want) askedMax = before
+            }
+        }
+    }
 
     /** When the stats last advised; while recent, LiveKit's slower rating does not change the sent size. */
     @Volatile private var lastAdviceAtMs = 0L
@@ -209,6 +253,7 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
             ReceiveCap.MEDIUM -> 360
             ReceiveCap.LOW -> 180
         }
+        syncVideoMax()
         val heat = power?.currentThermalStatus ?: 0
         if (heat >= PowerManager.THERMAL_STATUS_MODERATE) warm = true
         if (heat >= PowerManager.THERMAL_STATUS_SEVERE) hotUntilMs = nowMs + HOT_HOLD_MS
@@ -216,6 +261,7 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
         _effectsPaused.value = effectsHeld && (blurOn || nightVideo)
         slowJob?.cancel()
         if (!userPicked) slowNetwork = advice.sendSmall
+        smooth = advice.smooth
         // Nothing happens unless the size or the frame rate really changes.
         if (!userPicked && !adapting) scope.launch { adaptCamera() }
         if (isVideoCall && autoAudioOnly && advice.audioOnly != _audioOnly.value) {
@@ -367,6 +413,9 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
             room.events.events.collect { e ->
                 when (e) {
                     is RoomEvent.ParticipantConnected -> {
+                        // A phone that joins (again) knows nothing of what was asked before.
+                        askedMax = 0
+                        syncVideoMax()
                         _events.emit(MediaEvent.RemoteJoined)
                         // Their microphone is published a moment after they join; a peer who joined
                         // muted never publishes it, so look once that moment has passed.
@@ -384,6 +433,8 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
                     is RoomEvent.ParticipantDisconnected -> {
                         remoteVideoGone?.cancel()
                         _remoteVideo.value = null
+                        _peerMax.value = null
+                        launch { adaptCamera() }
                         _events.emit(MediaEvent.RemoteLeft)
                     }
                     is RoomEvent.TrackSubscribed -> {
@@ -406,6 +457,9 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
                     }
                     is RoomEvent.DataReceived -> if (e.topic == TOPIC_CAMERA_ZOOM) {
                         onZoomMessage(e.data.decodeToString())
+                    } else if (e.topic == TOPIC_VIDEO_MAX) {
+                        _peerMax.value = e.data.decodeToString().toIntOrNull()?.takeIf { it in VIDEO_MAX_VALUES }
+                        launch { adaptCamera() }
                     } else if (e.topic == TOPIC_SWITCH_CAMERA) {
                         // The other person asked to flip our camera. Only a camera that is on: a flip
                         // restarts capture, so on a turned-off camera it would switch it back on.
@@ -423,6 +477,7 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
                         }
                     is RoomEvent.Reconnecting -> _events.emit(MediaEvent.Reconnecting)
                     is RoomEvent.Reconnected -> {
+                        askedMax = 0
                         // LiveKit tells nothing about who came or went while this phone was away.
                         _events.emit(if (room.remoteParticipants.isEmpty()) MediaEvent.RemoteLeft else MediaEvent.RemoteJoined)
                         _events.emit(MediaEvent.Reconnected)
@@ -699,8 +754,7 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
                 track,
                 VideoTrackPublishOptions(
                     videoEncoding = p.encoding,
-                    simulcast = true,
-                    simulcastLayers = layersBelow(quality),
+                    simulcast = false,
                     source = Track.Source.CAMERA,
                     degradationPreference = AUTO_DEGRADATION,
                 ),
@@ -712,6 +766,7 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
             throw e
         }
         if (published) {
+            applySent(track)
             tuneCamera(track)
         } else {
             track.stopCapture()
@@ -763,36 +818,33 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
     }
 
     private fun preset(q: CaptureQuality): VideoPreset {
-        // A slow network (see onLocalConnectionQuality): 360p at 30 fps, whatever the size would be otherwise.
-        if (slowNetwork || (effectsHeld && blurOn && !userPicked)) return Sharp.P360
+        // Blurring every frame is too much for the phone right now: a smaller picture from the camera on.
+        if (effectsHeld && blurOn && !userPicked) return Sharp.P360
         val sharp = when (q) {
             CaptureQuality.P1080 -> return Sharp.P1080
             CaptureQuality.P720 -> Sharp.P720
             CaptureQuality.P540 -> Sharp.P540
             CaptureQuality.P360 -> Sharp.P360
         }
-        return if (smoothFps > 30 && !warm) Smooth(sharp, smoothFps) else sharp
+        return if (smooth && smoothFps > 30 && !warm) Smooth(sharp, smoothFps) else sharp
     }
 
-    /**
-     * A [Sharp] size at a higher frame rate (owner 2026-11-23). Twice the frames need more bits for the same
-     * sharpness; 1.4× is the usual rule of thumb for 30 → 60 fps, as motion between frames is smaller. These are
-     * ceilings: on a weak network WebRTC sends less and, with [AUTO_DEGRADATION], keeps the frame rate first.
-     */
+    /** A [Sharp] size at a higher frame rate (owner 2026-11-23). */
     private class Smooth(base: Sharp, fps: Int) : VideoPreset {
         override val capture = VideoCaptureParameter(base.capture.width, base.capture.height, fps)
-        override val encoding = VideoEncoding((base.encoding.maxBitrate * 1.4).toInt(), fps)
+        override val encoding = VideoEncoding(VideoQualityPolicy.maxBitrate(base.capture.height, fps), fps)
     }
 
-    /**
-     * LiveKit's 16:9 sizes at 30 fps with more bits each (owner request 2026-11-03: sharper video). LiveKit
-     * allows 0.45 / 0.8 / 1.7 / 3 Mbps; these are ceilings, so on a weak network WebRTC still sends less.
-     */
-    private enum class Sharp(override val capture: VideoCaptureParameter, override val encoding: VideoEncoding) : VideoPreset {
-        P360(VideoCaptureParameter(640, 360, 30), VideoEncoding(700_000, 30)),
-        P540(VideoCaptureParameter(960, 540, 30), VideoEncoding(1_300_000, 30)),
-        P720(VideoCaptureParameter(1280, 720, 30), VideoEncoding(2_500_000, 30)),
-        P1080(VideoCaptureParameter(1920, 1080, 30), VideoEncoding(4_000_000, 30)),
+    /** LiveKit's 16:9 sizes at 30 fps; the data they may take is in [VideoQualityPolicy.maxBitrate]. */
+    private enum class Sharp(width: Int, height: Int) : VideoPreset {
+        P360(640, 360),
+        P540(960, 540),
+        P720(1280, 720),
+        P1080(1920, 1080),
+        ;
+
+        override val capture = VideoCaptureParameter(width, height, 30)
+        override val encoding = VideoEncoding(VideoQualityPolicy.maxBitrate(height, 30), 30)
     }
 
     override val autoQuality: CaptureQuality get() = quality
@@ -804,41 +856,22 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
         room.videoTrackPublishDefaults = publishDefaults(quality)
     }
 
+    /**
+     * One copy of the video, not three (owner 2026-12-24: sharper video). In a call of two the server always passed on the
+     * large copy, and the two small ones took about 0.5 Mbps of the upload from it (measured: 41 % of the data). What they were
+     * for, a receiver on a weak network, is now asked for by that phone ([syncVideoMax]).
+     */
     private fun publishDefaults(q: CaptureQuality) = VideoTrackPublishDefaults(
         videoEncoding = preset(q).encoding,
-        simulcast = true,
-        simulcastLayers = layersBelow(q),
+        simulcast = false,
         // When the network is short, keep the frame rate and shrink the picture (see AUTO_DEGRADATION).
         degradationPreference = AUTO_DEGRADATION,
     )
 
-    /**
-     * Lower simulcast layers, all at 30 fps (LiveKit's own 180p runs at 15 fps). Since 2026-11-12 (owner:
-     * better on a weak network, hold the frame rate) the ladder always reaches down to a light 180p layer,
-     * so on a poor connection the server and WebRTC can fall back to a small picture that still moves at
-     * 30 fps, instead of a larger one that stutters. Before: 360p + 540p under 720p, nothing below 360p.
-     */
-    private fun layersBelow(top: CaptureQuality): List<VideoPreset> = when (top) {
-        CaptureQuality.P1080, CaptureQuality.P720, CaptureQuality.P540 -> listOf(P180at30, Low360)
-        CaptureQuality.P360 -> listOf(P180at30)
-    }
-
-    /** 360p as a lower layer: lighter than the 0.7 Mbps used when 360p is the top size. */
-    private object Low360 : VideoPreset {
-        override val capture = VideoCaptureParameter(640, 360, 30)
-        override val encoding = VideoEncoding(450_000, 30)
-    }
-
-    /** 180p at 30 fps: LiveKit's own 180p and 216p presets run at 15 fps. */
-    private object P180at30 : VideoPreset {
-        override val capture = VideoCaptureParameter(320, 180, 30)
-        override val encoding = VideoEncoding(200_000, 30)
-    }
-
     /** The user picked a fixed size in the call; then the network fallback stays out of the way. */
     @Volatile private var userPicked = false
 
-    /** Sending 360p at 30 fps because this phone's connection is poor (owner 2026-11-23). */
+    /** Sending at most 360p at 30 fps because this phone's connection is poor (owner 2026-11-23). */
     @Volatile private var slowNetwork = false
     private var slowJob: Job? = null
 
@@ -891,11 +924,19 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
                 // A turned-off camera picks the size up when it is turned on.
                 if (userPicked || !joined || released || track == null || publication.muted) return@withLock
                 val capture = preset(quality).capture
-                if (track.options.captureParams == capture) return@withLock
+                if (track.options.captureParams == capture) {
+                    applySent(track)
+                    return@withLock
+                }
                 track.capturer.changeCaptureFormat(capture.width, capture.height, capture.maxFps)
                 // Turning the camera off and on restarts capture from these options; keep them at this size.
                 track.options = track.options.copy(captureParams = capture)
-                SimulcastLayers.apply(track) { copies -> VideoQualityPolicy.layerScales(capture.height, copies) }
+                applySent(track)
+                // The camera was opened again: its brightness is set again as well.
+                scope.launch {
+                    delay(CAMERA_SETTLE_MS)
+                    if (!released) tuneCamera(track)
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -904,6 +945,20 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
         } finally {
             adapting = false
         }
+    }
+
+    /** What was last set on which track, so that nothing is set twice. */
+    private var sentOn: Pair<LocalVideoTrack, VideoQualityPolicy.Sent>? = null
+
+    /** Sends no more than this phone's network carries and the other phone wants; the camera is not touched. */
+    private fun applySent(track: LocalVideoTrack) {
+        if (userPicked) return
+        val capture = track.options.captureParams
+        val cap = listOfNotNull(_peerMax.value, if (slowNetwork) 360 else null).minOrNull()
+        val sent = VideoQualityPolicy.sent(capture.height, capture.maxFps, cap)
+        val last = sentOn
+        if (last != null && last.first === track && last.second == sent) return
+        if (SentVideo.apply(track, sent.scaleDownBy, sent.maxBitrate, sent.fps)) sentOn = track to sent
     }
 
     /** The size the camera was last published at (the user's pick or Auto), reused by [restartCamera]. */
@@ -934,10 +989,9 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
     private var pending: Pair<CaptureQuality, Boolean>? = null
 
     /**
-     * Republishes the camera at the new size. Forced: one layer (no simulcast, so neither the server
-     * nor the other phone can pick a smaller one), 30 fps, and no WebRTC degradation, so size and frame
-     * rate stay; on a weak network the picture gets blockier instead. Auto: simulcast and LiveKit's
-     * default degradation (keep the frame rate, lower the size), as at the start of the call.
+     * Republishes the camera at the new size. Forced: 30 fps and no WebRTC degradation, so size and
+     * frame rate stay whatever the other phone asks for; on a weak network the picture gets blockier instead. Auto: the
+     * size follows the network (keep the frame rate, lower the size), as at the start of the call.
      * A fresh track is created: enabling again after an unpublish would reuse LiveKit's cached,
      * stopped default track. The facing camera is kept.
      */
@@ -979,8 +1033,7 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
             fresh,
             VideoTrackPublishOptions(
                 videoEncoding = p.encoding,
-                simulcast = !forced,
-                simulcastLayers = if (forced) null else layersBelow(quality),
+                simulcast = false,
                 source = Track.Source.CAMERA,
                 degradationPreference = if (forced) RtpParameters.DegradationPreference.DISABLED else AUTO_DEGRADATION,
             ),
@@ -988,6 +1041,7 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
         if (published) {
             _localVideo.value = fresh
             publishedQuality = quality
+            applySent(fresh)
             tuneCamera(fresh)
         } else {
             fresh.stopCapture()
@@ -1026,6 +1080,7 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
         effectsHeld = false
         _effectsPaused.value = false
         _receiveCap.value = null
+        _peerMax.value = null
         lastAdviceAtMs = 0L
         blurrer?.close()
         blurrer = null
@@ -1065,6 +1120,12 @@ private const val EXPOSURE_BOOST_EV = 0.67f
 /** Poor connection for this long pauses the video (audio-only fallback); good for [VIDEO_BACK_AFTER_MS] brings it back. */
 private const val AUDIO_ONLY_AFTER_MS = 15_000L
 private const val VIDEO_BACK_AFTER_MS = 20_000L
+
+/** A limit on the other phone's video is asked for again this often, in case the message got lost. */
+private const val ASK_AGAIN_MS = 10_000L
+
+/** How long the camera takes to open again after its size or frame rate changed. */
+private const val CAMERA_SETTLE_MS = 1_500L
 
 /** A very hot phone keeps the lighter video this long after it was last that hot. */
 private const val HOT_HOLD_MS = 60_000L

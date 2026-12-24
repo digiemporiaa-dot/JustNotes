@@ -183,13 +183,62 @@ class LinkPolicyTest {
         assertTrue("$changes changes", changes <= 9)
     }
 
+    private fun fast(bps: Double, up: LinkLevel = LinkLevel.GOOD, cpu: Boolean = false) = reading(up = up, cpu = cpu).copy(upBps = bps)
+
     @Test
-    fun `the smallest copy stays a real picture whatever size the camera sends`() {
-        assertEquals(listOf(4.0, 2.0, 1.0), VideoQualityPolicy.layerScales(720, 3))
-        assertEquals(listOf(6.0, 3.0, 1.0), VideoQualityPolicy.layerScales(1080, 3))
-        // 180p, 270p, 360p: it was 90p, 180p, 360p.
-        assertEquals(listOf(2.0, 4.0 / 3.0, 1.0), VideoQualityPolicy.layerScales(360, 3))
-        assertEquals(listOf(2.0, 1.0), VideoQualityPolicy.layerScales(360, 2))
-        assertEquals(listOf(1.0), VideoQualityPolicy.layerScales(360, 1))
+    fun `sixty frames only on an upload with plenty to spare, and back to thirty at once when it is not`() {
+        val p = LinkPolicy()
+        // Good, but not more than the sharp picture needs.
+        var t = p.feed(60, fast(4_000_000.0), 0)
+        assertFalse(p.current.smooth)
+        t = p.feed(9, fast(6_000_000.0), t)
+        assertFalse(p.current.smooth)
+        t = p.feed(1, fast(6_000_000.0), t)
+        assertTrue(p.current.smooth)
+        // A little less keeps it, one bad moment too.
+        t = p.feed(20, fast(4_500_000.0), t)
+        t = p.feed(1, fast(6_000_000.0, up = LinkLevel.SHAKY), t)
+        t = p.feed(1, fast(6_000_000.0), t)
+        assertTrue(p.current.smooth)
+        t = p.feed(2, fast(3_000_000.0), t)
+        assertFalse(p.current.smooth)
+        // The second time it has to prove itself for longer.
+        t = p.feed(29, fast(6_000_000.0), t)
+        assertFalse(p.current.smooth)
+        p.feed(1, fast(6_000_000.0), t)
+        assertTrue(p.current.smooth)
+    }
+
+    @Test
+    fun `a phone that cannot keep up, or one whose speed is unknown, stays at thirty`() {
+        val busy = LinkPolicy()
+        val t = busy.feed(12, fast(6_000_000.0), 0)
+        assertTrue(busy.current.smooth)
+        busy.feed(2, fast(6_000_000.0, cpu = true), t)
+        assertFalse(busy.current.smooth)
+        val unknown = LinkPolicy()
+        unknown.feed(60, reading(), 0)
+        assertFalse(unknown.current.smooth)
+    }
+
+    @Test
+    fun `the measured upload is read only while video goes out`() {
+        val prev = StatsSample(atMs = 0)
+        val now = StatsSample(atMs = 2_000, sendWidth = 1280, availableOutgoingBitrate = 5_500_000.0)
+        assertEquals(5_500_000.0, readLink(prev, now).upBps!!, 0.0)
+        assertNull(readLink(prev, now.copy(sendWidth = null)).upBps)
+    }
+
+    @Test
+    fun `what is sent of the camera's picture`() {
+        // Sharp: one 720p copy with the data its small copies took before.
+        assertEquals(VideoQualityPolicy.Sent(1.0, 3_000_000, 30), VideoQualityPolicy.sent(720, 30, cap = null))
+        assertEquals(VideoQualityPolicy.Sent(1.0, 4_200_000, 60), VideoQualityPolicy.sent(720, 60, cap = null))
+        // A weak network on either side: smaller and lighter, never at 60, from the same camera picture.
+        assertEquals(VideoQualityPolicy.Sent(2.0, 800_000, 30), VideoQualityPolicy.sent(720, 60, cap = 360))
+        assertEquals(VideoQualityPolicy.Sent(4.0, 250_000, 30), VideoQualityPolicy.sent(720, 30, cap = 180))
+        assertEquals(VideoQualityPolicy.Sent(3.0, 250_000, 30), VideoQualityPolicy.sent(540, 30, cap = 180))
+        // Never larger than the camera's picture.
+        assertEquals(VideoQualityPolicy.Sent(1.0, 800_000, 30), VideoQualityPolicy.sent(360, 30, cap = 360))
     }
 }

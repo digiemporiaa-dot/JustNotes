@@ -23,6 +23,8 @@ data class LinkReading(
     val newFreezes: Long,
     /** The phone's encoder could not keep up (WebRTC: quality limited by CPU). */
     val cpuLimited: Boolean,
+    /** How much this phone could send, bits per second, as WebRTC measures it; null while no video goes out. */
+    val upBps: Double? = null,
 )
 
 /** Reads one interval. Thresholds are deliberately simple; tune them from real calls (docs/IMPLEMENTATION_PLAN.md). */
@@ -52,7 +54,7 @@ fun readLink(prev: StatsSample?, now: StatsSample): LinkReading {
         (lossOut ?: 0.0) >= 2 || (rtt ?: 0.0) >= 350 || (estimate != null && estimate < 600_000) || bandwidthLimited -> LinkLevel.SHAKY
         else -> LinkLevel.GOOD
     }
-    return LinkReading(down, up, lossIn, lossOut, jitter, rtt, freezes, cpuLimited = now.qualityLimitation == "cpu")
+    return LinkReading(down, up, lossIn, lossOut, jitter, rtt, freezes, cpuLimited = now.qualityLimitation == "cpu", upBps = estimate)
 }
 
 /** The most the server may send this phone of the other person's video (simulcast layer). */
@@ -71,6 +73,11 @@ data class LinkAdvice(
      * blur itself never stops on its own: the room behind the person would show without them knowing.
      */
     val effectsPaused: Boolean = false,
+    /**
+     * Send 60 frames a second instead of 30: only while the upload has plenty to spare (owner 2026-12-24: sharp video first, 60
+     * fps on a fast network). On less, the same data is better spent on fewer, sharper frames.
+     */
+    val smooth: Boolean = false,
 )
 
 /**
@@ -92,6 +99,10 @@ class LinkPolicy {
     private var lastCapChangeAt = 0L
     private val videoPauses = Patience()
     private val sizeDrops = Patience()
+    private val receiveDrops = Patience()
+    private val smoothDrops = Patience()
+    private var fast = 0
+    private var notFast = 0
 
     val current: LinkAdvice get() = advice
 
@@ -109,12 +120,13 @@ class LinkPolicy {
         when {
             downBad >= DOWN_AFTER && cap != ReceiveCap.LOW -> cap = ReceiveCap.LOW
             downWeak >= DOWN_AFTER && cap == ReceiveCap.NONE -> cap = ReceiveCap.MEDIUM
-            downGood >= UP_AFTER && cap != ReceiveCap.NONE && nowMs - lastCapChangeAt >= HOLD_MS -> {
+            downGood >= UP_AFTER * receiveDrops.factor && cap != ReceiveCap.NONE && nowMs - lastCapChangeAt >= HOLD_MS -> {
                 cap = if (cap == ReceiveCap.LOW) ReceiveCap.MEDIUM else ReceiveCap.NONE
                 downGood = 0
             }
         }
         if (cap != advice.receiveCap) lastCapChangeAt = nowMs
+        receiveDrops.follow(lowered = cap != ReceiveCap.NONE, nowMs)
 
         val sendSmall = when {
             upBad >= DOWN_AFTER -> true
@@ -137,7 +149,17 @@ class LinkPolicy {
         }
         if (effectsPaused && !advice.effectsPaused) effectsPausedAt = nowMs
 
-        advice = LinkAdvice(cap, sendSmall, audioOnly, effectsPaused)
+        val good = r.up == LinkLevel.GOOD && !r.cpuLimited
+        fast = if (good && r.upBps != null && r.upBps >= SMOOTH_FROM_BPS) fast + 1 else 0
+        notFast = if (!good || (r.upBps != null && r.upBps < SMOOTH_UNTIL_BPS)) notFast + 1 else 0
+        val smooth = when {
+            sendSmall || audioOnly || effectsPaused || notFast >= DOWN_AFTER -> false
+            fast >= UP_AFTER * smoothDrops.factor -> true
+            else -> advice.smooth
+        }
+        smoothDrops.follow(lowered = !smooth, nowMs)
+
+        advice = LinkAdvice(cap, sendSmall, audioOnly, effectsPaused, smooth)
         return advice
     }
 
@@ -173,6 +195,9 @@ class LinkPolicy {
         const val VIDEO_BACK_AFTER = 10
         const val CPU_AFTER = 3
         const val EFFECTS_PAUSE_MS = 60_000L
+        /** 720p at 60 fps takes up to 4.2 Mbps, and the voice and the ups and downs of a network come on top. */
+        const val SMOOTH_FROM_BPS = 5_000_000.0
+        const val SMOOTH_UNTIL_BPS = 4_300_000.0
         const val CALM_MS = 5 * 60_000L
     }
 }

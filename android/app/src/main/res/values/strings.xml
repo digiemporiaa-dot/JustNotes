@@ -306,6 +306,7 @@
     <string name="call_net_tcp_slow">TCP is slower on a weak network</string>
     <string name="call_net_receive_capped">Their video held at %1$dp (weak network)</string>
     <string name="call_net_send_small">Sending 360p (weak upload)</string>
+    <string name="call_net_peer_max">Sending %1$dp (all the other phone needs)</string>
     <string name="call_net_effects_paused">Lighter video, night mode paused (phone busy or hot)</string>
     <string name="call_light_unavailable">The light could not be turned on on this phone.</string>
     <string name="snap_flash_on">Flash on</string>

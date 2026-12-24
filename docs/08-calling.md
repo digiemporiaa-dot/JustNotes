@@ -238,11 +238,26 @@ takes effect from the next call, without an app update.
 
 Encodings use LiveKit's 16:9 sizes at 30 fps with higher ceilings: 360p 0.7, 540p 1.3, 720p 2.5, 1080p 4 Mbps
 (LiveKit: 0.45 / 0.8 / 1.7 / 3). In Auto, WebRTC degradation is `MAINTAIN_FRAMERATE` since 2026-11-12 (owner: do not fall below 25 fps quickly; it was `BALANCED` from 2026-11-03), so a weak network shrinks the picture before it slows it, and the simulcast ladder always reaches down to 180p at 30 fps / 0.2 Mbps (180p + 360p at 0.45 Mbps under 540p, 720p and 1080p; before: 360p + 540p). A forced size stays `DISABLED`. **Since 2026-11-23 (owner: "video call mein … higher framerate", "agar network slow hai toh 360p and 30 pr dedo", "network ke according quality better ho jaye"):** (1) sizes up to 720p are captured and encoded at **60 fps** when a camera of the phone reports a 60 fps auto-exposure range and 1280×720 at ≥ 60 fps, and the phone is neither power saving nor warm (thermal ≥ moderate); the ceilings are then 1.4× (360p 1.0, 540p 1.8, 720p 3.5 Mbps); 1080p and the lower simulcast layers stay at 30 fps. (2) In Auto, when LiveKit rates the phone's own connection poor or lost for about 4 s, the camera is republished at **360p, 30 fps** (0.7 Mbps, 180p layer below); after about 12 s of good or excellent it goes back to the phone's own size and frame rate. A size the user picked is never changed by this. **Requires verification on real phones** (CPU, heat, the 60 fps actually delivered). No frame rate can be guaranteed on a very poor connection. A call
-measured on 2026-11-03 had RTT 227 ms between India and the EU-hosted LiveKit, which limits quality more than these
-settings; a media server nearer the users is the larger improvement (**Proposed**, owner to decide).
+measured on 2026-11-03 had RTT 227 ms between India and the then EU-hosted LiveKit. The server is in Mumbai now (owner, 2026-12-24); the RTT
+from there is still to be read from a call (Admin Console → Calls, `rttMsAvg`).
 
-**Since 2026-12-23 (audit fixes):** when the camera's size changes mid-call the copies sent with it are measured again
-(`VideoQualityPolicy.layerScales`, `SimulcastLayers`): at 360p they are 180p, 270p and 360p; the smallest used to become 90p. Video that was
+### One sharp copy (owner 2026-12-24: "saaf video")
+
+- **One copy instead of three.** In a call of two the server always passed on the 720p copy, while the 180p and 360p copies took about
+  0.5 Mbps of the upload from it (41 % of the data in a local LiveKit call between two browsers with the app's settings). The app now
+  publishes one stream (VP8, no simulcast); its ceiling is 3 Mbps at 720p30 (`VideoQualityPolicy.maxBitrate`). WebRTC still shrinks the picture
+  itself when the upload falls.
+- **30 fps, 60 only on a fast upload.** 60 fps starts after 20 s of a good link with at least 5 Mbps to spare and stops within 4 s when it
+  falls below 4.3 Mbps, gets lossy or the phone cannot keep up (`LinkAdvice.smooth`); each time in a row it waits longer.
+- **A weak receiver asks for less.** Topic `vaultchat.video_max`, payload `360`, `180` or `0` (no limit), reliable, repeated every 10 s while a limit
+  holds. The sender scales the encoder down (`SentVideo`), the camera is not touched. Also used while the call is minimised (360p). An older
+  app does not ask: on a weak network it gets the full picture or none, so both phones should be updated. An older sender still sends three
+  copies and is limited through the height the view reports, as before.
+- **Measured (2026-12-24, computer only):** ffmpeg/libvpx realtime at the bitrate left for the shown picture, WebRTC's `ConferenceMotion` clip
+  (720p50), SSIM in dB: 1 Mbps upload 11.0 → 12.3, 2 Mbps 12.5 → 13.6, 4 Mbps 13.8 → 14.6. VP9 would give another 0.3-0.4 dB but its hardware
+  encoders on Android need a test on the phones first (**Open**). **Not yet seen on real phones.**
+
+**Since 2026-12-23 (audit fixes):** Video that was
 paused for a weak connection comes back after 20 s, then 1 min, then 3 min of a good one, if it keeps failing. A phone with little memory
 sends 30 fps, and one that gets warm during a call goes to 30 fps for the rest of it. With background blur on, a busy or hot phone sends
 360p; the blur itself never stops on its own, and a frame that cannot be blurred is not sent.
