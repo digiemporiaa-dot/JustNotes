@@ -225,7 +225,7 @@ export class LoanService {
             if (await tx.loanPayment.findFirst({ where: { loanId: loan.id, due: loan.nextDue }, select: { id: true } })) break;
             const emi = nextEmi(debt(loan));
             const noted = await notedEmi(tx, r.user_id, loan.nextDue, emi.amount);
-            await this.record(tx, r.user_id, loan, { id: noted?.id ?? randomUUID(), kind: "emi", ...emi, day: noted?.day ?? loan.nextDue, finance: !noted });
+            await this.record(tx, r.user_id, loan, { id: randomUUID(), kind: "emi", ...emi, day: noted?.day ?? loan.nextDue, finance: !noted, entryId: noted?.id });
             n++;
           }
           return n;
@@ -242,9 +242,9 @@ export class LoanService {
   }
 
   /** Writes one payment of a loan held by [lock], and its expense. */
-  private async record(tx: Tx, userId: string, loan: Loan, p: { id: string; kind: "emi" | "extra"; amount: number; principal: number; day: Date; finance: boolean }): Promise<void> {
+  private async record(tx: Tx, userId: string, loan: Loan, p: { id: string; kind: "emi" | "extra"; amount: number; principal: number; day: Date; finance: boolean; entryId?: string }): Promise<void> {
     const emi = p.kind === "emi";
-    await tx.loanPayment.create({ data: { id: p.id, loanId: loan.id, kind: p.kind, due: emi ? loan.nextDue : null, day: p.day, amount: p.amount, principal: BigInt(p.principal), createdAt: this.now() } });
+    await tx.loanPayment.create({ data: { id: p.id, loanId: loan.id, kind: p.kind, due: emi ? loan.nextDue : null, day: p.day, amount: p.amount, principal: BigInt(p.principal), entryId: p.entryId ?? null, createdAt: this.now() } });
     await tx.loan.update({
       where: { id: loan.id },
       data: { balance: loan.balance - BigInt(p.principal), ...(emi ? { paid: loan.paid + 1, nextDue: date(dueAfter(iso(loan.nextDue), loan.dueDay)) } : {}) },
@@ -276,13 +276,15 @@ export class LoanService {
       if (input.kind === "extra" && !input.amount) throw appError(400, "VALIDATION_FAILED");
       if ((await tx.loanPayment.count({ where: { loanId } })) >= PAYMENTS_PER_LOAN_MAX) throw appError(409, "CONFLICT");
       const { amount, principal } = input.kind === "emi" ? nextEmi(d) : { amount: input.amount!, principal: Math.min(input.amount!, d.balance) };
-      await this.record(tx, userId, loan, { id: input.id, kind: input.kind, amount, principal, day, finance: input.finance });
-      return input.finance;
+      // Typed by the user already, or left from a payment taken back: no second expense.
+      const typed = input.kind === "emi" && input.finance ? await notedEmi(tx, userId, loan.nextDue, amount) : null;
+      await this.record(tx, userId, loan, { id: input.id, kind: input.kind, amount, principal, day, finance: input.finance && !typed, entryId: typed?.id });
+      return input.finance && !typed;
     });
     if (noted) this.finance?.changed(userId);
   }
 
-  /** Takes back the last payment of a loan and its finance entry: the button is easily tapped by mistake. */
+  /** Takes back the last payment of a loan and the expense made with it, not one the user typed: the button is easily tapped by mistake. */
   async undo(userId: string, loanId: string, paymentId: string): Promise<void> {
     const removed = await this.prisma.$transaction(async (tx) => {
       const loan = await lock(tx, userId, loanId);
@@ -301,6 +303,7 @@ export class LoanService {
           ...(last.due ? { autoHold: new Date(Math.max(loan.autoHold?.getTime() ?? 0, last.due.getTime())) } : {}),
         },
       });
+      if (last.entryId) return 0;
       return (await tx.financeEntry.deleteMany({ where: { id: paymentId, userId } })).count;
     });
     if (removed > 0) this.finance?.changed(userId);
@@ -347,7 +350,7 @@ async function lock(tx: Tx, userId: string, id: string): Promise<Loan | null> {
 
 /**
  * An expense the user typed for this EMI: a loan entry of the same amount in the month of [due] that belongs to no payment yet.
- * The payment then takes its id, as for every EMI in the expenses, so it stands for one loan only.
+ * The payment then keeps its id ([entry_id]), so it stands for one loan only.
  */
 async function notedEmi(tx: Tx, userId: string, due: Date, amount: number): Promise<{ id: string; day: Date } | null> {
   const from = new Date(Date.UTC(due.getUTCFullYear(), due.getUTCMonth(), 1));
@@ -355,7 +358,7 @@ async function notedEmi(tx: Tx, userId: string, due: Date, amount: number): Prom
   const rows = await tx.$queryRaw<{ id: string; day: Date }[]>`
     SELECT e.id::text AS id, e.day FROM finance_entries e
     WHERE e.user_id = ${userId}::uuid AND e.kind = 'expense' AND e.category = 'loan' AND e.amount = ${amount}
-      AND e.day >= ${from}::date AND e.day < ${to}::date AND NOT EXISTS (SELECT 1 FROM loan_payments p WHERE p.id = e.id)
+      AND e.day >= ${from}::date AND e.day < ${to}::date AND NOT EXISTS (SELECT 1 FROM loan_payments p WHERE p.id = e.id OR p.entry_id = e.id)
     ORDER BY abs(e.day - ${due}::date), e.id LIMIT 1`;
   return rows[0] ?? null;
 }

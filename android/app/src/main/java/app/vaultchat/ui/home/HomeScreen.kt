@@ -7,6 +7,7 @@ import androidx.compose.ui.geometry.Offset
 import android.Manifest
 import android.annotation.SuppressLint
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.content.ActivityNotFoundException
@@ -174,18 +175,18 @@ fun HomeScreen(
         Column(modifier = Modifier.fillMaxSize().screenBackground().safeDrawingPadding()) {
             var searching by rememberSaveable { mutableStateOf(false) }
             val listState = rememberLazyListState()
+            val searchOpen = searching || state.query.isNotEmpty()
+            fun closeSearch() {
+                viewModel.setQuery("")
+                searching = false
+            }
+            // Back closes the search first; without this it left the chats, which then asked for the fingerprint again.
+            BackHandler(enabled = searchOpen, onBack = ::closeSearch)
             Header(
                 onConnect = onOpenInbox,
                 onChangePassword = onChangePassword,
-                searching = searching || state.query.isNotEmpty(),
-                onSearch = {
-                    if (searching || state.query.isNotEmpty()) {
-                        viewModel.setQuery("")
-                        searching = false
-                    } else {
-                        searching = true
-                    }
-                },
+                searching = searchOpen,
+                onSearch = { if (searchOpen) closeSearch() else searching = true },
             )
             UpdateBanner(updater, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             LastCrashCard(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))

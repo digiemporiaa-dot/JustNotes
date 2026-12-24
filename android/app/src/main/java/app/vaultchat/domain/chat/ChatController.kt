@@ -201,7 +201,7 @@ class ChatController(
         if (_state.value.phase != ChatPhase.OPEN) return false
         val out = Outgoing(newId(), text, epoch, OutgoingStatus.SENDING, replyToId)
         _state.update { it.copy(outgoing = it.outgoing + out) }
-        scope.launch { deliver(out) }
+        scope.launch { deliver(out, first = true) }
         return true
     }
 
@@ -210,7 +210,7 @@ class ChatController(
         val out = _state.value.outgoing.find { it.clientMessageId == clientMessageId && it.status == OutgoingStatus.FAILED } ?: return
         val again = out.copy(status = OutgoingStatus.SENDING)
         _state.update { s -> s.copy(outgoing = s.outgoing.map { if (it.clientMessageId == clientMessageId) again else it }) }
-        scope.launch { deliver(again) }
+        scope.launch { deliver(again, first = false) }
     }
 
     /**
@@ -347,14 +347,29 @@ class ChatController(
         if (repo.markRead(conversationId, top) is ChatResult.Ok) readSeq = top
     }
 
-    private suspend fun deliver(out: Outgoing) {
+    /** [first]: never sent before, so the server cannot have had it already. */
+    private suspend fun deliver(out: Outgoing, first: Boolean) {
         when (val r = repo.send(conversationId, out.clientMessageId, out.epoch, out.text, out.replyToId)) {
             is ChatResult.Ok -> _state.update { s ->
                 val sent = ChatMessage(r.value.id, r.value.seq, myUserId, out.text, r.value.createdAtEpochMs, replyToId = out.replyToId)
                 s.copy(outgoing = s.outgoing.without(out), messages = merge(s.messages, listOf(sent)))
             }
             is ChatResult.Failure -> when (r.reason) {
-                ChatFailure.CLEARED -> {
+                ChatFailure.CLEARED -> if (first) {
+                    // Older messages disappeared while this one was written: it goes again, in the chat as it is now.
+                    sync()
+                    val again = out.copy(epoch = epoch)
+                    when {
+                        _state.value.phase.isFinal() -> Unit
+                        // What the chat is like now could not be read.
+                        again.epoch == out.epoch -> markFailed(out, ChatNotice.NETWORK)
+                        else -> {
+                            _state.update { s -> s.copy(outgoing = s.outgoing.map { if (it.clientMessageId == out.clientMessageId) again else it }) }
+                            deliver(again, first = false)
+                        }
+                    }
+                } else {
+                    // May have arrived and disappeared since: the user decides whether to send it again.
                     _state.update { s -> s.copy(outgoing = s.outgoing.without(out), restoredDraft = listOfNotNull(s.restoredDraft, out.text).joinToString("\n"), notice = ChatNotice.CLEARED_NOT_SENT) }
                     sync()
                 }

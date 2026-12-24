@@ -65,13 +65,23 @@ class RemoteSnapRepository(baseUrl: String, http: OkHttpClient, private val call
 
     override suspend fun open(snapId: String): SnapResult<OpenedSnap> = withContext(Dispatchers.IO) {
         caller.call { token ->
-            val req = Request.Builder().url(base.resolve("api/v1/snaps/$snapId/open")!!).header("Authorization", "Bearer $token")
+            val req = Request.Builder().url(base.resolve("api/v1/snaps/$snapId/open?again=true")!!).header("Authorization", "Bearer $token")
                 .post("{}".toRequestBody("application/json".toMediaType()))
             execute(req) { r ->
                 val video = r.header("Content-Type").orEmpty().startsWith("video/")
                 OpenedSnap(if (video) SnapKind.VIDEO else SnapKind.PHOTO, r.body!!.bytes(), viewOnce = r.header("X-Snap-View-Once") == "true")
             }
         }.toSnap()
+    }
+
+    override suspend fun received(snapId: String) {
+        withContext(Dispatchers.IO) {
+            caller.call { token ->
+                val req = Request.Builder().url(base.resolve("api/v1/snaps/$snapId/received")!!).header("Authorization", "Bearer $token")
+                    .post("{}".toRequestBody("application/json".toMediaType()))
+                execute(req) { }
+            }
+        }
     }
 
     private fun <T> execute(builder: Request.Builder, read: (Response) -> T): ApiResult<T> = try {

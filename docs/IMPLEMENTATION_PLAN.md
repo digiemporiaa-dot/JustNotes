@@ -926,6 +926,20 @@ The audit report is not in the repository (it lists open weaknesses, and the rep
 - **Not checked:** a restart with a missed medicine, and the reminders, on a phone.
 - Status: App only: **needs a new APK**, no redeploy.
 
+## Six smaller bugs from the audit (owner 2026-12-24)
+
+- **Snaps:** a download that broke off lost the snap. The app asks with `?again=true`, tries three times and then offers Retry; the server keeps the
+  bytes in memory until `/received`, at most 5 minutes and 60 MB in all (D-27, docs/14 §5a).
+- **EMI taken back:** it deleted an expense the user had typed. `loan_payments.entry_id` now points at it (migration `20261224080000_loan_payment_entry`,
+  which also marks earlier ones), and paying that EMI again adds no second expense.
+- **Chat:** a new message refused because older ones just disappeared goes again by itself (docs/07 §3.1).
+- **"New message" push:** kept 24 h instead of 1 h. **Chat search:** Back closes it. **Clock alarm:** when its service is refused the notification
+  rings, comes back when swiped away, and opens the same task; an alarm nobody ended no longer blocks later ones.
+- **Checked:** backend typecheck and lint; 244 of 245 backend tests on a temporary PGlite database. The other, a realtime pairing signal, fails there now
+  and then without these changes too; CI has to show it on PostgreSQL. The migration on made-up old rows.
+- **Not checked:** the app is not compiled or tested (no Android SDK here); nothing on a phone.
+- Status: **needs a redeploy** (migration), then a new APK. Old apps keep working with the new server, and the new app with the old one.
+
 ## Next task
 
 1. **Owner: first two-phone test** following `docs/PHONE_TEST_GUIDE.md` (no Firebase needed for it);

@@ -218,6 +218,8 @@ All routes require the caller to be the caller or callee of `{id}` (else `404`).
   from: {id, username}, kind, viewOnce, createdAt }] }` (snaps waiting for the caller). `POST /snaps/:id/open`
   (empty JSON body) → the media bytes with their content type, `Cache-Control: no-store` and
   `X-Snap-View-Once: true|false`; the snap is deleted on the server in the same step, so a second open is 404.
+  *(2026-12-24)* With `?again=true` the server keeps the bytes in memory for at most 5 minutes, so the same person can open it again after a
+  broken download, until `POST /snaps/:id/received` (empty JSON body → 204) says it arrived.
   `GET /connections` items gain `streak` and `pendingSnaps`. Live signal `snap.changed {connectionId}`;
   push `{t: "snap"}`. 503 `SNAPS_UNAVAILABLE` without `SNAPS_DIR`.
 - **Request:** `{ "connectionId": uuid, "kind": "video"|"voice"|"talk" }`. `talk` is the walkie-talkie
@@ -556,7 +558,7 @@ once. Writes answer `204`.
   education gold card gadget family other`. `DELETE` removes the loan and its payments, not the Finance entries made with them.
 - `POST /loans/{id}/payments` `{ id, kind: "emi", due, day, finance }` or `{ id, kind: "extra", amount, day, finance }`. `due` is the EMI
   being paid; `409` when it is no longer the next one. `finance: true` adds an expense `loan` under the same id, with the note "EMI" or
-  "Extra payment". `DELETE /loans/{id}/payments/{paymentId}` takes back the last payment (else `409`) and its Finance entry.
+  "Extra payment". `DELETE /loans/{id}/payments/{paymentId}` takes back the last payment (else `409`) and the Finance entry made with it, not one the user typed.
 - `auto` (on for a new loan when left out, otherwise kept): from 04:00 UTC of its due day the server marks the EMI as paid, with that day,
   and adds the expense; checked every 10 minutes, missed ones are caught up, each in its own month, also those due
   before the loan was added. A `loan` expense of the same amount already noted in that month is used instead of adding another; it then

@@ -35,6 +35,7 @@
     <string name="medicine_later">In 10 minutes</string>
     <!-- Clock alarms (D-38). -->
     <string name="channel_clock">Clock alarms</string>
+    <string name="channel_clock_sound">Clock alarms (sound from the notification)</string>
     <string name="clock_ringing">Good morning</string>
     <string name="clock_ringing_hint">Tap to wake the sun and stop the alarm.</string>
 </resources>

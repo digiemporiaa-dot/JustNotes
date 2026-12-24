@@ -9,7 +9,19 @@ Versions of the Android app (`versionName`) and the backend (`package.json`). Th
 - **EMI reminders stay:** the water reminder no longer takes an unread EMI reminder away.
 - **After a restart** a medicine you missed rings with the alarm sound; on Android 15 and later the app could close instead.
 
+### Alarm
+- **Always heard:** if Android refuses to start the alarm's sound, its notification rings instead, and later alarms are no longer skipped.
+
+### Loans
+- **Taking back an EMI** no longer deletes an expense you typed yourself.
+
+### Snaps
+- **A broken download can be repeated** for a few minutes; before, the snap was lost.
+
 ### Chat
+- **Back closes the search** in the chat list instead of leaving the chats.
+- **Written while older messages disappear:** a new message is now sent by itself instead of coming back to the input box.
+- **"New message" after hours offline:** the notification now waits 24 hours for a phone that is off, not one.
 - **Unsent messages stay:** a message that could not be sent is still there after the app was in the background for more than a minute.
 
 ### Notes

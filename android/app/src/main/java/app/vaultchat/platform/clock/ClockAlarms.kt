@@ -8,6 +8,8 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -43,19 +45,33 @@ data class Ringing(
 class ClockAlarms(context: Context, private val repository: WellnessRepository, private val inCall: () -> Boolean) {
     private val context = context.applicationContext
     private val alarms = this.context.getSystemService(AlarmManager::class.java)
+    private val manager = this.context.getSystemService(NotificationManager::class.java)
     private val _ringing = MutableStateFlow<Ringing?>(null)
     val ringing: StateFlow<Ringing?> = _ringing.asStateFlow()
 
     init {
         // The service plays the sound itself (rising slowly), so the notification is silent.
-        this.context.getSystemService(NotificationManager::class.java).createNotificationChannel(
+        manager.createNotificationChannel(
             NotificationChannel(CHANNEL, this.context.getString(R.string.channel_clock), NotificationManager.IMPORTANCE_HIGH).apply {
                 setSound(null, null)
                 enableVibration(false)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             },
         )
+        // Only for when Android refuses the service: here the notification itself makes the sound.
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_SOUND, this.context.getString(R.string.channel_clock_sound), NotificationManager.IMPORTANCE_HIGH).apply {
+                setSound(
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+                    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build(),
+                )
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            },
+        )
     }
+
+    /** One that nobody ended (its service was refused) does not hold back the alarms after it. */
+    private fun ringingNow() = _ringing.value?.let { System.currentTimeMillis() - it.since < RING_MS + 60_000 } == true
 
     /** Sets the next alarm from what is planned now; replaces the one set before. */
     fun schedule() {
@@ -82,7 +98,7 @@ class ClockAlarms(context: Context, private val repository: WellnessRepository, 
     internal fun ring(alarmId: String, snoozesLeft: Int?) {
         val own = repository.state.value.own.alarms
         val alarm = own.firstOrNull { it.id == alarmId }
-        if (alarm != null && (snoozesLeft != null || alarm.enabled) && _ringing.value == null) {
+        if (alarm != null && (snoozesLeft != null || alarm.enabled) && !ringingNow()) {
             start(Ringing(alarm, snoozesLeft ?: if (alarm.snoozeMinutes > 0) ClockAlarm.SNOOZES else 0))
         }
         // An alarm for one time is off once it has rung, and so are others set to the same minute.
@@ -94,7 +110,7 @@ class ClockAlarms(context: Context, private val repository: WellnessRepository, 
 
     /** Rings [alarm] now, to see and hear it. */
     fun tryOut(alarm: ClockAlarm) {
-        if (_ringing.value == null) start(Ringing(alarm, 0, trial = true))
+        if (!ringingNow()) start(Ringing(alarm, 0, trial = true))
     }
 
     private fun start(what: Ringing) {
@@ -104,9 +120,22 @@ class ClockAlarms(context: Context, private val repository: WellnessRepository, 
             ContextCompat.startForegroundService(context, Intent(context, ClockAlarmService::class.java))
         } catch (e: IllegalStateException) {
             Log.w("ClockAlarms", "alarm service refused", e)
+            refused()
         }
         // Over other apps the full-screen notification stays small (see Push.showIncomingCall): open the screen directly.
         if (what.trial || Push.canOpenOverOtherApps(context)) runCatching { context.startActivity(screen()) }
+    }
+
+    /** Android did not let [ClockAlarmService] ring: the notification rings instead, and opens the same task. */
+    internal fun refused() {
+        val r = _ringing.value ?: return
+        val left = r.since + RING_MS - System.currentTimeMillis()
+        // Nobody answered: as when the service rings.
+        if (left <= 1_000) return snooze()
+        val gone = intent(ACTION_GONE).putExtra(EXTRA_ALARM, r.alarm.id)
+        val n = builder(r, CHANNEL_SOUND).setTimeoutAfter(left).setDeleteIntent(pending(gone, REQUEST_GONE)).build()
+        if (!quietly) n.flags = n.flags or Notification.FLAG_INSISTENT
+        manager.notify(NOTIFICATION, n)
     }
 
     internal val quietly: Boolean get() = inCall()
@@ -128,6 +157,7 @@ class ClockAlarms(context: Context, private val repository: WellnessRepository, 
     private fun stop() {
         _ringing.value = null
         context.stopService(Intent(context, ClockAlarmService::class.java))
+        manager.cancel(NOTIFICATION)
     }
 
     /** Signed out: nothing rings any more. */
@@ -139,9 +169,11 @@ class ClockAlarms(context: Context, private val repository: WellnessRepository, 
     internal fun screen() = Intent(context, ClockAlarmActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
 
-    internal fun notification(r: Ringing?): Notification {
+    internal fun notification(r: Ringing?): Notification = builder(r, CHANNEL).build()
+
+    private fun builder(r: Ringing?, channel: String): NotificationCompat.Builder {
         val open = PendingIntent.getActivity(context, REQUEST_SCREEN, screen(), FLAGS)
-        return NotificationCompat.Builder(context, CHANNEL)
+        return NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_alarm)
             .setContentTitle(r?.alarm?.label?.ifBlank { null } ?: context.getString(R.string.clock_ringing))
             .setContentText(context.getString(R.string.clock_ringing_hint))
@@ -152,7 +184,6 @@ class ClockAlarms(context: Context, private val repository: WellnessRepository, 
             .setContentIntent(open)
             .setFullScreenIntent(open, true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .build()
     }
 
     private fun intent(action: String) = Intent(context, ClockAlarmReceiver::class.java).setAction(action)
@@ -167,12 +198,16 @@ class ClockAlarms(context: Context, private val repository: WellnessRepository, 
         internal const val NOTIFICATION = NotificationIds.CLOCK
         internal const val ACTION_RING = "app.vaultchat.clock.RING"
         internal const val ACTION_AGAIN = "app.vaultchat.clock.AGAIN"
+        /** The ringing notification was swiped away or its time is up: only the task ends an alarm. */
+        internal const val ACTION_GONE = "app.vaultchat.clock.GONE"
         internal const val EXTRA_ALARM = "alarm"
         internal const val EXTRA_SNOOZES = "snoozes"
         private const val CHANNEL = "clock_alarms"
+        private const val CHANNEL_SOUND = "clock_alarms_sound"
         private const val REQUEST_RING = 21
         private const val REQUEST_AGAIN = 22
         private const val REQUEST_SCREEN = 23
+        private const val REQUEST_GONE = 24
         private const val REQUEST_OPEN = 3811
         private const val FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     }
@@ -185,6 +220,7 @@ class ClockAlarmReceiver : BroadcastReceiver() {
         val id = intent.getStringExtra(ClockAlarms.EXTRA_ALARM) ?: return
         when (intent.action) {
             ClockAlarms.ACTION_RING -> container.clock.ring(id, null)
+            ClockAlarms.ACTION_GONE -> container.clock.refused()
             ClockAlarms.ACTION_AGAIN -> container.clock.ring(id, intent.getIntExtra(ClockAlarms.EXTRA_SNOOZES, 0))
         }
     }

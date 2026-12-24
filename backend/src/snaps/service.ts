@@ -25,6 +25,10 @@ export const SNAP_POLICY = {
   /** Unopened snaps are deleted after this long (as messages are, D-02). */
   lifetimeMs: 24 * 60 * 60 * 1000,
   sendsPerMinute: 20,
+  /** An opened snap is kept in memory this long, or until the phone says it arrived, so a broken download can be repeated. */
+  heldMs: 5 * 60 * 1000,
+  /** All of them together; the oldest go first. */
+  heldMaxBytes: 60 * 1024 * 1024,
 } as const;
 
 /** Streak days follow India time (both users are in India), so a day ends at local midnight. */
@@ -46,7 +50,15 @@ export interface SnapView {
   createdAt: Date;
 }
 
+interface OpenedSnap {
+  kind: SnapKind;
+  viewOnce: boolean;
+  bytes: Buffer;
+}
+
 export class SnapService {
+  /** Opened snaps whose arrival the phone has not confirmed yet. Only in memory: file and row are already deleted. */
+  private readonly held = new Map<string, OpenedSnap & { userId: string; until: number }>();
   private readonly sends = new Map<string, { windowStart: number; count: number }>();
 
   constructor(
@@ -117,8 +129,13 @@ export class SnapService {
     return rows.map((s) => ({ id: s.id, connectionId: s.connectionId, from: s.sender, kind: s.kind as SnapKind, viewOnce: s.viewOnce, createdAt: s.createdAt }));
   }
 
-  /** Opens a snap: returns its bytes once and deletes it from the server at the same moment. */
-  async open(userId: string, snapId: string): Promise<{ kind: SnapKind; viewOnce: boolean; bytes: Buffer }> {
+  /**
+   * Opens a snap: returns its bytes and deletes the file and the row at the same moment. With [again] (apps that confirm
+   * with [received]) the same person can fetch it again for [SNAP_POLICY.heldMs] when the download broke off.
+   */
+  async open(userId: string, snapId: string, again = false): Promise<OpenedSnap> {
+    const held = this.held.get(snapId);
+    if (again && held && held.userId === userId && held.until > this.now().getTime()) return held;
     const snap = await this.prisma.snap.findUnique({ where: { id: snapId } });
     if (!snap || snap.recipientUserId !== userId) throw appError(404, "NOT_FOUND");
     // Only one request can win the delete, so a snap is never handed out twice.
@@ -126,13 +143,35 @@ export class SnapService {
     if (gone.count !== 1) throw appError(404, "NOT_FOUND");
     const path = this.file(snapId);
     try {
-      return { kind: snap.kind as SnapKind, viewOnce: snap.viewOnce, bytes: await readFile(path) };
+      const opened = { kind: snap.kind as SnapKind, viewOnce: snap.viewOnce, bytes: await readFile(path) };
+      if (again) this.hold(snapId, userId, opened);
+      return opened;
     } catch {
       throw appError(404, "NOT_FOUND");
     } finally {
       await rm(path, { force: true });
       this.events?.publish([snap.senderUserId, snap.recipientUserId], { type: "snap.changed", connectionId: snap.connectionId });
     }
+  }
+
+  /** The snap reached the phone: nothing of it is kept any longer. */
+  received(userId: string, snapId: string): void {
+    if (this.held.get(snapId)?.userId === userId) this.held.delete(snapId);
+  }
+
+  private hold(id: string, userId: string, opened: OpenedSnap) {
+    const entry = { ...opened, userId, until: this.now().getTime() + SNAP_POLICY.heldMs };
+    this.held.set(id, entry);
+    let total = 0;
+    for (const h of this.held.values()) total += h.bytes.length;
+    for (const [oldest, h] of this.held) {
+      if (total <= SNAP_POLICY.heldMaxBytes) break;
+      this.held.delete(oldest);
+      total -= h.bytes.length;
+    }
+    setTimeout(() => {
+      if (this.held.get(id) === entry) this.held.delete(id);
+    }, SNAP_POLICY.heldMs).unref();
   }
 
   /** Each connection's current streak for [userId]'s chat list (0 once a day was missed). */
@@ -156,6 +195,8 @@ export class SnapService {
 
   /** Deletes the files of snaps whose rows are already gone (a deleted user, D-41). */
   async removeFiles(ids: readonly string[]): Promise<void> {
+    // Also what was just opened: at worst someone else cannot repeat a broken download.
+    this.held.clear();
     if (!this.dir) return;
     for (const id of ids) await rm(this.file(id), { force: true }).catch(() => undefined);
   }

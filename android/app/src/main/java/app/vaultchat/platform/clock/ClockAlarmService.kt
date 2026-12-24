@@ -40,7 +40,15 @@ class ClockAlarmService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val ringing = clock.ringing.value
         val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-        ServiceCompat.startForeground(this, ClockAlarms.NOTIFICATION, clock.notification(ringing), type)
+        try {
+            ServiceCompat.startForeground(this, ClockAlarms.NOTIFICATION, clock.notification(ringing), type)
+        } catch (e: IllegalStateException) {
+            // ForegroundServiceStartNotAllowedException
+            Log.w(TAG, "alarm service refused", e)
+            stopSelf()
+            clock.refused()
+            return START_NOT_STICKY
+        }
         if (ringing == null) {
             stopSelf()
             return START_NOT_STICKY
