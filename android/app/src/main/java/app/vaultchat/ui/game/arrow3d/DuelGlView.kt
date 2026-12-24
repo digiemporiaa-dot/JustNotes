@@ -22,7 +22,7 @@ import javax.microedition.khronos.egl.EGLDisplay
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-/** True when this phone can draw the 3D Arrow Duel (OpenGL ES 3.0 or later). */
+/** True when this phone can draw the 3D games (OpenGL ES 3.0 or later). */
 fun supports3d(context: Context): Boolean {
     val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
     return am.deviceConfigurationInfo.reqGlEsVersion >= 0x30000
@@ -35,11 +35,11 @@ const val TARGET_FPS = 90f
 private const val MAX_PIXELS = 1_700_000f
 
 /**
- * The 3D Arrow Duel view (owner 2026-12-10): an OpenGL surface that draws continuously, with 4× anti-aliasing where the
+ * A 3D game's view (Arrow Duel, owner 2026-12-10; Jet Duel, 2026-12-24): an OpenGL surface that draws continuously, with 4× anti-aliasing where the
  * phone offers it, asking the screen for up to [TARGET_FPS] frames a second while it is shown.
  */
 @Composable
-fun DuelGlView(state: DuelGlState, modifier: Modifier = Modifier) {
+fun <S : Any> DuelGlView(state: DuelGlState<S>, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val viewRef = remember3d()

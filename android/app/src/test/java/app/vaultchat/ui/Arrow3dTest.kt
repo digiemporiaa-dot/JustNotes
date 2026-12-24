@@ -120,12 +120,48 @@ class Arrow3dTest {
         val frame = scene.frame(Snapshot3d(now, false, looks, arrows, hits), Camera3d(2400f, 1080f, false))
         assertTrue(frame.draws.size > 100)
         assertTrue(frame.particles.count > 20)
-        assertEquals(3, frame.lightCount)
+        // The three torches and the light of the arrow, strike or blast that shines brightest.
+        assertEquals(4, frame.lightCount)
+        assertEquals(3, scene.frame(Snapshot3d(now, false, looks, emptyList(), emptyList()), Camera3d(2400f, 1080f, false)).lightCount)
         for (d in frame.draws) {
             assertTrue("mesh ${d.mesh}", d.mesh in scene.meshes.indices)
             assertTrue("model", d.model.none { it.isNaN() || it.isInfinite() })
         }
         for (i in 0 until frame.particles.count * 8) assertTrue(!frame.particles.data[i].isNaN())
+    }
+
+    @Test
+    fun `nothing but the towers stands where arrows fly`() {
+        for (seed in listOf(1, 7, 42, 1234)) {
+            val field = Field.fromSeed(seed)
+            val scene = Scene3d(field)
+            for (id in Scene3d.FIRST_STATIC until scene.meshes.size - Scene3d.OWN_SHAPES) {
+                val m = scene.meshes[id]
+                for (i in 0 until m.vertexCount) {
+                    val x = m.vertices[i * Shaders.STRIDE]
+                    val y = m.vertices[i * Shaders.STRIDE + 1]
+                    val z = m.vertices[i * Shaders.STRIDE + 2]
+                    // Grass may reach over the play line, nothing else.
+                    if (z < -0.5f || z > 0.5f || y < 0.55f) continue
+                    assertTrue("mesh $id at $x,$y,$z (seed $seed)", field.rocks.any { x > it.left - 0.35 && x < it.right + 0.35 && y <= it.top + 1e-3 })
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `no part of an archer is turned inside out`() {
+        val field = Field.fromSeed(7)
+        val scene = Scene3d(field)
+        for (side in Side.entries) for (mine in listOf(true, false)) {
+            val aim = if (side == Side.LEFT) Vec(0.8, 0.5) else Vec(-0.8, 0.5)
+            val look = ArcherLook(side, ArcherBody(side).pose(field.feet(side), aim, 0.7, 1.0), aim, mine, false, false, 0.7, ArrowKind.NORMAL, true)
+            for (d in scene.frame(Snapshot3d(1_000L, false, listOf(look), emptyList(), emptyList()), Camera3d(2400f, 1080f, false)).draws) {
+                val m = d.model
+                val det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5])
+                assertTrue("mesh ${d.mesh}", det > 0f)
+            }
+        }
     }
 
     @Test

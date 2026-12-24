@@ -60,17 +60,17 @@ class Snapshot3d(
  * [mirror] shows the archer on the right on the left, as the 2D view does. [zoom] stretches and moves the finished
  * picture exactly as it does the 2D view's.
  */
-class Camera3d(val width: Float, val height: Float, val mirror: Boolean, val zoom: Zoom = Zoom.NONE) {
+class Camera3d(val width: Float, val height: Float, override val mirror: Boolean, val zoom: Zoom = Zoom.NONE) : View3d {
     val scale: Float = min(width / VISIBLE_W, height * 0.84f / 15f)
     val groundY: Float = height * 0.84f
-    /** The horizon's height on the screen: low, so the night sky fills most of it (the lens is shifted, not tilted). */
+    /** The horizon's height on the screen: low, so the sky fills most of it (the lens is shifted, not tilted). */
     val horizonY: Float = height * HORIZON
-    val eye = V3(Field.WIDTH.toFloat() / 2f, (groundY - horizonY) / scale, DIST)
-    val viewProj: FloatArray
-    val invViewProj: FloatArray
+    override val eye = V3(Field.WIDTH.toFloat() / 2f, (groundY - horizonY) / scale, DIST)
+    override val viewProj: FloatArray
+    override val invViewProj: FloatArray
 
     /** Pixels across a 1 m point at 1 m (the point size shader divides by the distance). */
-    val pointScale: Float = scale * DIST * zoom.z
+    override val pointScale: Float = scale * DIST * zoom.z
 
     init {
         val view = Mat4.lookAt(eye, V3(eye.x, eye.y, 0f), V3(0f, 1f, 0f))
@@ -124,7 +124,7 @@ class Particles {
 
 /** One frame for the renderer. */
 class Frame3d(
-    val camera: Camera3d,
+    val camera: View3d,
     val lightViewProj: FloatArray,
     val draws: List<Draw>,
     val particles: Particles,
@@ -136,17 +136,27 @@ class Frame3d(
 )
 
 /** The 3D Arrow Duel's world for one game's [field] (owner 2026-12-10): fixed scenery plus what moves each frame. */
-class Scene3d(val field: Field) {
+class Scene3d(val field: Field) : World3d<Snapshot3d> {
     private val statics = Scenery.build(field)
 
-    /** Every mesh, by id: the unit shapes ([SPHERE] … [BOX]), then the scenery. */
-    val meshes: List<Mesh> = listOf(Shapes.sphere(), Shapes.cylinder(), Shapes.cone(), Shapes.box()) + statics.map { it.mesh }
+    /** Every mesh, by id: the unit shapes ([SPHERE] … [BOX]), then the scenery, then the archers' own ([ArcherShapes]). */
+    override val meshes: List<Mesh> = UNIT_SHAPES + statics.map { it.mesh } +
+        listOf(ArcherShapes.limb()) +
+        listOf(ArcherModel.MINE, ArcherModel.OTHER).map { ArcherShapes.torso(it.top, it.skin) } +
+        listOf(ArcherModel.MINE, ArcherModel.OTHER).map { ArcherShapes.head(it.skin) } +
+        listOf(ArcherShapes.hair(), ArcherShapes.ponytail(), ArcherShapes.banner())
+
+    private val model = ArcherModel(ArcherModel.Ids(FIRST_STATIC + statics.size), field.wind.toFloat())
 
     private val staticDraws = statics.mapIndexed { i, s ->
         Draw(FIRST_STATIC + i, Mat4.identity(), s.color, s.material, s.rough, shadow = s.shadow, cull = s.cull)
     }
 
-    val lightViewProj: FloatArray = lightViewProj()
+    val lightViewProj: FloatArray = lightBox(SUN, V3(20f, 4f, -4f), -16f..56f, -1f..24f, -24f..10f)
+
+    override val look: Look3d = DAY
+
+    override fun draw(snapshot: Snapshot3d, width: Float, height: Float): Frame3d = frame(snapshot, Camera3d(width, height, snapshot.mirror, snapshot.zoom))
 
     private val torches = Scenery.torches(field).take(Shaders.MAX_LIGHTS)
 
@@ -155,19 +165,59 @@ class Scene3d(val field: Field) {
         out += staticDraws
         val particles = Particles()
         val timeS = (s.nowMs % 3_600_000L) / 1000f
-        for (a in s.archers) archer(out, particles, a, timeS)
+        for (a in s.archers) {
+            archer(out, particles, a, timeS)
+            val r = field.rocks[if (a.side == Side.LEFT) 0 else 1]
+            model.banner(out, a.mine, ((r.left + r.right) / 2).toFloat(), r.top.toFloat(), timeS)
+        }
+        val middle = field.rocks[2]
+        // Beside the torch when that stands on the middle tower's top.
+        model.windFlag(out, V3(middle.right.toFloat() - 0.25f, middle.top.toFloat(), -Scenery.TOWER_HALF_D + 0.12f), timeS)
         arrows(out, particles, s.arrows, s.nowMs)
         for (hit in s.hits) hit(particles, hit, s.nowMs)
         val lightPos = FloatArray(Shaders.MAX_LIGHTS * 4)
         val lightColor = FloatArray(Shaders.MAX_LIGHTS * 3)
+        fun light(i: Int, p: V3, reach: Float, color: FloatArray, k: Float) {
+            lightPos[i * 4] = p.x; lightPos[i * 4 + 1] = p.y; lightPos[i * 4 + 2] = p.z; lightPos[i * 4 + 3] = reach
+            for (c in 0 until 3) lightColor[i * 3 + c] = color[c] * k
+        }
         torches.forEachIndexed { i, t ->
-            val f = flicker(timeS, t.seed)
-            lightPos[i * 4] = t.flame.x; lightPos[i * 4 + 1] = t.flame.y + 0.1f; lightPos[i * 4 + 2] = t.flame.z; lightPos[i * 4 + 3] = 10f
-            lightColor[i * 3] = TORCH_LIGHT[0] * f; lightColor[i * 3 + 1] = TORCH_LIGHT[1] * f; lightColor[i * 3 + 2] = TORCH_LIGHT[2] * f
+            // The light sits a little in front of the flame, so it reaches the side of the archer one sees.
+            light(i, t.flame + V3(0f, 0.15f, if (t.flame.z < 0f) 1.1f else 0.25f), 13f, TORCH_LIGHT, flicker(timeS, t.seed))
             flame(particles, t, timeS)
         }
+        var lights = torches.size
+        if (lights < Shaders.MAX_LIGHTS) brightest(s)?.let { light(lights++, it.at, it.reach, it.color, it.power) }
         ambient(particles, timeS)
-        return Frame3d(camera, lightViewProj, out, particles, timeS, lightPos, lightColor, torches.size)
+        return Frame3d(camera, lightViewProj, out, particles, timeS, lightPos, lightColor, lights)
+    }
+
+    private class Flash(val at: V3, val reach: Float, val color: FloatArray, val power: Float)
+
+    /** The one moving light: a bomb bursting, else a strike, else the newest glowing arrow in the air. */
+    private fun brightest(s: Snapshot3d): Flash? {
+        var best: Flash? = null
+        fun offer(f: Flash) {
+            if (f.power > (best?.power ?: 0.05f)) best = f
+        }
+        for (a in s.arrows) {
+            val t = (s.nowMs - a.startMs) / 1000.0
+            if (t < 0.0) continue
+            val since = t - a.flight.duration
+            if (since < 0.0) {
+                if (a.kind == ArrowKind.NORMAL || a.kind == ArrowKind.AXE) continue
+                val p = a.flight.at(t)
+                offer(Flash(V3(p.x.toFloat(), p.y.toFloat(), 0.7f), 8f, kindColor(a.kind), 1.6f))
+            } else if (a.kind == ArrowKind.BOMB && since < 0.7) {
+                val p = a.flight.points.last()
+                offer(Flash(V3(p.x.toFloat(), p.y.toFloat().coerceAtLeast(0f) + 0.8f, 1.2f), 18f, FIREBALL, 9f * (1f - (since / 0.7).toFloat())))
+            }
+        }
+        for (h in s.hits) {
+            val t = (s.nowMs - h.atMs) / 1000f
+            if (h.part != HitPart.MISS && t in 0f..0.35f) offer(Flash(V3(h.at.x.toFloat(), h.at.y.toFloat(), 1f), 7f, kindColor(h.kind), 3f * (1f - t / 0.35f)))
+        }
+        return best
     }
 
     // ---- Torches, embers, mist -------------------------------------------------------------------------------------
@@ -196,7 +246,7 @@ class Scene3d(val field: Field) {
         // Smoke.
         for (k in 0 until 4) {
             val phase = (timeS * 0.45f + k / 4f) % 1f
-            fx.add(c + V3(sin(timeS + k) * 0.15f * phase, 0.6f + phase * 1.6f, 0f), 0.3f + phase * 0.6f, 0.12f, 0.11f, 0.11f, (1f - phase) * 0.25f)
+            fx.add(c + V3(sin(timeS + k) * 0.15f * phase, 0.6f + phase * 1.6f, 0f), 0.3f + phase * 0.6f, 0.45f, 0.45f, 0.47f, (1f - phase) * 0.22f)
         }
         // Embers drifting up and away.
         for (k in 0 until 8) {
@@ -208,148 +258,41 @@ class Scene3d(val field: Field) {
         }
     }
 
-    /** Embers drifting across the whole scene, and banks of mist in the distance. */
+    /** Seeds and petals drifting with the wind, and haze in the distance. */
     private fun ambient(fx: Particles, timeS: Float) {
-        for (k in 0 until 24) {
-            val speed = 0.03f + 0.03f * Noise.hash(k, 1, 151)
-            val phase = (timeS * speed + Noise.hash(k, 2, 151)) % 1f
-            val x = -6f + 52f * Noise.hash(k, 3, 151) + sin(timeS * 0.4f + k) * 1.5f
-            val y = -0.5f + 14f * phase
-            val z = -6f + 9f * Noise.hash(k, 4, 151)
-            val blink = 0.5f + 0.5f * sin(timeS * (3f + 4f * Noise.hash(k, 5, 151)) + k)
-            fx.add(V3(x, y, z), 0.05f, 1f, 0.55f, 0.18f, 0.8f * blink * sin(phase * PI.toFloat()))
+        val wind = field.wind.toFloat()
+        for (k in 0 until 26) {
+            val phase = (timeS * (0.03f + 0.03f * Noise.hash(k, 1, 151)) + Noise.hash(k, 2, 151)) % 1f
+            val x = -6f + 52f * Noise.hash(k, 3, 151) + (phase - 0.5f) * wind * 5f + sin(timeS * 0.6f + k) * 0.8f
+            val y = 7f * (1f - phase) + 0.4f * sin(timeS * 1.1f + k * 2f)
+            val z = -7f + 6f * Noise.hash(k, 4, 151)
+            val a = 0.85f * sin(phase * PI.toFloat())
+            if (k % 3 == 0) fx.add(V3(x, y, z), 0.14f, 1f, 0.62f, 0.72f, a) else fx.add(V3(x, y, z), 0.09f, 1f, 1f, 0.92f, a)
         }
-        for (k in 0 until 14) {
+        for (k in 0 until 10) {
             val x = -40f + 120f * Noise.hash(k, 6, 151) + timeS * 0.4f % 20f
-            val z = -25f - 70f * Noise.hash(k, 7, 151)
-            fx.add(V3(x, Scenery.groundAt(x, z) + 1.5f, z), 30f + 20f * Noise.hash(k, 8, 151), 0.075f, 0.09f, 0.12f, 0.1f)
+            val z = -60f - 60f * Noise.hash(k, 7, 151)
+            fx.add(V3(x, Scenery.groundAt(x, z).coerceAtLeast(0f) + 1.5f, z), 30f + 20f * Noise.hash(k, 8, 151), 0.75f, 0.87f, 1f, 0.1f)
         }
     }
 
     // ---- The archers -----------------------------------------------------------------------------------------------
 
-    /**
-     * One archer after the owner's archer models (2026-12-10): mine in a white hood and tunic with a steel breastplate,
-     * steel pauldrons, knee guards and greaves, a golden-trimmed recurve bow; the other in dark cloth and dark leather
-     * with dark iron and a dark bow. Both have a leather quiver on the back, leather bracers and gloves, and the jetpack.
-     */
+    /** One archer ([ArcherModel]) with its bow, the arrow on the string and, when frozen, the ice round it. */
     private fun archer(out: MutableList<Draw>, fx: Particles, a: ArcherLook, timeS: Float) {
+        model.draw(out, fx, a, timeS)
         val pose = a.pose
         fun at(i: Int, z: Float) = V3(pose[i].x.toFloat(), pose[i].y.toFloat(), z)
         val hip = at(ArcherBody.HIP, 0f)
-        val neck = at(ArcherBody.NECK, 0f)
-        val head = at(ArcherBody.HEAD, 0f)
-        val up = (neck - hip).unit()
-        val perp = V3(-up.y, up.x, 0f)
-        val fwd = if ((at(ArcherBody.BOW_HAND, 0f) - head).dot(perp) >= 0f) perp else perp * -1f
-        val zz = V3(0f, 0f, 1f)
         val mine = a.mine
-        val cloth = if (mine) WHITE_CLOTH else DARK_CLOTH
-        val thigh = if (mine) DARK_LEATHER else DARK_CLOTH
-        val armour = if (mine) STEEL_ARMOUR else DARK_IRON
-        val leather = if (mine) LEATHER else DARK_LEATHER
-        val shinColor = if (mine) STEEL_ARMOUR else DARK_LEATHER
-        val shinMaterial = if (mine) Shaders.METAL else Shaders.PLAIN
-        // Fuller than before (owner 2026-12-10: "character thore size mein bde ho"), still inside the rules' hit areas.
-        val g = BULK
+        val bowHand = at(ArcherBody.BOW_HAND, ArcherModel.BOW_Z)
+        val backHand = at(ArcherBody.BACK_HAND, ArcherModel.BOW_Z)
+        val facing = if (bowHand.x >= hip.x) 1f else -1f
 
-        // Legs, the far one first: leather thighs, knee guards, greaves, boots.
-        for ((knee, foot, z) in listOf(Triple(ArcherBody.BACK_KNEE, ArcherBody.BACK_FOOT, -0.11f), Triple(ArcherBody.FRONT_KNEE, ArcherBody.FRONT_FOOT, 0.11f))) {
-            val h = hip + zz * z
-            val k = at(knee, z)
-            val f = at(foot, z)
-            limb(out, h, k, 0.115f * g, thigh, Shaders.CLOTH, 0.8f)
-            val shin = (k - f).unit()
-            out += Draw(CYLINDER, Mat4.along(k, f + shin * 0.12f, 0.095f * g), shinColor, shinMaterial, 0.4f)
-            ball(out, k + fwd * 0.03f, 0.1f * g, armour, Shaders.METAL, 0.35f)
-            val toe = V3(fwd.x, 0f, 0f).let { if (it.length() < 0.1f) V3(1f, 0f, 0f) else it.unit() }
-            ellipsoid(out, f + toe * 0.06f + V3(0f, 0.06f, 0f), toe * 0.19f, shin * 0.11f, zz * (0.085f * g), leather, Shaders.PLAIN, 0.6f)
-        }
-        // A tunic flaring over the hips, the breastplate (or dark leather) over the chest.
-        ellipsoid(out, hip + up * 0.05f, fwd * (0.17f * g), up * 0.15f, zz * (0.2f * g), cloth, Shaders.CLOTH, 0.85f)
-        out += Draw(CONE, frame(hip - up * 0.34f, fwd * (0.25f * g), zz * (0.27f * g), up * 0.78f), cloth, Shaders.CLOTH, 0.85f)
-        if (mine) {
-            ellipsoid(out, hip + up * 0.46f, fwd * (0.18f * g), up * 0.36f, zz * (0.225f * g), STEEL_ARMOUR, Shaders.METAL, 0.32f)
-        } else {
-            ellipsoid(out, hip + up * 0.46f, fwd * (0.18f * g), up * 0.36f, zz * (0.225f * g), DARK_LEATHER, Shaders.PLAIN, 0.55f)
-        }
-        // Belt with a buckle; a strap across the chest.
-        out += Draw(CYLINDER, frame(hip + up * 0.1f, fwd * (0.19f * g), zz * (0.22f * g), up * 0.09f), if (mine) LEATHER else DARK_IRON, if (mine) Shaders.PLAIN else Shaders.METAL, 0.5f)
-        out += Draw(BOX, frame(hip + up * 0.145f + fwd * (0.19f * g), fwd * 0.04f, up * 0.08f, zz * 0.08f), if (mine) TRIM_GOLD else DARK_IRON, Shaders.METAL, 0.3f)
-        limb(out, neck - up * 0.08f + fwd * (0.13f * g) + zz * (0.18f * g), hip + up * 0.18f - fwd * (0.14f * g) + zz * (0.18f * g), 0.028f, leather, Shaders.PLAIN, 0.5f)
-
-        // The quiver on the back, its arrows over the shoulder.
-        val qBase = hip + up * 0.12f - fwd * (0.22f * g) - zz * (0.27f * g)
-        val qTop = neck - up * 0.02f - fwd * (0.44f * g) - zz * (0.27f * g)
-        val qAxis = (qTop - qBase).unit()
-        out += Draw(CYLINDER, Mat4.along(qBase, qTop, 0.09f), leather, Shaders.PLAIN, 0.6f)
-        ball(out, qBase, 0.09f, leather, Shaders.PLAIN, 0.6f)
-        out += Draw(CYLINDER, Mat4.along(qTop - qAxis * 0.05f, qTop + qAxis * 0.01f, 0.1f), LEATHER, Shaders.PLAIN, 0.5f)
-        val qSide = qAxis.cross(zz).unit()
-        for (k in 0 until 4) {
-            val o = qSide * ((k - 1.5f) * 0.035f) + zz * (if (k % 2 == 0) 0.02f else -0.02f)
-            val tip = qTop + qAxis * 0.26f + o + qSide * ((k - 1.5f) * 0.012f)
-            out += Draw(CYLINDER, Mat4.along(qTop - qAxis * 0.05f + o, tip, 0.011f), WOOD, Shaders.PLAIN, 0.6f)
-            out += Draw(BOX, frame(tip - qAxis * 0.06f, qSide * 0.006f + zz * 0.05f, qAxis * 0.12f, qSide * 0.05f - zz * 0.006f), FEATHER, Shaders.CLOTH, 0.8f)
-        }
-
-        // The jetpack on the back: two tanks and nozzles; a flame while it fires.
-        val pack = neck - up * 0.36f - fwd * (0.25f * g)
-        for (side in floatArrayOf(-0.09f, 0.09f)) {
-            val top = pack + up * 0.22f + zz * side
-            val bottom = pack - up * 0.2f + zz * side
-            out += Draw(CYLINDER, Mat4.along(bottom, top, 0.085f), if (mine) METAL else DARK_IRON, Shaders.METAL, 0.3f)
-            ball(out, top, 0.085f, if (mine) METAL else DARK_IRON, Shaders.METAL, 0.3f)
-            ball(out, bottom, 0.085f, if (mine) METAL else DARK_IRON, Shaders.METAL, 0.3f)
-            val nozzle = bottom - up * 0.17f
-            out += Draw(CONE, Mat4.along(nozzle, bottom - up * 0.02f, 0.06f), DARK_METAL, Shaders.PLAIN, 0.35f)
-            if (a.jet && !a.fallen) {
-                val flicker = 0.75f + 0.25f * sin(timeS * 47f + side * 30f)
-                for (k in 0 until 16) {
-                    val t = k / 16f
-                    val p = nozzle - up * (t * 0.95f * flicker) + fwd * (0.03f * sin(timeS * 31f + k))
-                    val (r, g, b) = when {
-                        t < 0.15f -> Triple(1f, 0.97f, 0.85f)
-                        t < 0.45f -> Triple(1f, 0.78f, 0.28f)
-                        else -> Triple(1f, 0.42f, 0.1f)
-                    }
-                    fx.add(p, 0.2f * (1f - t * 0.55f), r, g, b, (1f - t) * 0.85f)
-                }
-                fx.add(nozzle - up * 0.15f, 0.55f, 1f, 0.6f, 0.2f, 0.25f)
-            }
-        }
-
-        // Neck and head: the face in the shadow of a hood, with a scarf round the neck.
-        limb(out, neck - up * 0.06f, neck + up * 0.14f, 0.075f * g, SKIN, Shaders.SKIN, 0.6f)
-        ellipsoid(out, neck + up * 0.02f, fwd * (0.14f * g), up * 0.09f, zz * (0.18f * g), cloth, Shaders.CLOTH, 0.85f)
-        ellipsoid(out, head, fwd * 0.25f, up * 0.27f, zz * 0.235f, SKIN, Shaders.SKIN, 0.6f)
-        for (ez in floatArrayOf(-0.09f, 0.09f)) ball(out, head + fwd * 0.205f + up * 0.02f + zz * (ez * 1.12f), 0.034f, EYE, Shaders.PLAIN, 0.15f)
-        ball(out, head + fwd * 0.25f - up * 0.035f, 0.045f, SKIN, Shaders.SKIN, 0.6f)
-        // The hood: over the top and back of the head, open at the face, with a peak behind.
-        ellipsoid(out, head - fwd * 0.08f + up * 0.04f, fwd * 0.3f, up * 0.32f, zz * 0.28f, cloth, Shaders.CLOTH, 0.85f)
-        out += Draw(CONE, Mat4.along(head - fwd * 0.12f + up * 0.12f, head - fwd * 0.44f + up * 0.0f, 0.14f), cloth, Shaders.CLOTH, 0.85f)
-
-        // Arms: pauldrons, cloth sleeves, leather bracers and gloves; the bow arm reaches out, the other draws.
-        val zb = 0.25f
-        val shoulder = neck - up * 0.09f
-        val bowShoulder = shoulder + zz * (0.17f * g) + fwd * 0.03f
-        val drawShoulder = shoulder - zz * (0.1f * g) - fwd * 0.04f
-        val bowElbow = at(ArcherBody.BOW_ELBOW, 0.22f)
-        val bowHand = at(ArcherBody.BOW_HAND, zb)
-        val backElbow = at(ArcherBody.BACK_ELBOW, 0.08f)
-        val backHand = at(ArcherBody.BACK_HAND, zb)
-        for ((s, e, h) in listOf(Triple(drawShoulder, backElbow, backHand), Triple(bowShoulder, bowElbow, bowHand))) {
-            ellipsoid(out, s + up * 0.04f, fwd * (0.135f * g), up * 0.1f * g, zz * (0.125f * g), armour, Shaders.METAL, 0.32f)
-            limb(out, s, e, 0.075f * g, cloth, Shaders.CLOTH, 0.8f)
-            limb(out, e, h, 0.058f * g, cloth, Shaders.CLOTH, 0.8f)
-            out += Draw(CYLINDER, Mat4.along(e + (h - e) * 0.2f, e + (h - e) * 0.92f, 0.07f * g), leather, Shaders.PLAIN, 0.5f)
-            ball(out, h, 0.07f * g, leather, Shaders.PLAIN, 0.55f)
-        }
-
-        // The recurve bow in the plane z = zb, across the aim: limbs bending out and their tips curling back, a leather
+        // The recurve bow in the plane z = BOW_Z, across the aim: limbs bending out and their tips curling back, a leather
         // grip, trim at the grip and the tips; the string to the drawing hand while aiming.
         val len = kotlin.math.sqrt(a.aim.x * a.aim.x + a.aim.y * a.aim.y)
-        val u = if (len < 1e-6) V3(fwd.x, fwd.y, 0f) else V3((a.aim.x / len).toFloat(), (a.aim.y / len).toFloat(), 0f)
+        val u = if (len < 1e-6) V3(facing, 0f, 0f) else V3((a.aim.x / len).toFloat(), (a.aim.y / len).toFloat(), 0f)
         var n = V3(-u.y, u.x, 0f)
         if (n.y < 0f) n = n * -1f
         val pull = 0.1f * a.draw.toFloat()
@@ -358,7 +301,7 @@ class Scene3d(val field: Field) {
             return bowHand + n * (s * 0.74f) + u * (recurve(t) * 1.09f - pull * t * t + 0.02f)
         }
         val wood = if (mine) WOOD else DARK_WOOD
-        val trim = if (mine) TRIM_GOLD else DARK_IRON
+        val trim = LEATHER
         val steps = 16
         for (i in 0 until steps) {
             val s0 = -1f + 2f * i / steps
@@ -369,7 +312,7 @@ class Scene3d(val field: Field) {
         out += Draw(CYLINDER, Mat4.along(bowAt(-0.12f), bowAt(0.12f), 0.04f), LEATHER, Shaders.PLAIN, 0.6f)
         for (t in floatArrayOf(-0.96f, -0.21f, 0.21f, 0.96f)) {
             val d = (bowAt(t + 0.03f) - bowAt(t - 0.03f)).unit()
-            out += Draw(CYLINDER, Mat4.along(bowAt(t) - d * 0.035f, bowAt(t) + d * 0.035f, if (kotlin.math.abs(t) > 0.5f) 0.028f else 0.038f), trim, Shaders.METAL, 0.28f)
+            out += Draw(CYLINDER, Mat4.along(bowAt(t) - d * 0.035f, bowAt(t) + d * 0.035f, if (kotlin.math.abs(t) > 0.5f) 0.028f else 0.038f), trim, Shaders.PLAIN, 0.6f)
         }
         val tipTop = bowAt(1f)
         val tipBottom = bowAt(-1f)
@@ -437,7 +380,7 @@ class Scene3d(val field: Field) {
             val j = i * 8
             fx.add(tip + (V3(p[j], p[j + 1], p[j + 2]) - tip) * k, p[j + 3] * k, p[j + 4], p[j + 5], p[j + 6], p[j + 7])
         }
-        // A glint on the head so the arrow reads against the night (owner: "arrow clear dikha").
+        // A glint on the head so the arrow reads against the sky (owner: "arrow clear dikha").
         if (kind != ArrowKind.AXE && kind != ArrowKind.BOMB) fx.add(tip - u * 0.08f, 0.32f, 0.85f, 0.92f, 1f, 0.22f)
     }
 
@@ -466,7 +409,7 @@ class Scene3d(val field: Field) {
             }
             else -> {
                 // The owner's steel arrow (2026-12-10): a wooden shaft with leather bindings, a steel socket and a flat
-                // broadhead, a dark nock and three grey feathers. The special kinds glow at the head and the feathers.
+                // broadhead, a dark nock and three red feathers (grey until 2026-12-24). The special kinds glow at the head and the feathers.
                 val tail = tip - u * 0.85f
                 val glowing = kind != ArrowKind.NORMAL
                 out += Draw(CYLINDER, Mat4.along(tail, tip - u * 0.15f, 0.014f), WOOD_SHAFT, Shaders.PLAIN, 0.6f)
@@ -481,7 +424,7 @@ class Scene3d(val field: Field) {
                 for (k in 0 until 3) {
                     val ang = k * 2f * PI.toFloat() / 3f + 0.5f
                     val d = side * cos(ang) + zz * sin(ang)
-                    out += Draw(BOX, frame(tail + u * 0.11f + d * 0.035f, u * 0.17f, d * 0.05f, d.cross(u) * 0.006f), fletch, Shaders.CLOTH, 0.8f)
+                    out += Draw(BOX, frame(tail + u * 0.11f + d * 0.035f, u * 0.17f, d * 0.04f, d.cross(u) * 0.006f), fletch, Shaders.CLOTH, 0.8f)
                     out += Draw(BOX, frame(tail + u * 0.07f + d * 0.055f, u * 0.08f, d * 0.03f, d.cross(u) * 0.006f), fletch, Shaders.CLOTH, 0.8f)
                 }
                 if (glowing) {
@@ -508,7 +451,7 @@ class Scene3d(val field: Field) {
                 }
             }
             ArrowKind.AXE -> Unit
-            ArrowKind.NORMAL -> for (k in 1..12) fx.add(pt(k * 2), 0.1f * (1f - k / 16f), 0.9f, 0.95f, 1f, 0.42f * (1f - k / 13f))
+            ArrowKind.NORMAL -> for (k in 1..12) fx.add(pt(k * 2), 0.15f * (1f - k / 16f), 1f, 1f, 1f, 0.8f * (1f - k / 13f))
             ArrowKind.BOMB -> for (k in 1..10) {
                 val fade = 1f - k / 11f
                 fx.add(pt(k * 3, 0.03 * k), 0.17f + 0.35f * (1f - fade), 0.7f, 0.68f, 0.7f, 0.5f * fade)
@@ -533,6 +476,23 @@ class Scene3d(val field: Field) {
         val r = Arrow.BLAST_RADIUS.toFloat()
         if (p < 0.12f) fx.add(c, r * 2.6f, 1f, 0.95f, 0.75f, 1f - p / 0.12f)
         if (p < 0.3f) out += Draw(SPHERE, frame(c, V3(1f, 0f, 0f) * (r * (0.35f + p)), V3(0f, 1f, 0f) * (r * (0.35f + p)), V3(0f, 0f, 1f) * (r * (0.35f + p))), FIREBALL, Shaders.GLOW, 0f, alpha = 1f - p / 0.3f, shadow = false)
+        if (p < 0.35f) for (k in 0 until 28) {
+            // A ring of dust racing out along the ground.
+            val a = 2f * PI.toFloat() * k / 28f
+            val d = r * (0.4f + 4.2f * p)
+            fx.add(c + V3(cos(a) * d, 0.1f, sin(a) * d * 0.6f), 0.5f + p, 1f, 0.8f, 0.55f, (1f - p / 0.35f) * 0.4f)
+        }
+        val tb = p * 1.2f
+        for (k in 0 until 9) {
+            // Stones thrown up and falling back.
+            val a = PI.toFloat() * (0.15f + 0.7f * Noise.hash(k, 11, 91))
+            val speed = 4f + 4f * Noise.hash(k, 12, 91)
+            val at3 = c + V3(cos(a) * speed * tb, sin(a) * speed * tb - 6f * tb * tb, (Noise.hash(k, 13, 91) - 0.5f) * 3f * tb)
+            if (at3.y < c.y - 0.3f) continue
+            val size = 0.1f + 0.1f * Noise.hash(k, 14, 91)
+            val spin = tb * 9f + k
+            out += Draw(BOX, frame(at3, V3(cos(spin), sin(spin), 0f) * size, V3(-sin(spin), cos(spin), 0f) * size, V3(0f, 0f, size)), RUBBLE, Shaders.PLAIN, 0.9f)
+        }
         for (k in 0 until 30) {
             val h1 = Noise.hash(k, 1, 91)
             val h2 = Noise.hash(k, 2, 91)
@@ -582,37 +542,6 @@ class Scene3d(val field: Field) {
         }
     }
 
-    // ---- Helpers ---------------------------------------------------------------------------------------------------
-
-    private fun ball(out: MutableList<Draw>, c: V3, r: Float, color: FloatArray, material: Int, rough: Float) {
-        out += Draw(SPHERE, frame(c, V3(r, 0f, 0f), V3(0f, r, 0f), V3(0f, 0f, r)), color, material, rough)
-    }
-
-    private fun ellipsoid(out: MutableList<Draw>, c: V3, ax: V3, ay: V3, az: V3, color: FloatArray, material: Int, rough: Float) {
-        out += Draw(SPHERE, frame(c, ax, ay, az), color, material, rough)
-    }
-
-    /** A rounded limb from [a] to [b]: a tube with a ball at the far end. */
-    private fun limb(out: MutableList<Draw>, a: V3, b: V3, r: Float, color: FloatArray, material: Int, rough: Float) {
-        out += Draw(CYLINDER, Mat4.along(a, b, r), color, material, rough)
-        ball(out, b, r, color, material, rough)
-    }
-
-    private fun lightViewProj(): FloatArray {
-        val centre = V3(20f, 4f, -4f)
-        val view = Mat4.lookAt(centre + SUN * 90f, centre, V3(0f, 1f, 0f))
-        var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
-        var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
-        var minZ = Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
-        for (x in floatArrayOf(-16f, 56f)) for (y in floatArrayOf(-1f, 24f)) for (z in floatArrayOf(-24f, 10f)) {
-            val p = Mat4.transform(view, x, y, z)
-            minX = min(minX, p[0]); maxX = maxOf(maxX, p[0])
-            minY = min(minY, p[1]); maxY = maxOf(maxY, p[1])
-            minZ = min(minZ, p[2]); maxZ = maxOf(maxZ, p[2])
-        }
-        return Mat4.mul(Mat4.ortho(minX, maxX, minY, maxY, -maxZ - 5f, -minZ + 5f), view)
-    }
-
     companion object {
         const val SPHERE = 0
         const val CYLINDER = 1
@@ -620,9 +549,12 @@ class Scene3d(val field: Field) {
         const val BOX = 3
         const val FIRST_STATIC = 4
 
-        /** Towards the moon: from the upper left and from the viewer's side (the shader's "sun"). */
+        /** How many shapes of the archers come after the scenery (see [ArcherModel.Ids]). */
+        const val OWN_SHAPES = 8
+
+        /** Towards the sun: from the upper left and from the viewer's side (the shader's "sun"). */
         val SUN = V3(-0.5f, 0.68f, 0.54f).unit()
-        val SUN_COLOR = floatArrayOf(0.5f, 0.6f, 0.85f)
+        val SUN_COLOR = floatArrayOf(1.7f, 1.5f, 1.18f)
 
         /** How much bigger the arrows are drawn than at first (owner 2026-12-10: 30 %). */
         const val ARROW_SIZE = 1.3f
@@ -630,26 +562,29 @@ class Scene3d(val field: Field) {
         /** How much fuller the archers are drawn across (owner 2026-12-10); their height stays the rules' height. */
         const val BULK = 1.2f
 
-        /** Air thickness: how fast far things fade into the night. */
-        const val FOG = 0.0016f
+        /** Air thickness: how fast far things fade into the sky. */
+        const val FOG = 0.0008f
+
+        /** A bright day in clear colours, after the owner's picture (2026-12-24); until then it was a dark night. */
+        val DAY = Look3d(
+            sun = SUN, sunColor = SUN_COLOR, fog = FOG,
+            zenith = floatArrayOf(0.012f, 0.13f, 0.62f), mid = floatArrayOf(0.05f, 0.33f, 0.88f),
+            horizon = floatArrayOf(0.3f, 0.62f, 0.95f), below = floatArrayOf(0.25f, 0.4f, 0.4f),
+            glow = floatArrayOf(0.12f, 0.1f, 0.05f), glowDir = V3(-0.5f, 0.5f, -0.7f).unit(), glowPower = 6f, disc = 0f, stars = 0f,
+            cloud = floatArrayOf(1.9f, 1.95f, 2f),
+            skyLight = floatArrayOf(0.3f, 0.35f, 0.42f), groundLight = floatArrayOf(0.17f, 0.16f, 0.11f),
+            rim = floatArrayOf(0.16f, 0.18f, 0.2f), mist = floatArrayOf(0.22f, 0.44f, 0.62f),
+        )
 
         // Colours (screen colours; the shader turns them into light).
         // After the owner's asset studio (2026-12-10).
-        private val WHITE_CLOTH = floatArrayOf(0.84f, 0.86f, 0.88f)
-        private val DARK_CLOTH = floatArrayOf(0.15f, 0.16f, 0.18f)
-        private val STEEL_ARMOUR = floatArrayOf(0.55f, 0.59f, 0.65f)
-        private val DARK_IRON = floatArrayOf(0.22f, 0.23f, 0.26f)
-        private val DARK_LEATHER = floatArrayOf(0.16f, 0.13f, 0.11f)
-        private val TRIM_GOLD = floatArrayOf(0.85f, 0.65f, 0.29f)
-        private val DARK_WOOD = floatArrayOf(0.22f, 0.14f, 0.1f)
+        private val DARK_WOOD = floatArrayOf(0.42f, 0.22f, 0.13f)
         private val BLADE = floatArrayOf(0.74f, 0.79f, 0.84f)
-        private val FEATHER = floatArrayOf(0.72f, 0.75f, 0.78f)
+        private val FEATHER = floatArrayOf(0.92f, 0.26f, 0.2f)
         private val WOOD_SHAFT = floatArrayOf(0.64f, 0.46f, 0.28f)
-        private val SKIN = floatArrayOf(0.84f, 0.63f, 0.5f)
-        private val TORCH_LIGHT = floatArrayOf(2.6f, 1.25f, 0.4f)
-        private val EYE = floatArrayOf(0.08f, 0.06f, 0.05f)
+        private val TORCH_LIGHT = floatArrayOf(1.3f, 0.65f, 0.2f)
         private val LEATHER = floatArrayOf(0.36f, 0.22f, 0.14f)
-        private val WOOD = floatArrayOf(0.5f, 0.32f, 0.17f)
+        private val WOOD = floatArrayOf(0.62f, 0.37f, 0.19f)
         private val STRING = floatArrayOf(0.84f, 0.8f, 0.72f)
         private val METAL = floatArrayOf(0.6f, 0.65f, 0.72f)
         private val DARK_METAL = floatArrayOf(0.3f, 0.32f, 0.36f)
@@ -659,6 +594,7 @@ class Scene3d(val field: Field) {
         private val BOLT = floatArrayOf(1f, 0.96f, 0.7f)
         private val FIREBALL = floatArrayOf(1f, 0.7f, 0.3f)
         private val ICE_TINT = floatArrayOf(0.75f, 0.92f, 1f)
+        private val RUBBLE = floatArrayOf(0.4f, 0.4f, 0.43f)
         private val GOLD = floatArrayOf(1f, 0.85f, 0.35f)
 
         fun kindColor(kind: ArrowKind): FloatArray = when (kind) {
@@ -670,13 +606,19 @@ class Scene3d(val field: Field) {
             ArrowKind.NORMAL -> floatArrayOf(0.95f, 0.95f, 0.95f)
         }
 
-        /** A model matrix whose x, y and z axes are [ax], [ay], [az] and whose origin is [c]. */
-        fun frame(c: V3, ax: V3, ay: V3, az: V3): FloatArray = floatArrayOf(
-            ax.x, ax.y, ax.z, 0f,
-            ay.x, ay.y, ay.z, 0f,
-            az.x, az.y, az.z, 0f,
-            c.x, c.y, c.z, 1f,
-        )
+        /**
+         * A model matrix whose x, y and z axes are [ax], [ay], [az] and whose origin is [c]. Left-handed axes would turn the
+         * shape inside out, so x is flipped then: every shape drawn this way is the same on both sides of x.
+         */
+        fun frame(c: V3, ax: V3, ay: V3, az: V3): FloatArray {
+            val x = if (ax.cross(ay).dot(az) < 0f) ax * -1f else ax
+            return floatArrayOf(
+                x.x, x.y, x.z, 0f,
+                ay.x, ay.y, ay.z, 0f,
+                az.x, az.y, az.z, 0f,
+                c.x, c.y, c.z, 1f,
+            )
+        }
 
         /** Where an arrow that stuck in the ground rests: its tip only a little way in. */
         fun restingPoint(flight: Flight): Pair<Vec, Vec> {

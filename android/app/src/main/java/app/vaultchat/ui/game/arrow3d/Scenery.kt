@@ -23,10 +23,10 @@ class StaticPart(
 class Torch(val flame: V3, val seed: Int)
 
 /**
- * The night valley of the 3D Arrow Duel (owner 2026-12-10, a dark look after the owner's mood picture), built once per
- * game from its [Field]: stony ground that is flat where the archers play and rolls into dark hills behind, square
+ * The valley of the 3D Arrow Duel (owner 2026-12-10; in bright daylight since the owner's picture of 2026-12-24), built once per
+ * game from its [Field]: stony ground that is flat where the archers play, then a river and green hills behind ([Valley]), square
  * castle watchtowers over the rules' rocks (their tops exactly where the rules have them, after the owner's tower model)
- * with battlements on the back edge, burning iron torches, sparse dark grass and far mountains in the mist. Original scenery; only the screen reads it.
+ * with battlements on the back edge, burning iron torches, grass and far mountains in the mist. Original scenery; only the screen reads it.
  *
  * The rules play on the plane z = 0; the camera looks along −z, so z > 0 is nearer the viewer.
  */
@@ -36,11 +36,14 @@ object Scenery {
 
     /** The ground's height at ([x], [z]): flat where the game is played, hills behind and around. */
     fun groundAt(x: Float, z: Float): Float {
-        val behind = Noise.smooth(-5f, -30f, z)
-        val front = Noise.smooth(10f, 22f, z)
-        val hills = 0.8f + 4.5f * Noise.fbm(x * 0.022f, z * 0.022f, 7) + 6f * Noise.smooth(-60f, -200f, z) * Noise.fbm(x * 0.008f + 3f, z * 0.008f, 11)
+        // Level round the towers, down a bank to the river, then up into the hills.
+        val behind = Noise.smooth(-4f, -9f, z)
+        val roll = 0.7f * (Noise.fbm(x * 0.09f, z * 0.09f, 9) - 0.4f)
+        val river = Noise.smooth(-11f, -19f, z) * (1f - Noise.smooth(-38f, -52f, z))
+        val hills = Noise.smooth(-42f, -100f, z) * (1.5f + 9f * Noise.fbm(x * 0.022f, z * 0.022f, 7)) +
+            7f * Noise.smooth(-110f, -220f, z) * Noise.fbm(x * 0.008f + 3f, z * 0.008f, 11)
         val ripple = 0.08f * (Noise.value(x * 0.5f, z * 0.5f, 3) - 0.5f)
-        return behind * hills + front * 0.6f * Noise.fbm(x * 0.05f, z * 0.05f, 5) + ripple * (1f - behind)
+        return behind * roll - river * 3.2f + hills + ripple * (1f - behind)
     }
 
     /** The torches: a standing iron torch on top of each archer's tower (behind the archer), one on the middle one's wall. */
@@ -77,10 +80,16 @@ object Scenery {
             StaticPart(iron.build(), Shaders.METAL, floatArrayOf(0.26f, 0.27f, 0.3f), 0.4f, shadow = true, cull = false),
             StaticPart(grass(field), Shaders.GRASS, floatArrayOf(1f, 1f, 1f), 0.7f, shadow = false, cull = false),
             StaticPart(coals.build(), Shaders.GLOW, floatArrayOf(1f, 0.36f, 0.08f), 0f, shadow = false, cull = true),
-        )
+        ) + Valley.build(field)
     }
 
     // ---- The ground ------------------------------------------------------------------------------------------------
+
+    /** How much of the trodden path runs through ([x], [z]), 0..1. */
+    private fun path(x: Float, z: Float): Float {
+        val middle = 5.2f + 1.1f * sin(x * 0.17f)
+        return 1f - Noise.smooth(0.6f, 1.3f, abs(z - middle) + 0.5f * (Noise.value(x * 1.3f, z * 1.3f, 27) - 0.5f))
+    }
 
     private fun terrain(): Mesh {
         val xs = ArrayList<Float>()
@@ -94,16 +103,16 @@ object Scenery {
         }
         val zs = ArrayList<Float>()
         run {
-            var z = 16f
-            while (z >= -12f) { zs.add(z); z -= 0.5f }
-            var step = 0.5f
-            var zz = -12f
-            while (zz > -900f) { step *= 1.1f; zz -= step; zs.add(zz) }
+            var z = 23f
+            while (z >= -14f) { zs.add(z); z -= 0.6f }
+            var step = 0.6f
+            var zz = -14f
+            while (zz > -700f) { step *= 1.12f; zz -= step; zs.add(zz) }
         }
         val b = MeshBuilder()
-        val moss = floatArrayOf(0.14f, 0.17f, 0.11f)
-        val rock = floatArrayOf(0.23f, 0.23f, 0.23f)
-        val soil = floatArrayOf(0.19f, 0.17f, 0.15f)
+        val moss = floatArrayOf(0.32f, 0.58f, 0.2f)
+        val rock = floatArrayOf(0.45f, 0.62f, 0.26f)
+        val soil = floatArrayOf(0.7f, 0.56f, 0.38f)
         for (z in zs) for (x in xs) {
             val y = groundAt(x, z)
             val e = 0.3f
@@ -111,7 +120,8 @@ object Scenery {
             val nz = groundAt(x, z - e) - groundAt(x, z + e)
             val n = V3(nx, 2f * e, nz).unit()
             val p = Noise.fbm(x * 0.09f, z * 0.09f, 21)
-            val s = Noise.smooth(0.55f, 0.75f, Noise.fbm(x * 0.3f + 4f, z * 0.3f, 23))
+            // Bare earth here and there, at the water's edge, and along the path in front of the towers.
+            val s = maxOf(Noise.smooth(0.55f, 0.75f, Noise.fbm(x * 0.3f + 4f, z * 0.3f, 23)), Noise.smooth(-0.35f, -0.8f, y), path(x, z) * 1.3f)
             // Stony on the slopes and up the hills, mossy in the hollows, bare soil about.
             val stony = (Noise.smooth(0.4f, 0.7f, p) + 0.4f * Noise.smooth(2f, 10f, y)).coerceAtMost(1f)
             val c = FloatArray(3) { k -> (moss[k] + (rock[k] - moss[k]) * stony).let { it + (soil[k] - it) * s * 0.7f } }
@@ -127,8 +137,8 @@ object Scenery {
 
     // ---- The towers ------------------------------------------------------------------------------------------------
 
-    private val STONE = floatArrayOf(0.4f, 0.4f, 0.42f)
-    private val STONE_TOP = floatArrayOf(0.47f, 0.47f, 0.49f)
+    private val STONE = floatArrayOf(0.68f, 0.63f, 0.56f)
+    private val STONE_TOP = floatArrayOf(0.78f, 0.73f, 0.65f)
 
     /**
      * A square castle watchtower over [rock], after the owner's tower model (2026-12-10): stone walls with jutting corner
@@ -185,8 +195,8 @@ object Scenery {
             val y = ledge
             box(b, l - 0.07f, r + 0.07f, y - 0.08f, y + 0.08f, -d - 0.07f, d + 0.07f, 0.9f, 1f, STONE_TOP)
         }
-        // Arrow slits in the front wall, each under a lintel; beside the wall torch on the middle tower.
-        val xs = if (index < 2) floatArrayOf(cx) else floatArrayOf(cx - 0.55f, cx + 0.55f)
+        // Arrow slits in the front wall, each under a lintel; beside the banner, or the wall torch on the middle tower.
+        val xs = if (index < 2) floatArrayOf(cx - 0.98f, cx + 0.98f) else floatArrayOf(cx - 0.55f, cx + 0.55f)
         val levels = if (index < 2) floatArrayOf(0.3f, 0.72f) else floatArrayOf(0.62f)
         if (top >= 2.6f) for (f in levels) {
             val y = top * f
@@ -210,7 +220,7 @@ object Scenery {
     }
 
     /** A box with flat faces; its colour runs from [low] at the bottom to [high] at the top. */
-    private fun box(b: MeshBuilder, x0: Float, x1: Float, y0: Float, y1: Float, z0: Float, z1: Float, low: Float, high: Float, tint: FloatArray = STONE) {
+    internal fun box(b: MeshBuilder, x0: Float, x1: Float, y0: Float, y1: Float, z0: Float, z1: Float, low: Float, high: Float, tint: FloatArray = STONE) {
         val faces = listOf(
             V3(1f, 0f, 0f), V3(-1f, 0f, 0f), V3(0f, 1f, 0f), V3(0f, -1f, 0f), V3(0f, 0f, 1f), V3(0f, 0f, -1f),
         )
@@ -325,7 +335,7 @@ object Scenery {
     }
 
     /** A lump (a squashed ball): radius [r] across, [h] high. */
-    private fun blob(m: MeshBuilder, c: V3, r: Float, h: Float) {
+    internal fun blob(m: MeshBuilder, c: V3, r: Float, h: Float) {
         val first = m.count
         val rings = 5
         val segs = 7
@@ -346,7 +356,7 @@ object Scenery {
     }
 
     /** A tapering tube from [a] to [b] (no ends). */
-    private fun tube(m: MeshBuilder, a: V3, b: V3, ra: Float, rb: Float, sides: Int) {
+    internal fun tube(m: MeshBuilder, a: V3, b: V3, ra: Float, rb: Float, sides: Int) {
         val axis = (b - a).unit()
         val helper = if (abs(axis.y) < 0.9f) V3(0f, 1f, 0f) else V3(1f, 0f, 0f)
         val u = helper.cross(axis).unit()
@@ -373,15 +383,16 @@ object Scenery {
         val b = MeshBuilder()
         var placed = 0
         var i = 0
-        while (placed < 5000 && i < 40000) {
+        while (placed < 12000 && i < 60000) {
             i++
             val x = -14f + 68f * Noise.hash(i, 1, 41)
             // More grass close to the play line, thinning far behind.
             val t = Noise.hash(i, 2, 41)
-            val z = 9f - 21f * t * t
+            val z = if (i % 3 == 0) 4f + 17f * t else 6f - 17f * t * t
             if (field.rocks.any { x > it.left - 0.15 && x < it.right + 0.15 && abs(z) < TOWER_HALF_D + 0.2f }) continue
+            if (path(x, z) > 0.35f * Noise.hash(i, 9, 41) + 0.1f || groundAt(x, z) < -0.6f) continue
             // In tufts and patches, with bare stony ground between.
-            if (Noise.fbm(x * 0.25f, z * 0.25f, 43) < 0.48f + 0.2f * Noise.hash(i, 3, 41)) continue
+            if (Noise.fbm(x * 0.25f, z * 0.25f, 43) < 0.4f + 0.2f * Noise.hash(i, 3, 41)) continue
             placed++
             val y = groundAt(x, z)
             val nearLine = abs(z) < 1.4f
@@ -392,9 +403,9 @@ object Scenery {
             val az = sin(yaw)
             val w = 0.026f + 0.018f * Noise.hash(i, 7, 41)
             val dryness = Noise.hash(i, 8, 41)
-            val r = 0.22f + 0.2f * dryness
-            val g = 0.3f + 0.06f * dryness
-            val bl = 0.16f + 0.08f * dryness
+            val r = 0.34f + 0.3f * dryness
+            val g = 0.68f + 0.08f * dryness
+            val bl = 0.2f + 0.06f * dryness
             // Light it as if it faced the sky and a little towards the viewer.
             val nx = -az * 0.3f
             val nz = 0.45f
@@ -419,14 +430,14 @@ object Scenery {
         for ((layer, z) in listOf(0 to -240f, 1 to -480f)) {
             val first = b.count
             val cols = 260
-            val tint = if (layer == 0) floatArrayOf(0.1f, 0.11f, 0.13f) else floatArrayOf(0.14f, 0.16f, 0.2f)
+            val tint = if (layer == 0) floatArrayOf(0.4f, 0.56f, 0.5f) else floatArrayOf(0.5f, 0.6f, 0.78f)
             for (i in 0..cols) {
                 val x = -1500f + 3040f * i / cols
                 val ridge = 1f - abs(Noise.fbm(x * 0.004f + layer * 9f, layer.toFloat(), 81 + layer, 5) * 2f - 1f)
                 val peak = (if (layer == 0) 6f else 16f) + (if (layer == 0) 16f else 42f) * ridge * ridge
                 for (f in floatArrayOf(0f, 0.55f, 1f)) {
                     val y = -12f + (peak + 12f) * f
-                    // The top leans back, so the slopes face the viewer and the moon.
+                    // The top leans back, so the slopes face the viewer and the light.
                     val zz = z - 60f * f
                     val shade = 0.7f + 0.3f * f
                     b.vertex(x, y, zz, 0f, 0.6f, 1f, tint[0] * shade, tint[1] * shade, tint[2] * shade)

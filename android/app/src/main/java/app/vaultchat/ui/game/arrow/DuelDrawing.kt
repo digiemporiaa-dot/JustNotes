@@ -916,7 +916,8 @@ fun DrawScope.drawAim(view: DuelView, preview: Flight?, start: Offset, finger: O
     while (i < points.size) {
         val alpha = 1f - i / points.size.toFloat()
         val c = view.at(points[i])
-        drawCircle(DuelColors.Gold.copy(alpha = 0.35f * alpha), radius = view.m(0.13), center = c)
+        // A dark edge, so the dots show against a bright sky too.
+        drawCircle(DuelColors.Outline.copy(alpha = 0.6f * alpha), radius = view.m(0.1), center = c)
         drawCircle(Color(0xFFFFF8DC).copy(alpha = 0.95f * alpha), radius = view.m(0.065), center = c)
         i += 4
     }

@@ -89,6 +89,7 @@ import app.vaultchat.domain.game.arrow.DuelController
 import app.vaultchat.domain.game.DuelPhase
 import app.vaultchat.domain.game.GameLink
 import app.vaultchat.domain.game.arrow.DuelState
+import app.vaultchat.domain.game.arrow.HitPart
 import app.vaultchat.domain.game.arrow.ArrowGameRepository
 import app.vaultchat.domain.game.arrow.HitMark
 import app.vaultchat.domain.game.arrow.Side
@@ -102,6 +103,7 @@ import app.vaultchat.ui.game.arrow3d.Scene3d
 import app.vaultchat.ui.game.arrow3d.Snapshot3d
 import app.vaultchat.ui.game.arrow3d.Zoom
 import app.vaultchat.ui.game.arrow3d.supports3d
+import app.vaultchat.ui.game.drawDanger
 import app.vaultchat.ui.treat.TreatStyle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -233,7 +235,7 @@ private fun DuelField(controller: DuelController, state: DuelState) {
     // The 3D view (owner 2026-12-10) where the phone can draw it; the 2D drawing while it loads, and where it cannot.
     val context = LocalContext.current
     var use3d by remember { mutableStateOf(supports3d(context)) }
-    val gl = remember(gameId) { DuelGlState() }
+    val gl = remember(gameId) { DuelGlState<Snapshot3d>() }
     var sceneReady by remember(gameId) { mutableStateOf(false) }
     DisposableEffect(gl) {
         val main = Handler(Looper.getMainLooper())
@@ -241,7 +243,7 @@ private fun DuelField(controller: DuelController, state: DuelState) {
         onDispose { gl.onFailed = null }
     }
     LaunchedEffect(gl, field, use3d) {
-        if (!use3d || gl.scene?.field == field) return@LaunchedEffect
+        if (!use3d || (gl.scene as? Scene3d)?.field == field) return@LaunchedEffect
         gl.scene = withContext(Dispatchers.Default) { Scene3d(field) }
         sceneReady = true
     }
@@ -384,7 +386,9 @@ private fun DuelField(controller: DuelController, state: DuelState) {
             if (frameNanos == -1L) return@Canvas
             val now = controller.nowMs()
             val timeS = now / 1000.0
-            val view = DuelView.of(size.width, size.height, mirror = mySide == Side.RIGHT, zoom = zoom)
+            // Only the drawing jolts, not what the fingers do.
+            val shown = if (three) jolt(zoom, state, now, size.height) else zoom
+            val view = DuelView.of(size.width, size.height, mirror = mySide == Side.RIGHT, zoom = shown)
             if (!three) {
                 val z = zoom
                 withTransform({
@@ -427,10 +431,12 @@ private fun DuelField(controller: DuelController, state: DuelState) {
                 }
             }
             if (three) {
-                gl.snapshot.set(Snapshot3d(now, mySide == Side.RIGHT, looks, state.arrows, state.hits, zoom))
+                gl.snapshot.set(Snapshot3d(now, mySide == Side.RIGHT, looks, state.arrows, state.hits, shown))
             } else {
                 drawArrows(view, state.arrows, now)
             }
+            val struck = state.hits.lastOrNull { it.side == mySide && it.part != HitPart.MISS }?.let { now - it.atMs }
+            drawDanger(struck, state.phase == DuelPhase.PLAYING && state.myHp in 1..30, now)
             for (hit in state.hits) drawHit(view, hit, now, text, headshot, effects = !three)
             for ((side, at) in lifeLostAtMs) {
                 if (now - at < STAND_UP_MS + 600) drawLifeLost(view, feetOf(side), now - at, text, lifeLost)
@@ -453,6 +459,17 @@ private fun DuelField(controller: DuelController, state: DuelState) {
             ) { Text("1×", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp) }
         }
     }
+}
+
+/** [zoom] with the picture jolted when this archer is struck or a bomb bursts (2026-12-24). */
+private fun jolt(zoom: Zoom, state: DuelState, now: Long, height: Float): Zoom {
+    val struck = state.hits.lastOrNull { it.side == state.mySide && it.part != HitPart.MISS }?.let { 1f - (now - it.atMs) / 280f } ?: 0f
+    val bomb = state.arrows.filter { it.kind == ArrowKind.BOMB }
+        .map { (now - it.startMs) / 1000.0 - it.flight.duration }
+        .filter { it in 0.0..0.4 }.maxOfOrNull { 1f - (it / 0.4).toFloat() } ?: 0f
+    val k = maxOf(struck, bomb).coerceIn(0f, 1f).let { it * it } * height * 0.012f * zoom.z
+    if (k < 0.5f) return zoom
+    return zoom.copy(tx = zoom.tx + k * kotlin.math.sin(now * 0.09).toFloat(), ty = zoom.ty + k * kotlin.math.cos(now * 0.113).toFloat())
 }
 
 private fun defaultAim(side: Side) = Vec(if (side == Side.LEFT) 0.94 else -0.94, 0.34)
@@ -479,8 +496,8 @@ private const val STICK_JET = 0.45f
 
 /** The stick: a ring with the jetpack's fuel around it, the knob where the finger holds it, and an up mark. */
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStick(base: Offset, radius: Float, stick: Offset, fuel: Float) {
-    drawCircle(Color.Black.copy(alpha = 0.22f), radius, base)
-    drawCircle(Color.White.copy(alpha = 0.35f), radius, base, style = Stroke(radius * 0.05f))
+    drawCircle(Color.Black.copy(alpha = 0.34f), radius, base)
+    drawCircle(Color.White.copy(alpha = 0.6f), radius, base, style = Stroke(radius * 0.05f))
     // Fuel, clockwise from the top.
     drawArc(
         Color(0xFFFF9F1C).copy(alpha = 0.9f),
@@ -527,7 +544,7 @@ private fun Hud(controller: DuelController, state: DuelState, peerName: String, 
     ticking(controller)
     Box(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-            IconButton(onClick = onClose, modifier = Modifier.size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.3f))) {
+            IconButton(onClick = onClose, modifier = Modifier.size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f))) {
                 Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.game_close), tint = Color.White)
             }
             Spacer(Modifier.width(10.dp))
@@ -555,7 +572,7 @@ private fun Hud(controller: DuelController, state: DuelState, peerName: String, 
 @Composable
 private fun HealthCard(name: String, hp: Int, lives: Int, arrows: Int, color: Color, modifier: Modifier, alignEnd: Boolean = false) {
     Column(
-        modifier.clip(RoundedCornerShape(16.dp)).background(Color(0x992B1D4E)).border(2.dp, color.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+        modifier.clip(RoundedCornerShape(16.dp)).background(Color(0xCC2B1D4E)).border(2.dp, color.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
             .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start,
     ) {
@@ -598,7 +615,7 @@ private fun WindBadge(wind: Double, mirror: Boolean, modifier: Modifier) {
         else -> "←"
     }
     Column(
-        modifier.clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = 0.32f)).padding(horizontal = 12.dp, vertical = 6.dp),
+        modifier.clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(stringResource(R.string.game_wind), color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp)
@@ -610,7 +627,7 @@ private fun WindBadge(wind: Double, mirror: Boolean, modifier: Modifier) {
 @Composable
 private fun ArrowPicker(controller: DuelController, state: DuelState) {
     Row(
-        Modifier.clip(RoundedCornerShape(22.dp)).background(Color.Black.copy(alpha = 0.32f)).padding(horizontal = 8.dp, vertical = 6.dp),
+        Modifier.clip(RoundedCornerShape(22.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 8.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         for (kind in ArrowKind.entries) {
