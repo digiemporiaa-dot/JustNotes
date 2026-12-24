@@ -921,7 +921,8 @@ The audit report is not in the repository (it lists open weaknesses, and the rep
 - **EMI reminder:** it had the same notification number (3704) as the spoken water reminder. All numbers are now in `platform/NotificationIds.kt`.
 - **Chat:** `ChatController` keeps unsent messages when the presence lease lapsed; text the server refuses after a clear is put in front of what was
   typed meanwhile. Closing the chat with Back, or the app being killed, still drops unsent messages.
-- **Tests:** `NotificationIdsTest`, two in `ChatControllerTest`. **Not compiled or run locally** (no Android SDK); CI has to show it.
+- **Tests:** `NotificationIdsTest`, two in `ChatControllerTest`. Not run locally (no Android SDK). **CI passed** on `a83647e`
+  ([run](https://github.com/digiemporiaa-dot/JustNotes/actions/runs/51529707178), 2026-12-24): app unit tests, lint, debug, phone and release builds.
 - **Not checked:** a restart with a missed medicine, and the reminders, on a phone.
 - Status: App only: **needs a new APK**, no redeploy.
 
