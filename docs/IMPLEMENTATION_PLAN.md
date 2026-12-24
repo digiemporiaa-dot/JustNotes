@@ -940,6 +940,15 @@ The audit report is not in the repository (it lists open weaknesses, and the rep
 - **Not checked:** the app is not compiled or tested (no Android SDK here); nothing on a phone.
 - Status: **needs a redeploy** (migration), then a new APK. Old apps keep working with the new server, and the new app with the old one.
 
+## The reminder after a restart, on the phone (owner 2026-12-24)
+
+- **Tested on the owner's phone** (Android 16, v1046): restarted at 14:39:35 with a medicine due at 14:40, unlocked 14:40:31; the notification came with
+  the alarm sound at 14:41:15, when Android sent the app `BOOT_COMPLETED`, and the app did not crash.
+- **Found there and fixed:** that notification rang at the phone's alarm volume (1 of 16 earlier that day) while the voice rings at full volume; it now
+  does too. Android had stopped the app while it rang, so deleting the medicine left the notification: a new run now takes it over from its extras.
+- **Not checked:** not compiled or run locally (no Android SDK), CI has to show it; the volume going up and back on a phone.
+- Status: App only: **needs a new APK**, no redeploy.
+
 ## Next task
 
 1. **Owner: first two-phone test** following `docs/PHONE_TEST_GUIDE.md` (no Firebase needed for it);

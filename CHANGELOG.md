@@ -9,6 +9,10 @@ Versions of the Android app (`versionName`) and the backend (`package.json`). Th
 - **EMI reminders stay:** the water reminder no longer takes an unread EMI reminder away.
 - **After a restart** a medicine you missed rings with the alarm sound; on Android 15 and later the app could close instead.
 
+### Medicine
+- **After a restart** the reminder is now as loud as any other, also when the phone's alarm volume is low; the volume goes back afterwards.
+- **Deleting a medicine** while it rings also takes its notification away.
+
 ### Alarm
 - **Always heard:** if Android refuses to start the alarm's sound, its notification rings instead, and later alarms are no longer skipped.
 
