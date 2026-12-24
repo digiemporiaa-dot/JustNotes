@@ -900,7 +900,18 @@ The audit report is not in the repository (it lists open weaknesses, and the rep
 - **Not checked:** video in a call (the emulator is too slow), blur, hold during a phone call, sending a chat message, real phones (sound, camera, Bluetooth, two phones on a real network change) and the live server.
 - **Still open from the audit:** the repository is public and backups stay on the server for 24 h (owner's decisions; the 24 h stay);
   TURN on port 443 for strict Wi-Fi (needs a test on such a network); the largest screens are split up when they are next worked on.
-- Status: **needs a backend redeploy (runs the migration), then a new APK.**
+- Status: merged as PR 68 (7b1adc1), backend redeployed, v1043 offered to the phones (2026-12-24).
+
+## Sharper call video (owner 2026-12-24)
+
+- One copy instead of three, 30 fps with 60 only on a fast upload, and a message by which a weak or minimised receiver asks for a smaller
+  picture (docs/08 §8 "One sharp copy"). `VideoQualityPolicy.sent`, `LinkPolicy`, `LiveKitMediaSession`, `SentVideo.java`.
+- **Checked:** 252 app unit tests, `assembleDebug`, `lintDebug`; in a local LiveKit call the shrunk app on an emulator published one 720p stream
+  of at most 3 Mbps and its encoder was set to 30 fps; the emulator was too slow to deliver pictures (20 s a frame). Changing the size during a call
+  (720p → 360p → 180p → 720p) worked between two browsers on the same settings.
+- **Not checked:** the picture on real phones, 60 fps switching on and off, heat, and a weak network.
+- **Next:** 1080p on strong phones and networks, then VP9, both after a test call on the phones.
+- Status: App only: **needs a new APK**, no redeploy.
 
 ## Next task
 

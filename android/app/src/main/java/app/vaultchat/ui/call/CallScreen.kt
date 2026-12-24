@@ -175,6 +175,7 @@ fun CallScreen(
     val link by viewModel.controller.link.collectAsStateWithLifecycle()
     val receiveCap by viewModel.media.receiveCap.collectAsStateWithLifecycle()
     val effectsPaused by viewModel.media.effectsPaused.collectAsStateWithLifecycle()
+    val peerMax by viewModel.media.peerMax.collectAsStateWithLifecycle()
     val sendingSmall = viewModel.controller.linkAdvice.collectAsStateWithLifecycle().value.sendSmall
     var showNetwork by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
@@ -657,6 +658,7 @@ fun CallScreen(
                                     link = link,
                                     receiveCap = receiveCap,
                                     sendingSmall = sendingSmall,
+                                    peerMax = peerMax,
                                     effectsPaused = effectsPaused,
                                     modifier = Modifier.padding(horizontal = 16.dp),
                                 )
@@ -1203,6 +1205,8 @@ private fun NetworkDetails(
     link: LinkReading?,
     receiveCap: Int?,
     sendingSmall: Boolean,
+    /** The other phone asked for at most this height. */
+    peerMax: Int?,
     effectsPaused: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -1228,6 +1232,7 @@ private fun NetworkDetails(
     }
     if (receiveCap != null) lines += stringResource(R.string.call_net_receive_capped, receiveCap)
     if (sendingSmall) lines += stringResource(R.string.call_net_send_small)
+    peerMax?.let { lines += stringResource(R.string.call_net_peer_max, it) }
     if (effectsPaused) lines += stringResource(R.string.call_net_effects_paused)
     Column(
         modifier = modifier

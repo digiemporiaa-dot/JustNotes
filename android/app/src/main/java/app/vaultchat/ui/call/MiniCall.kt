@@ -63,7 +63,12 @@ fun MiniCall(session: CallSession, onOpen: (video: Boolean, peerUsername: String
     val video = state.kind == CallKind.VIDEO
     DisposableEffect(video) {
         CallForegroundService.start(context, video = video)
-        onDispose { CallForegroundService.stop(context) }
+        // In this small picture 360p looks the same; it saves both people's data.
+        session.media.remoteSmall = true
+        onDispose {
+            session.media.remoteSmall = false
+            CallForegroundService.stop(context)
+        }
     }
 
     var drag by remember { mutableStateOf(Offset.Zero) }

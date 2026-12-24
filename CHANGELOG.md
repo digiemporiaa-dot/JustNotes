@@ -13,6 +13,8 @@ Versions of the Android app (`versionName`) and the backend (`package.json`). Th
 - **End means end:** the microphone and camera stop the moment you tap End, also on a bad network, and a call you cancel right away no longer
   rings.
 - **No more endless "busy"** after the server restarted during a call, and the phone stops ringing when the caller's phone went off.
+- **Sharper video:** the phone sends one picture instead of three, so all the data goes into the one that is seen; 30 fps, and 60 only on a
+  fast network. If the other person's network is weak, their phone asks for a smaller picture. Both phones need this update.
 - **A frozen camera** starts again by itself.
 - **It rings:** an incoming call plays the phone's own ringtone and vibrates.
 - **Changing from Wi-Fi to mobile data** no longer ends the call for the other person.
@@ -24,8 +26,7 @@ Versions of the Android app (`versionName`) and the backend (`package.json`). Th
 - **Chat during a call:** a Chat button opens the chat while the call continues in the small picture.
 - **Bluetooth earbuds:** voice and video calls play through connected earbuds; the speaker button lets you choose
   earbuds, phone or speaker.
-- **Smoother video:** up to 60 fps where the phone's camera supports it; on a slow network the video drops to
-  360p at 30 fps and comes back up when the network is good again.
+- **Follows the network:** a smaller picture on a slow network, the full one again when it is good.
 
 ### Updates
 - **Much smaller:** the app is about a quarter of its size.
