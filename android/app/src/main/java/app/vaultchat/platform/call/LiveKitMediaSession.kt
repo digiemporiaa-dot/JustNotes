@@ -84,7 +84,7 @@ private const val TOPIC_SWITCH_CAMERA = "vaultchat.switch_camera"
 private const val TOPIC_CAMERA_ZOOM = "vaultchat.camera_zoom"
 /** "360", "180" or "0" (no limit): the tallest video the receiver of this message is asked to send, for a weak network. */
 private const val TOPIC_VIDEO_MAX = "vaultchat.video_max"
-private val VIDEO_MAX_VALUES = listOf(360, 180)
+private val VIDEO_MAX_VALUES = listOf(720, 360, 180)
 private val SWITCH_CAMERA_PAYLOAD = ByteArray(0)
 
 // LiveKit's CameraX camera (for the back camera's light) is built on CameraX's Camera2 interop.
@@ -194,7 +194,7 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
     private val _receiveCap = MutableStateFlow<Int?>(null)
 
     /**
-     * The tallest received video this phone wants, px (360 or 180), or null for no limit. The other phone sends one copy and is
+     * The tallest received video this phone wants, px (720, 360 or 180), or null for no limit. The other phone sends one copy and is
      * asked to make it smaller ([syncVideoMax]). One with an older app still sends three; there the server picks the copy from
      * the height of the view showing it (livekit-server v1.13.7 MediaTrackReceiver.GetQualityForDimension), so the call screen
      * reports at most this height.
@@ -250,6 +250,7 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
         lastAdviceAtMs = nowMs
         _receiveCap.value = when (advice.receiveCap) {
             ReceiveCap.NONE -> null
+            ReceiveCap.HIGH -> 720
             ReceiveCap.MEDIUM -> 360
             ReceiveCap.LOW -> 180
         }

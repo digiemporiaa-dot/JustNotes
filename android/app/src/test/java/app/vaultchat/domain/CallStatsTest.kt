@@ -68,6 +68,21 @@ class CallStatsTest {
     }
 
     @Test
+    fun `summary says how long the picture stood still and how often it changed size`() {
+        val a = CallStatsAggregator()
+        a.add(StatsSample(atMs = 0, recvWidth = 1080, recvHeight = 1920, freezeCount = 1, freezeSec = 0.3))
+        // Turned on its side: the same size.
+        a.add(StatsSample(atMs = 2_000, recvWidth = 1920, recvHeight = 1080, freezeCount = 3, freezeSec = 1.5))
+        a.add(StatsSample(atMs = 4_000, freezeCount = 3, freezeSec = 1.5))
+        a.add(StatsSample(atMs = 6_000, recvWidth = 360, recvHeight = 640, freezeCount = 3, freezeSec = 1.5))
+        a.add(StatsSample(atMs = 8_000, recvWidth = 1080, recvHeight = 1920, freezeCount = 4, freezeSec = 1.9))
+        val s = a.summary()
+        assertEquals(4L, s["videoFreezes"])
+        assertEquals(1.9, s["videoFreezeSec"])
+        assertEquals(2, s["recvSizeChanges"])
+    }
+
+    @Test
     fun `video latency is half the round trip plus the buffer wait since the last sample`() {
         val first = StatsSample(rttMs = 40.0, videoBufferDelaySec = 3.0, videoBufferFrames = 60)
         val next = StatsSample(rttMs = 60.0, videoBufferDelaySec = 6.0, videoBufferFrames = 120)

@@ -25,6 +25,8 @@ data class LinkReading(
     val cpuLimited: Boolean,
     /** How much this phone could send, bits per second, as WebRTC measures it; null while no video goes out. */
     val upBps: Double? = null,
+    /** The received picture's short side, px; null while none comes in. */
+    val recvSize: Int? = null,
 )
 
 /** Reads one interval. Thresholds are deliberately simple; tune them from real calls (docs/IMPLEMENTATION_PLAN.md). */
@@ -54,11 +56,11 @@ fun readLink(prev: StatsSample?, now: StatsSample): LinkReading {
         (lossOut ?: 0.0) >= 2 || (rtt ?: 0.0) >= 350 || (estimate != null && estimate < 600_000) || bandwidthLimited -> LinkLevel.SHAKY
         else -> LinkLevel.GOOD
     }
-    return LinkReading(down, up, lossIn, lossOut, jitter, rtt, freezes, cpuLimited = now.qualityLimitation == "cpu", upBps = estimate)
+    return LinkReading(down, up, lossIn, lossOut, jitter, rtt, freezes, cpuLimited = now.qualityLimitation == "cpu", upBps = estimate, recvSize = now.recvSize)
 }
 
-/** The most the server may send this phone of the other person's video (simulcast layer). */
-enum class ReceiveCap { NONE, MEDIUM, LOW }
+/** The largest picture this phone asks of the other one: no limit, 720p, 360p or 180p. */
+enum class ReceiveCap { NONE, HIGH, MEDIUM, LOW }
 
 /** What the call should do now; the media layer acts on changes only. */
 data class LinkAdvice(
@@ -97,6 +99,8 @@ class LinkPolicy {
     private var cpu = 0
     private var effectsPausedAt = 0L
     private var lastCapChangeAt = 0L
+    /** How often a picture larger than 720p had to be made smaller in this call. */
+    private var largeDrops = 0
     private val videoPauses = Patience()
     private val sizeDrops = Patience()
     private val receiveDrops = Patience()
@@ -118,10 +122,24 @@ class LinkPolicy {
 
         var cap = advice.receiveCap
         when {
-            downBad >= DOWN_AFTER && cap != ReceiveCap.LOW -> cap = ReceiveCap.LOW
-            downWeak >= DOWN_AFTER && cap == ReceiveCap.NONE -> cap = ReceiveCap.MEDIUM
+            downBad >= DOWN_AFTER && cap != ReceiveCap.LOW -> {
+                if (cap == ReceiveCap.NONE && (r.recvSize ?: 0) > LARGE) largeDrops++
+                cap = ReceiveCap.LOW
+            }
+            // One size at a time: from more than 720p first to 720p. What is 720p already goes to 360p.
+            downWeak >= DOWN_AFTER && cap == ReceiveCap.NONE && (r.recvSize ?: 0) > LARGE -> {
+                cap = ReceiveCap.HIGH
+                largeDrops++
+                downWeak = 0
+            }
+            downWeak >= DOWN_AFTER && cap < ReceiveCap.MEDIUM -> cap = ReceiveCap.MEDIUM
             downGood >= UP_AFTER * receiveDrops.factor && cap != ReceiveCap.NONE && nowMs - lastCapChangeAt >= HOLD_MS -> {
-                cap = if (cap == ReceiveCap.LOW) ReceiveCap.MEDIUM else ReceiveCap.NONE
+                cap = when (cap) {
+                    ReceiveCap.LOW -> ReceiveCap.MEDIUM
+                    ReceiveCap.MEDIUM -> ReceiveCap.HIGH
+                    // Too much for this connection twice: 720p for the rest of the call (owner 2026-12-24).
+                    else -> if (largeDrops >= LARGE_TRIES) ReceiveCap.HIGH else ReceiveCap.NONE
+                }
                 downGood = 0
             }
         }
@@ -191,6 +209,9 @@ class LinkPolicy {
         const val DOWN_AFTER = 2
         const val UP_AFTER = 10
         const val HOLD_MS = 20_000L
+        /** Pictures with a longer short side than this get the extra step at 720p. */
+        const val LARGE = 720
+        const val LARGE_TRIES = 2
         const val AUDIO_ONLY_AFTER = 7
         const val VIDEO_BACK_AFTER = 10
         const val CPU_AFTER = 3

@@ -49,7 +49,10 @@ data class StatsSample(
     val sourceFrames: Long? = null,
     /** Video frames this phone has encoded so far, all layers (outbound-rtp); null where not reported. */
     val framesEncoded: Long? = null,
-)
+) {
+    /** The received picture's short side (the phone may be held either way), px. */
+    val recvSize: Int? get() = if (recvWidth != null && recvHeight != null) minOf(recvWidth, recvHeight) else null
+}
 
 /**
  * The received video's bitrate between two samples, kbit/s (owner 2026-12-04: show the call's real bitrate, to see
@@ -177,6 +180,9 @@ class CallStatsAggregator {
             "qualityLimitedPct" to if (limited.isEmpty()) null else round1(100.0 * limited.count { it != "none" } / limited.size),
             "qualityLimitation" to limited.filter { it != "none" }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key,
             "videoFreezes" to increase { it.freezeCount },
+            // How long the picture stood still in all, and how often it changed size (owner 2026-12-24).
+            "videoFreezeSec" to round1(increase { (it.freezeSec * 1000).toLong() } / 1000.0),
+            "recvSizeChanges" to samples.mapNotNull { it.recvSize }.zipWithNext().count { (a, b) -> a != b },
             "audioConcealmentEvents" to increase { it.concealmentEvents },
             "path" to listOfNotNull(last.candidateType, last.protocol).joinToString("/").ifEmpty { null },
         )
