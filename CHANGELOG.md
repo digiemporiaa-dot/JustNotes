@@ -5,6 +5,13 @@ Versions of the Android app (`versionName`) and the backend (`package.json`). Th
 
 ## Unreleased
 
+### Reminders
+- **EMI reminders stay:** the water reminder no longer takes an unread EMI reminder away.
+- **After a restart** a medicine you missed rings with the alarm sound; on Android 15 and later the app could close instead.
+
+### Chat
+- **Unsent messages stay:** a message that could not be sent is still there after the app was in the background for more than a minute.
+
 ### Notes
 - **Nothing gets lost without internet:** what you write is saved on the phone at once and sent later by itself; your own notes open without
   a connection too.

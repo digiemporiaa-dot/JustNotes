@@ -25,6 +25,7 @@ import app.vaultchat.domain.wellness.DoseTime
 import app.vaultchat.domain.wellness.Medicine
 import app.vaultchat.domain.wellness.ReminderTimes
 import app.vaultchat.domain.wellness.WaterPlan
+import app.vaultchat.platform.NotificationIds
 import app.vaultchat.platform.push.Push
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -215,6 +216,25 @@ class Reminders(context: Context, private val repository: WellnessRepository, pr
         SpokenReminderService.stop()
     }
 
+    /** Android did not let the voice begin (after a restart, for one): the reminder comes as a notification with a sound instead. */
+    internal fun voiceRefused() {
+        val kind = speaking?.kind
+        speaking = null
+        when (kind) {
+            SpokenKind.MEDICINE -> {
+                val dose = _ringing.value ?: return
+                val due = repository.state.value.own.due(dose.day, dose.minute)
+                if (due.isNotEmpty() && mayNotify()) soundMedicine(dose, due, once = false)
+            }
+            SpokenKind.WATER -> {
+                _waterRinging.value = false
+                val own = repository.state.value.own
+                ReminderTimes.waterDue(own, LocalDateTime.now())?.let { if (mayNotify()) notify(ID_WATER, waterNotification(own.drinksOn(LocalDate.now()), it, silent = false)) }
+            }
+            null -> Unit
+        }
+    }
+
     /** Nobody answered in time. */
     internal fun spokenOut() {
         when (speaking?.kind) {
@@ -259,7 +279,28 @@ class Reminders(context: Context, private val repository: WellnessRepository, pr
 
     // ---- Medicine --------------------------------------------------------------------------------------------------
 
-    fun ring(dose: DoseTime, attempt: Int) {
+    private fun medicineScreen(dose: DoseTime) = Intent(context, MedicineAlarmActivity::class.java)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
+        .putDose(dose)
+
+    private fun medicineBuilder(dose: DoseTime, due: List<Medicine>) =
+        spokenBuilder(PendingIntent.getActivity(context, REQUEST_ALARM_SCREEN, medicineScreen(dose), FLAGS))
+            .setSmallIcon(R.drawable.ic_medicine)
+            .setContentTitle(context.getString(R.string.medicine_reminder_title))
+            .setContentText(due.joinToString(", ", transform = ::label))
+            .setDeleteIntent(pending(intent(ACTION_SILENCED), REQUEST_DELETED))
+            .addAction(0, context.getString(R.string.medicine_later), pending(answer(ACTION_LATER, dose), REQUEST_LATER))
+            .addAction(0, context.getString(R.string.medicine_taken), pending(answer(ACTION_TAKEN, dose), REQUEST_TAKEN))
+
+    /** Without the voice: the alarm sound, repeated until it is answered unless [once]. */
+    private fun soundMedicine(dose: DoseTime, due: List<Medicine>, once: Boolean) {
+        val n = medicineBuilder(dose, due).setChannelId(CHANNEL_MEDICINE).setTimeoutAfter(RING_MS).build()
+        if (!once) n.flags = n.flags or Notification.FLAG_INSISTENT
+        notify(ID_MEDICINE, n)
+    }
+
+    /** [mayServe] false: Android does not allow the voice's service now, so it is not tried. */
+    fun ring(dose: DoseTime, attempt: Int, mayServe: Boolean = true) {
         val due = repository.state.value.own.due(dose.day, dose.minute)
         if (due.isEmpty()) {
             schedule()
@@ -271,26 +312,13 @@ class Reminders(context: Context, private val repository: WellnessRepository, pr
                 waterAgain(WAIT_MS)
             }
             _ringing.value = dose
-            val screen = Intent(context, MedicineAlarmActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
-                .putDose(dose)
-            val full = PendingIntent.getActivity(context, REQUEST_ALARM_SCREEN, screen, FLAGS)
-            fun NotificationCompat.Builder.filled() = setSmallIcon(R.drawable.ic_medicine)
-                .setContentTitle(context.getString(R.string.medicine_reminder_title))
-                .setContentText(due.joinToString(", ", transform = ::label))
-                .setDeleteIntent(pending(intent(ACTION_SILENCED), REQUEST_DELETED))
-                .addAction(0, context.getString(R.string.medicine_later), pending(answer(ACTION_LATER, dose), REQUEST_LATER))
-                .addAction(0, context.getString(R.string.medicine_taken), pending(answer(ACTION_TAKEN, dose), REQUEST_TAKEN))
-                .build()
             val calling = inCall()
-            if (calling || !speak(SpokenReminder(SpokenKind.MEDICINE, ID_MEDICINE, spokenBuilder(full).filled(), RING_MS))) {
-                // The alarm sound repeats until it is answered; during a call it sounds once.
-                val n = spokenBuilder(full).setChannelId(CHANNEL_MEDICINE).setTimeoutAfter(RING_MS).filled()
-                if (!calling) n.flags = n.flags or Notification.FLAG_INSISTENT
-                notify(ID_MEDICINE, n)
+            if (calling || !mayServe || !speak(SpokenReminder(SpokenKind.MEDICINE, ID_MEDICINE, medicineBuilder(dose, due).build(), RING_MS))) {
+                // During a call it sounds once.
+                soundMedicine(dose, due, once = calling)
             }
             // Android opens the full screen by itself only on a locked or dark phone (as for calls, see Push).
-            if (Push.canOpenOverOtherApps(context)) runCatching { context.startActivity(screen) }
+            if (Push.canOpenOverOtherApps(context)) runCatching { context.startActivity(medicineScreen(dose)) }
         }
         if (attempt < MAX_RINGS) ringAgain(dose, AGAIN_MS, attempt + 1)
         schedule()
@@ -328,10 +356,13 @@ class Reminders(context: Context, private val repository: WellnessRepository, pr
         manager.cancel(ID_MEDICINE)
     }
 
-    /** After the phone was off: a dose of the last hour that nobody answered rings now. */
+    /**
+     * After the phone was off: a dose of the last hour that nobody answered rings now. From Android 15 a restarted phone
+     * refuses the voice's service (type mediaPlayback) and closes the app for trying, so there the alarm sound rings.
+     */
     fun afterBoot() {
         schedule()
-        ReminderTimes.missedDose(repository.state.value.own, LocalDateTime.now())?.let { ring(it, 1) }
+        ReminderTimes.missedDose(repository.state.value.own, LocalDateTime.now())?.let { ring(it, 1, mayServe = Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) }
     }
 
     fun stopAll() {
@@ -398,11 +429,11 @@ class Reminders(context: Context, private val repository: WellnessRepository, pr
         private const val CHANNEL_WATER = "water_reminders"
         private const val CHANNEL_MEDICINE = "medicine_alarms"
         private const val CHANNEL_SPOKEN = "spoken_reminders"
-        private const val ID_WATER = 3701
-        private const val ID_MEDICINE = 3702
-        private const val ID_GIVEN = 3703
-        private const val ID_WATER_ALARM = 3704
-        internal const val ID_NOTHING = 3705
+        private const val ID_WATER = NotificationIds.WATER
+        private const val ID_MEDICINE = NotificationIds.MEDICINE
+        private const val ID_GIVEN = NotificationIds.GIVEN
+        private const val ID_WATER_ALARM = NotificationIds.WATER_ALARM
+        internal const val ID_NOTHING = NotificationIds.NOTHING_TO_SAY
         private const val REQUEST_WATER = 1
         private const val REQUEST_DRANK = 2
         private const val REQUEST_MEDICINE = 3

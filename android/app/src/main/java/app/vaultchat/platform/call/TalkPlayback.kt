@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import app.vaultchat.R
 import app.vaultchat.VaultChatApplication
 import app.vaultchat.domain.call.listenToTalk
+import app.vaultchat.platform.NotificationIds
 import app.vaultchat.platform.push.Push
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -89,6 +90,6 @@ class TalkPlaybackService : Service() {
             .build()
 
     private companion object {
-        const val NOTIFICATION_ID = 1003
+        const val NOTIFICATION_ID = NotificationIds.TALK
     }
 }

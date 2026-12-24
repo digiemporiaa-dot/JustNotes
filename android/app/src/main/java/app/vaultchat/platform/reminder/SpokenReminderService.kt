@@ -49,7 +49,15 @@ class SpokenReminderService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val what = reminders.speaking
         val shown = what ?: SpokenReminder(SpokenKind.WATER, Reminders.ID_NOTHING, reminders.nothing(), 0)
-        ServiceCompat.startForeground(this, shown.notificationId, shown.notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        try {
+            ServiceCompat.startForeground(this, shown.notificationId, shown.notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        } catch (e: IllegalStateException) {
+            // ForegroundServiceStartNotAllowedException: without this the app closed instead of reminding.
+            Log.w(TAG, "voice refused", e)
+            stopSelf()
+            reminders.voiceRefused()
+            return START_NOT_STICKY
+        }
         if (what == null) {
             // Answered before it began.
             stopSelf()

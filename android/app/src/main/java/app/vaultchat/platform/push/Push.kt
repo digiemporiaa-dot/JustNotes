@@ -20,6 +20,7 @@ import app.vaultchat.MainActivity
 import app.vaultchat.R
 import app.vaultchat.VaultChatApplication
 import app.vaultchat.data.push.PushTokenApi
+import app.vaultchat.platform.NotificationIds
 import app.vaultchat.platform.call.CallRinger
 import app.vaultchat.platform.call.TalkPlayer
 import com.google.firebase.FirebaseApp
@@ -71,8 +72,8 @@ object Push {
     /** Channels from earlier builds; removed so nothing is left in the phone's notification settings. */
     private val OLD_CHANNELS = listOf("ongoing_call", "calls")
     const val EXTRA_INCOMING_CALL_ID = "app.vaultchat.INCOMING_CALL_ID"
-    private const val INCOMING_NOTIFICATION_ID = 1001
-    private const val MESSAGE_NOTIFICATION_ID = 1002
+    private const val INCOMING_NOTIFICATION_ID = NotificationIds.INCOMING_CALL
+    private const val MESSAGE_NOTIFICATION_ID = NotificationIds.MESSAGE
 
     /** True when the build carries Firebase identifiers (docs/10-notifications.md). */
     val configured: Boolean

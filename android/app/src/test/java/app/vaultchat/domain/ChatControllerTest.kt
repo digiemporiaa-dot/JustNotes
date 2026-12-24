@@ -302,6 +302,50 @@ class ChatControllerTest {
     }
 
     @Test
+    fun `a message that could not be sent is still there after a long time away`() = runTest {
+        val c = controller()
+        c.start()
+        runCurrent()
+        repo.sendFailure = ChatFailure.NETWORK
+        c.send("not sent yet")
+        runCurrent()
+        c.setForeground(false)
+        advanceTimeBy(90_000)
+        repo.heartbeatFailure = ChatFailure.LEASE_EXPIRED
+        c.setForeground(true)
+        runCurrent()
+        repo.heartbeatFailure = null
+        assertEquals(ChatPhase.OPEN, c.state.value.phase)
+        val kept = c.state.value.outgoing.single()
+        assertEquals("not sent yet", kept.text)
+        assertEquals(OutgoingStatus.FAILED, kept.status)
+
+        repo.sendFailure = null
+        c.retry(kept.clientMessageId)
+        runCurrent()
+        assertEquals(listOf("not sent yet"), c.texts())
+        assertTrue(c.state.value.outgoing.isEmpty())
+    }
+
+    @Test
+    fun `two messages refused after a clear both come back`() = runTest {
+        repo.peerSays("seen")
+        val c = controller()
+        c.start()
+        runCurrent()
+        repo.sendFailure = ChatFailure.NETWORK
+        c.send("one")
+        c.send("two")
+        runCurrent()
+        repo.sendFailure = null
+        repo.clearAll()
+        c.state.value.outgoing.forEach { c.retry(it.clientMessageId) }
+        runCurrent()
+        assertEquals("one\ntwo", c.state.value.restoredDraft)
+        assertTrue(c.state.value.outgoing.isEmpty())
+    }
+
+    @Test
     fun `leaving drops messages at once and sends the exit, kept until the server confirms`() = runTest {
         repo.peerSays("a")
         val c = controller()

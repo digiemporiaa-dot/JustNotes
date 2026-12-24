@@ -913,6 +913,18 @@ The audit report is not in the repository (it lists open weaknesses, and the rep
 - **Next:** 1080p on strong phones and networks, then VP9, both after a test call on the phones.
 - Status: App only: **needs a new APK**, no redeploy.
 
+## Lost reminders and unsent messages (owner 2026-12-24)
+
+- **Restart:** on Android 15+ a `BOOT_COMPLETED` receiver may not start a `mediaPlayback` service; `startForeground` throws
+  ([Android 15 changes](https://developer.android.com/about/versions/15/behavior-changes-15), read 2026-12-24). A missed medicine now rings with the
+  alarm sound there, and `SpokenReminderService` falls back to a notification whenever Android refuses it.
+- **EMI reminder:** it had the same notification number (3704) as the spoken water reminder. All numbers are now in `platform/NotificationIds.kt`.
+- **Chat:** `ChatController` keeps unsent messages when the presence lease lapsed; text the server refuses after a clear is put in front of what was
+  typed meanwhile. Closing the chat with Back, or the app being killed, still drops unsent messages.
+- **Tests:** `NotificationIdsTest`, two in `ChatControllerTest`. **Not compiled or run locally** (no Android SDK); CI has to show it.
+- **Not checked:** a restart with a missed medicine, and the reminders, on a phone.
+- Status: App only: **needs a new APK**, no redeploy.
+
 ## Next task
 
 1. **Owner: first two-phone test** following `docs/PHONE_TEST_GUIDE.md` (no Firebase needed for it);
