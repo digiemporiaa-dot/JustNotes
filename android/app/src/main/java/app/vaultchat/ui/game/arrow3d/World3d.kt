@@ -44,13 +44,26 @@ class Look3d(
     val disc: Float,
     /** How many stars show, 0..1. */
     val stars: Float,
+    /** The clouds where the sun reaches them, and in their own shade. */
     val cloud: FloatArray,
+    val cloudShade: FloatArray,
     /** Light from the sky above and from the ground below, and at the edges of the figures. */
     val skyLight: FloatArray,
     val groundLight: FloatArray,
     val rim: FloatArray,
     /** Mist low in the distance. */
     val mist: FloatArray,
+    val grade: Grade,
+)
+
+/** Colour grading: how the finished picture is tuned (owner 2026-12-27). */
+class Grade(
+    /** 0: none; 1: a full S curve, darker darks and brighter lights. */
+    val contrast: Float,
+    val saturation: Float,
+    /** What dark and bright parts are multiplied by. */
+    val shadows: FloatArray,
+    val lights: FloatArray,
 )
 
 // The unit shapes' ids: every world's meshes start with these four.

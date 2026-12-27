@@ -439,7 +439,7 @@ internal class ArcherModel(private val ids: Ids, private val wind: Float) {
         }
     }
 
-    /** A flag at the back of the middle tower: it flies the way the wind of the rules blows, and higher the stronger it is. */
+    /** A wind flag at the back of a tower: it flies the way the wind of the rules blows, and higher the stronger it is. */
     fun windFlag(out: MutableList<Draw>, foot: V3, timeS: Float) {
         val tip = foot + V3(0f, 2.3f, 0f)
         out += Draw(Scene3d.CYLINDER, Mat4.along(foot, tip, 0.03f), SHAFT, Shaders.PLAIN, 0.6f)

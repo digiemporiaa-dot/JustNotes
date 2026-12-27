@@ -46,17 +46,15 @@ object Scenery {
         return behind * roll - river * 3.2f + hills + ripple * (1f - behind)
     }
 
-    /** The torches: a standing iron torch on top of each archer's tower (behind the archer), one on the middle one's wall. */
+    /** The torches: a standing iron torch on top of each archer's tower, behind the archer. */
     fun torches(field: Field): List<Torch> = field.rocks.mapIndexed { i, r ->
         val top = r.top.toFloat()
-        when {
-            i == 0 -> Torch(V3(r.left.toFloat() + 0.32f, top + STAND_FLAME, -TORCH_BACK), i)
-            i == 1 -> Torch(V3(r.right.toFloat() - 0.32f, top + STAND_FLAME, -TORCH_BACK), i)
-            // A low middle tower has no room on its wall: the torch stands on its top instead.
-            top < 2.6f -> Torch(V3(((r.left + r.right) / 2).toFloat(), top + STAND_FLAME, -TORCH_BACK), i)
-            else -> Torch(V3(((r.left + r.right) / 2).toFloat(), top - 0.95f, TOWER_HALF_D + 0.4f), i)
-        }
+        Torch(V3(if (i == 0) r.left.toFloat() + 0.32f else r.right.toFloat() - 0.32f, top + STAND_FLAME, -TORCH_BACK), i)
     }
+
+    /** The parapet of a tower: how far it hangs over the wall, and how high it is. */
+    private const val OVER = 0.17f
+    private const val BAND = 0.32f
 
     /** How high a standing torch's flame is over the floor it stands on. */
     private const val STAND_FLAME = 1.72f
@@ -72,15 +70,23 @@ object Scenery {
         val coals = MeshBuilder()
         val torches = torches(field)
         field.rocks.forEachIndexed { i, r -> torchStand(iron, coals, r, torches[i]) }
-        return listOf(
+        val solids = field.rocks.flatMap {
+            val top = it.top.toFloat()
+            val l = it.left.toFloat()
+            val r = it.right.toFloat()
+            val d = TOWER_HALF_D
+            listOf(Solid(l, r, -1f, top - BAND, -d, d), Solid(l - OVER, r + OVER, top - BAND, top, -d - OVER, d + OVER))
+        }
+        val parts = listOf(
             StaticPart(terrain(), Shaders.TERRAIN, floatArrayOf(1f, 1f, 1f), 0.95f, shadow = false, cull = true),
             StaticPart(mountains(), Shaders.FAR, floatArrayOf(1f, 1f, 1f), 0.9f, shadow = false, cull = false),
             StaticPart(stone.build(), Shaders.BRICK, floatArrayOf(1f, 1f, 1f), 0.9f, shadow = true, cull = true),
             StaticPart(dark.build(), Shaders.PLAIN, floatArrayOf(0.02f, 0.022f, 0.03f), 1f, shadow = false, cull = true),
             StaticPart(iron.build(), Shaders.METAL, floatArrayOf(0.26f, 0.27f, 0.3f), 0.4f, shadow = true, cull = false),
-            StaticPart(grass(field), Shaders.GRASS, floatArrayOf(1f, 1f, 1f), 0.7f, shadow = false, cull = false),
+            StaticPart(grass(field, solids), Shaders.GRASS, floatArrayOf(1f, 1f, 1f), 0.7f, shadow = false, cull = false),
             StaticPart(coals.build(), Shaders.GLOW, floatArrayOf(1f, 0.36f, 0.08f), 0f, shadow = false, cull = true),
         ) + Valley.build(field)
+        return Occlusion.bake(parts, solids)
     }
 
     // ---- The ground ------------------------------------------------------------------------------------------------
@@ -153,10 +159,15 @@ object Scenery {
         val cx = (l + r) / 2f
         val d = TOWER_HALF_D
         val bottom = -0.6f
-        val over = 0.17f
-        val band = 0.32f
+        val over = OVER
+        val band = BAND
         // The wall, darker towards the ground, and a plinth at its foot.
-        box(b, l, r, bottom, top - band, -d, d, 0.62f, 1f)
+        // In courses, so that its shade under the parapet and at the foot has vertices to live in.
+        val courses = listOf(bottom, 0.3f, 0.8f, 1.5f, top - band - 1.1f, top - band - 0.5f, top - band).filter { it >= bottom && it <= top - band }.sorted().distinct()
+        for ((y0, y1) in courses.zipWithNext()) {
+            fun shade(y: Float) = 0.62f + 0.38f * (y - bottom) / (top - band - bottom)
+            box(b, l, r, y0, y1, -d, d, shade(y0), shade(y1))
+        }
         box(b, l - 0.06f, r + 0.06f, bottom, 0.3f, -d - 0.06f, d + 0.06f, 0.5f, 0.7f)
         // The parapet: a wider course of stone round the top; the archer stands on it.
         box(b, l - over, r + over, top - band, top, -d - over, d + over, 0.95f, 1.05f, STONE_TOP)
@@ -189,16 +200,15 @@ object Scenery {
                 }
             }
         }
-        // A ledge half way up (lower on the middle tower, under its wall torch).
-        val ledge = top * (if (index < 2) 0.5f else 0.4f)
+        // A ledge half way up.
+        val ledge = top * 0.5f
         if (top > 2.6f) {
             val y = ledge
             box(b, l - 0.07f, r + 0.07f, y - 0.08f, y + 0.08f, -d - 0.07f, d + 0.07f, 0.9f, 1f, STONE_TOP)
         }
-        // Arrow slits in the front wall, each under a lintel; beside the banner, or the wall torch on the middle tower.
-        val xs = if (index < 2) floatArrayOf(cx - 0.98f, cx + 0.98f) else floatArrayOf(cx - 0.55f, cx + 0.55f)
-        val levels = if (index < 2) floatArrayOf(0.3f, 0.72f) else floatArrayOf(0.62f)
-        if (top >= 2.6f) for (f in levels) {
+        // Arrow slits in the front wall, each under a lintel; beside the banner.
+        val xs = floatArrayOf(cx - 0.98f, cx + 0.98f)
+        if (top >= 2.6f) for (f in floatArrayOf(0.3f, 0.72f)) {
             val y = top * f
             if (y + 0.5f > top - band - 0.3f || abs(y - ledge) < 0.45f) continue
             for (x in xs) {
@@ -243,35 +253,23 @@ object Scenery {
     // ---- The torches -----------------------------------------------------------------------------------------------
 
     /**
-     * An iron torch after the owner's torch set (2026-12-10): standing on scrolled feet with a twisted pole, or (the middle
-     * tower) on a bracket from the wall; on top a caged basket of glowing coals ([coals]) where the flame burns.
+     * An iron torch after the owner's torch set (2026-12-10): standing on scrolled feet with a twisted pole; on top a caged basket of glowing coals ([coals]) where the flame burns.
      */
     private fun torchStand(iron: MeshBuilder, coals: MeshBuilder, rock: Rock, torch: Torch) {
         val c = torch.flame
         val basket = c.y - 0.27f
-        val onWall = c.y < rock.top.toFloat()
-        if (!onWall) {
-            val floor = rock.top.toFloat()
-            // A round foot ring and three legs ending in scrolls.
-            ring(iron, V3(c.x, floor + 0.02f, c.z), V3(0f, 1f, 0f), 0.15f, 0.014f)
-            for (k in 0 until 3) {
-                val a = 2f * PI.toFloat() * k / 3f + 0.5f
-                val out = V3(cos(a), 0f, sin(a))
-                val foot = V3(c.x, floor + 0.05f, c.z) + out * 0.24f
-                tube(iron, V3(c.x, floor + 0.36f, c.z) + out * 0.03f, foot, 0.018f, 0.014f, 6)
-                ring(iron, foot + out * 0.03f + V3(0f, 0.0f, 0f), V3(-out.z, 0f, out.x), 0.04f, 0.011f)
-            }
-            twisted(iron, V3(c.x, floor + 0.2f, c.z), basket - 0.02f, 0.04f, 3.5f)
-            for (y in floatArrayOf(floor + 0.36f, floor + 0.82f, basket - 0.06f)) ring(iron, V3(c.x, y, c.z), V3(0f, 1f, 0f), 0.05f, 0.014f)
-        } else {
-            // A plate on the wall, an arm out of it with a curl underneath, then a short twisted stem.
-            val wall = TOWER_HALF_D
-            val armY = c.y - 0.52f
-            box(iron, c.x - 0.07f, c.x + 0.07f, armY - 0.16f, armY + 0.14f, wall, wall + 0.03f, 1f, 1f, floatArrayOf(1f, 1f, 1f))
-            tube(iron, V3(c.x, armY, wall + 0.02f), V3(c.x, armY, c.z), 0.022f, 0.022f, 6)
-            ring(iron, V3(c.x, armY - 0.07f, (wall + c.z) / 2f + 0.03f), V3(1f, 0f, 0f), 0.06f, 0.013f)
-            twisted(iron, V3(c.x, armY - 0.02f, c.z), basket - 0.02f, 0.032f, 1.5f)
+        val floor = rock.top.toFloat()
+        // A round foot ring and three legs ending in scrolls.
+        ring(iron, V3(c.x, floor + 0.02f, c.z), V3(0f, 1f, 0f), 0.15f, 0.014f)
+        for (k in 0 until 3) {
+            val a = 2f * PI.toFloat() * k / 3f + 0.5f
+            val out = V3(cos(a), 0f, sin(a))
+            val foot = V3(c.x, floor + 0.05f, c.z) + out * 0.24f
+            tube(iron, V3(c.x, floor + 0.36f, c.z) + out * 0.03f, foot, 0.018f, 0.014f, 6)
+            ring(iron, foot + out * 0.03f + V3(0f, 0.0f, 0f), V3(-out.z, 0f, out.x), 0.04f, 0.011f)
         }
+        twisted(iron, V3(c.x, floor + 0.2f, c.z), basket - 0.02f, 0.04f, 3.5f)
+        for (y in floatArrayOf(floor + 0.36f, floor + 0.82f, basket - 0.06f)) ring(iron, V3(c.x, y, c.z), V3(0f, 1f, 0f), 0.05f, 0.014f)
         // The basket: a bowl, two hoops and eight bars, full of coals.
         tube(iron, V3(c.x, basket - 0.03f, c.z), V3(c.x, basket, c.z), 0.012f, 0.07f, 10)
         tube(iron, V3(c.x, basket, c.z), V3(c.x, basket + 0.13f, c.z), 0.07f, 0.15f, 12)
@@ -379,7 +377,7 @@ object Scenery {
 
     // ---- Grass -----------------------------------------------------------------------------------------------------
 
-    private fun grass(field: Field): Mesh {
+    private fun grass(field: Field, solids: List<Solid>): Mesh {
         val b = MeshBuilder()
         var placed = 0
         var i = 0
@@ -406,17 +404,19 @@ object Scenery {
             val r = 0.34f + 0.3f * dryness
             val g = 0.68f + 0.08f * dryness
             val bl = 0.2f + 0.06f * dryness
+            // Darker in the lee of the towers.
+            val open = 1f - 0.8f * Occlusion.at(V3(x, y + 0.1f, z), V3(0f, 1f, 0f), solids, false)
             // Light it as if it faced the sky and a little towards the viewer.
             val nx = -az * 0.3f
             val nz = 0.45f
             val ny = 1f
             val lx = -az * lean
             val lz = ax * lean
-            val base0 = b.vertex(x - ax * w, y, z - az * w, nx, ny, nz, r * 0.5f, g * 0.5f, bl * 0.5f, 0f)
-            val base1 = b.vertex(x + ax * w, y, z + az * w, nx, ny, nz, r * 0.5f, g * 0.5f, bl * 0.5f, 0f)
-            val m0 = b.vertex(x - ax * w * 0.7f + lx * 0.35f, y + h * 0.5f, z - az * w * 0.7f + lz * 0.35f, nx, ny, nz, r * 0.8f, g * 0.8f, bl * 0.8f, 0.5f)
-            val m1 = b.vertex(x + ax * w * 0.7f + lx * 0.35f, y + h * 0.5f, z + az * w * 0.7f + lz * 0.35f, nx, ny, nz, r * 0.8f, g * 0.8f, bl * 0.8f, 0.5f)
-            val tip = b.vertex(x + lx, y + h, z + lz, nx, ny, nz, r * 1.05f, g * 1.05f, bl, 1f)
+            val base0 = b.vertex(x - ax * w, y, z - az * w, nx, ny, nz, r * 0.5f * open, g * 0.5f * open, bl * 0.5f * open, 0f)
+            val base1 = b.vertex(x + ax * w, y, z + az * w, nx, ny, nz, r * 0.5f * open, g * 0.5f * open, bl * 0.5f * open, 0f)
+            val m0 = b.vertex(x - ax * w * 0.7f + lx * 0.35f, y + h * 0.5f, z - az * w * 0.7f + lz * 0.35f, nx, ny, nz, r * 0.8f * open, g * 0.8f * open, bl * 0.8f * open, 0.5f)
+            val m1 = b.vertex(x + ax * w * 0.7f + lx * 0.35f, y + h * 0.5f, z + az * w * 0.7f + lz * 0.35f, nx, ny, nz, r * 0.8f * open, g * 0.8f * open, bl * 0.8f * open, 0.5f)
+            val tip = b.vertex(x + lx, y + h, z + lz, nx, ny, nz, r * 1.05f * open, g * 1.05f * open, bl * open, 1f)
             b.quad(base0, base1, m1, m0)
             b.tri(m0, m1, tip)
         }

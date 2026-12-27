@@ -5,7 +5,8 @@ package app.vaultchat.ui.game.arrow3d
  * picture of 2026-12-24) and, since 2026-12-24, of the 3D Jet Duel (each world's light and sky: [Look3d]), GLSL ES 3.00 (OpenGL ES 3.0).
  * Original shading written for these games: sunlight with soft shadows from a
  * shadow map, warm flickering torch light, a starry sky that the distance and a low mist fade into, and brick, soil and
- * grass detail made from noise (no image files).
+ * grass detail made from noise (no image files). Since 2026-12-27 (owner) with normal, roughness and occlusion maps
+ * ([Surfaces]), a high dynamic range sky that lights the world and is mirrored in it ([Sky3d]), and colour grading ([Grade]).
  *
  * Since 2026-12-25 (owner: "60 frame krna hai smooth") each scenery material is a program of its own ([fixedFragment]) and
  * what moves shares one ([FIGURE_FRAGMENT]); the noise comes from a small texture ([noiseTexture]) instead of sines.
@@ -36,6 +37,10 @@ object Shaders {
 
     /** The noise texture's side; it repeats after that many steps. */
     const val NOISE_SIZE = 256
+
+    /** The size of a tile of [Surfaces] in metres, by layer. */
+    val TILE_W = floatArrayOf(2.56f, 3f, 2.4f, 2.4f)
+    val TILE_H = floatArrayOf(2.04f, 3f, 2.4f, 1.2f)
 
     /** The noise as two bytes a pixel: the value there, and the one 37 to the right and 17 up (the next layer of noise3). */
     fun noiseTexture(): ByteArray {
@@ -79,22 +84,41 @@ vec3 skyColor(vec3 d) {
 }
 """
 
-    /** Filmic tone curve (an ACES fit) and the screen's gamma. */
+    /** Filmic tone curve (an ACES fit) the screen's gamma, and the world's colour grading ([Grade]). */
     private const val TONE = """
+// Contrast and saturation; what the darks and the lights are tinted with.
+uniform vec2 uGrade;
+uniform vec3 uGradeDark;
+uniform vec3 uGradeLight;
 vec3 tone(vec3 c) {
     c *= 1.1;
     vec3 t = clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
-    return pow(t, vec3(1.0 / 2.2));
+    t = pow(t, vec3(1.0 / 2.2));
+    float l = dot(t, vec3(0.2126, 0.7152, 0.0722));
+    t = clamp(mix(vec3(l), t, uGrade.y) * mix(uGradeDark, uGradeLight, l), 0.0, 1.0);
+    return mix(t, t * t * (3.0 - 2.0 * t), uGrade.x);
+}
+"""
+
+    /** The materials with a tile of [Surfaces]. */
+    private val MAPPED = setOf(BRICK, TERRAIN, ROCK, WOOD)
+
+    /** The sky's light on a surface facing n (see [Sky3d.light]). */
+    private const val SKY_LIGHT = """
+uniform highp vec3 uSh[9];
+vec3 skyLight(vec3 n) {
+    return max(uSh[0] + uSh[1] * n.y + uSh[2] * n.z + uSh[3] * n.x + uSh[4] * n.x * n.y + uSh[5] * n.y * n.z
+        + uSh[6] * (3.0 * n.z * n.z - 1.0) + uSh[7] * n.x * n.z + uSh[8] * (n.x * n.x - n.y * n.y), 0.0);
 }
 """
 
     /** What stands still, all in material [material]: every other material's code is left out. */
     fun fixedVertex(material: Int) = "#version 300 es\n#define MAT $material\n$LIT_VERTEX"
-    fun fixedFragment(material: Int) = "#version 300 es\n#define MAT $material\n$LIT_FRAGMENT"
+    fun fixedFragment(material: Int) = "#version 300 es\n#define MAT $material\n#define MAT_MAPPED ${if (material in MAPPED) 1 else 0}\n$LIT_FRAGMENT"
 
     /** What moves: many copies of a shape in one draw, each with its own place, colour and material (see [Batches]). */
     val FIGURE_VERTEX: String get() = "#version 300 es\n#define FIGURE\n#define MAT int(iLook.y + 0.5)\n$LIT_VERTEX"
-    val FIGURE_FRAGMENT: String get() = "#version 300 es\n#define FIGURE\n#define MAT int(vLook.z + 0.5)\n$LIT_FRAGMENT"
+    val FIGURE_FRAGMENT: String get() = "#version 300 es\n#define FIGURE\n#define MAT int(vLook.z + 0.5)\n#define MAT_MAPPED 0\n$LIT_FRAGMENT"
 
     private const val LIT_VERTEX = """
 precision highp float;
@@ -130,7 +154,7 @@ out float vAux;
 // What the air adds, and how much of the thing still shows through it.
 out vec4 vAir;
 out vec3 vTorch;
-""" + SKY + """
+""" + SKY + SKY_LIGHT + """
 void main() {
 #ifdef FIGURE
     vec4 p = vec4(aPos, 1.0);
@@ -172,9 +196,10 @@ void main() {
     float mist = clamp(exp(-max(w.y + 1.0, 0.0) * 0.12) * smoothstep(30.0, 160.0, dist) * 0.75, 0.0, 1.0);
     vAir = vec4(mix(skyColor(toPoint / max(dist, 0.001)) * fog, uMist, mist), (1.0 - fog) * (1.0 - mist));
 
-    // Torches on leaves and blades are the same all over each: worked out here.
+    // The sky's light and the torches on leaves and blades are the same all over each: worked out here.
     vTorch = vec3(0.0);
     if (MAT == 3 || MAT == 4) {
+        vTorch = skyLight(vNormal);
         for (int i = 0; i < 4; i++) {
             if (i >= uLightCount) break;
             vec3 toL = uLightPos[i].xyz - w;
@@ -221,9 +246,13 @@ uniform vec4 uLightPos[4];
 uniform vec3 uLightColor[4];
 uniform int uLightCount;
 uniform vec3 uSkyLight;
-uniform vec3 uGroundLight;
+// The sky as a cube of light, and its light on a surface facing any way (see Sky3d).
+uniform mediump samplerCube uEnv;
+// Where the figures stand: xyz and how dark it is under them.
+uniform vec4 uFeet[2];
+uniform mediump sampler2DArray uMaps;
 uniform vec3 uRim;
-""" + SKY + TONE + """
+""" + SKY + SKY_LIGHT + TONE + """
 float noise3(vec3 p) {
     vec3 i = floor(p);
     vec3 f = p - i;
@@ -231,7 +260,34 @@ float noise3(vec3 p) {
     vec2 ab = textureLod(uNoise, (i.xy + vec2(37.0, 17.0) * i.z + f.xy + 0.5) / 256.0, 0.0).rg;
     return mix(ab.x, ab.y, f.z);
 }
-float fbm2(vec2 p) { return noise2(p) * 0.55 + noise2(p * 2.07) * 0.3 + noise2(p * 4.2) * 0.15; }
+
+#ifndef FIGURE
+// The tile [layer] (each [size] metres) laid on the side the surface mostly faces: bends n, gives roughness and openness.
+vec2 surface(inout vec3 n, float layer, vec2 size, float strength) {
+    vec3 an = abs(n);
+    vec2 uv;
+    vec3 t;
+    vec3 b;
+    if (an.y > 0.7) { uv = vWorld.xz; t = vec3(1.0, 0.0, 0.0); b = vec3(0.0, 0.0, 1.0); }
+    else if (an.x > an.z) { uv = vWorld.zy; t = vec3(0.0, 0.0, 1.0); b = vec3(0.0, 1.0, 0.0); }
+    else { uv = vWorld.xy; t = vec3(1.0, 0.0, 0.0); b = vec3(0.0, 1.0, 0.0); }
+    vec4 m = texture(uMaps, vec3(uv / size, layer));
+    vec2 lean = (m.xy * 255.0 - 128.0) / 127.0 * strength;
+    n = normalize(n + t * lean.x + b * lean.y);
+    return m.zw;
+}
+
+// The figures keep some of the sky from what they stand on.
+float underFeet() {
+    float k = 1.0;
+    if (vNormal.y < 0.5) return k;
+    for (int i = 0; i < 2; i++) {
+        vec3 d = vWorld - uFeet[i].xyz;
+        k *= 1.0 - uFeet[i].w * exp(-dot(d.xz, d.xz) * 5.0) * clamp(1.0 - abs(d.y) * 1.2, 0.0, 1.0);
+    }
+    return k;
+}
+#endif
 
 float shadowAt(float ndl) {
     vec3 p = vLight;
@@ -252,27 +308,6 @@ float shadowAt(float ndl) {
     return min(s, m) * 0.25;
 }
 
-// Stone blocks in rows on the walls, flagstones on top: 1 on a stone, 0 in the mortar; id names the stone.
-float bricks(vec3 n, out vec2 id, out vec2 edge) {
-    vec3 an = abs(n);
-    vec2 uv;
-    vec2 size;
-    if (an.y > 0.7) {
-        uv = vWorld.xz;
-        size = vec2(0.62, 0.5);
-    } else {
-        uv = vec2(an.x > an.z ? vWorld.z : vWorld.x, vWorld.y);
-        size = vec2(0.64, 0.34);
-    }
-    float row = floor(uv.y / size.y);
-    float col = uv.x / size.x + row * 0.5 + hash2(vec2(row, 7.0)) * 0.3;
-    id = vec2(floor(col), row);
-    vec2 f = vec2(fract(col), fract(uv.y / size.y));
-    edge = min(f, 1.0 - f) * size;
-    float d = min(edge.x, edge.y);
-    return smoothstep(0.008, 0.026, d + (noise2(uv * 11.0) - 0.5) * 0.012);
-}
-
 void main() {
     vec3 n = normalize(vNormal);
     if (!gl_FrontFacing && MAT != 3 && MAT != 4) n = -n;
@@ -291,24 +326,19 @@ void main() {
     if (MAT == 10) metal = 1.0;
 #else
     if (MAT == 1) {
-        // Old castle stone: blocks of slightly different greys, dark mortar, chipped faces.
-        vec2 id;
-        vec2 edge;
-        float stone = bricks(n, id, edge);
-        float tint = 0.65 + 0.5 * hash2(id + 3.1);
-        float grain = noise3(vWorld * 9.0);
-        albedo *= tint * (0.88 + 0.2 * grain) * mix(0.2, 1.0, stone);
-        // Rounded block edges catch the light.
-        float bevel = 1.0 - smoothstep(0.0, 0.06, min(edge.x, edge.y));
-        n = normalize(n + (vec3(noise3(vWorld * 5.0), grain, noise3(vWorld * 5.0 + 9.0)) - 0.5) * 0.35 * stone);
-        ao = mix(0.55, 1.0, stone) * (1.0 - bevel * 0.2);
-        rough = 0.9;
+        // Old castle stone: the smoother blocks are lighter, the joints dark.
+        vec2 m = surface(n, 0.0, vec2(2.56, 2.04), 1.0);
+        float stain = noise2(vWorld.xy * 0.8 + vWorld.z);
+        albedo *= mix(1.3, 0.72, smoothstep(0.5, 0.9, m.x)) * (0.84 + 0.3 * stain) * mix(0.3, 1.0, smoothstep(0.1, 0.55, m.y));
+        rough = m.x;
+        ao = m.y * (1.0 - vAux) * underFeet();
     } else if (MAT == 2) {
-        // Bare, stony soil with dark grass in patches (the big patches are in the mesh's colours).
-        float q = fbm2(vWorld.xz * 0.9 + 7.0);
-        float speck = noise2(vWorld.xz * 9.0);
-        albedo *= (0.75 + 0.45 * q) * (0.85 + 0.3 * speck);
-        rough = 0.95;
+        // Stony soil under short grass (the big patches are in the mesh's colours).
+        vec2 m = surface(n, 1.0, vec2(3.0), 0.9);
+        float q = noise2(vWorld.xz * 0.9 + 7.0);
+        albedo *= (0.74 + 0.36 * q) * (0.72 + 0.42 * m.y);
+        rough = m.x;
+        ao = m.y * (1.0 - vAux) * underFeet();
     } else if (MAT == 3) {
         ao = mix(0.3, 1.0, vAux);
         translucent = 0.3 * vAux;
@@ -323,23 +353,20 @@ void main() {
         metal = 1.0;
     } else if (MAT == 11) {
         // Planks, with the grain along them.
-        vec3 an = abs(n);
-        vec2 uv = an.x > 0.6 ? vWorld.zy : (an.y > 0.6 ? vWorld.xz : vWorld.xy);
-        float plank = uv.y / 0.3;
-        float id = floor(plank);
-        float gap = min(fract(plank), 1.0 - fract(plank)) * 0.3;
-        float grain = noise2(vec2(uv.x * 1.6 + id * 7.3, uv.y * 26.0));
-        albedo *= (0.72 + 0.35 * hash2(vec2(id, 3.0))) * (0.8 + 0.35 * grain) * mix(0.3, 1.0, smoothstep(0.004, 0.02, gap));
-        rough = 0.75;
+        vec2 m = surface(n, 3.0, vec2(2.4, 1.2), 1.0);
+        albedo *= (0.62 + 0.62 * m.x) * mix(0.35, 1.08, m.y);
+        rough = m.x;
+        ao = m.y * (1.0 - vAux) * underFeet();
     } else if (MAT == 12) {
+        vec3 flatN = n;
+        vec2 m = surface(n, 2.0, vec2(2.4), 0.8);
         float big = noise3(vWorld * vec3(0.7, 1.1, 0.7));
-        float fine = noise3(vWorld * 5.0);
-        float layer = noise2(vec2(vWorld.y * 5.0 + big * 2.5, 3.0));
-        albedo *= (0.6 + 0.5 * big) * (0.78 + 0.34 * layer) * (0.85 + 0.25 * fine);
-        n = normalize(n + (vec3(noise3(vWorld * 3.0), noise3(vWorld * 3.0 + 5.0), noise3(vWorld * 3.0 + 9.0)) - 0.5) * 0.55 * (1.0 - smoothstep(0.7, 0.95, n.y)));
-        float moss = smoothstep(0.55, 0.85, n.y + (fine - 0.5) * 0.4);
+        albedo *= (0.62 + 0.5 * big) * (0.45 + 0.68 * m.y);
+        rough = m.x;
+        float moss = smoothstep(0.55, 0.85, flatN.y + (m.y - 0.6) * 0.5);
         albedo = mix(albedo, vec3(0.075, 0.17, 0.035) * (0.6 + 0.8 * noise2(vWorld.xz * 6.0)), moss);
-        rough = 0.92;
+        rough = mix(rough, 0.95, moss);
+        ao = m.y * (1.0 - vAux) * underFeet();
     } else if (MAT == 13) {
         // Still water: the sky in it, broken by small waves, brighter the flatter one looks at it.
         float wx = noise2(vWorld.xz * vec2(0.35, 1.1) + vec2(uTime * 0.25, uTime * 0.12)) - 0.5;
@@ -348,7 +375,7 @@ void main() {
         vec3 r = reflect(-v, n);
         r.y = abs(r.y);
         float f = 0.12 + 0.88 * pow(1.0 - max(dot(n, v), 0.0), 3.0);
-        vec3 w = mix(albedo, skyColor(normalize(r)), f);
+        vec3 w = mix(albedo, textureLod(uEnv, r, 1.0).rgb, f);
         w += uGlow * 1.6 * pow(max(dot(r, uGlowDir.xyz), 0.0), 220.0);
         vec3 far = vWorld - uCamPos;
         w = mix(w, skyColor(normalize(far)), 1.0 - exp(-length(far) * uFog));
@@ -363,23 +390,26 @@ void main() {
     float diffuseTerm = max(ndl, 0.0);
     if (MAT == 8) diffuseTerm = max((ndl + 0.35) / 1.35, 0.0);
     vec3 diffuseColor = albedo * (1.0 - metal * 0.85);
-    vec3 color = diffuseColor * uSunColor * sh * diffuseTerm;
+    // Deep joints and tight corners get a little less of the sun too.
+    vec3 color = diffuseColor * uSunColor * sh * diffuseTerm * (MAT_MAPPED == 1 ? 0.55 + 0.45 * ao : 1.0);
     color += albedo * uSunColor * sh * translucent * max(-ndl, 0.0);
     // The sky's light from above, the ground's from below.
-    color += diffuseColor * mix(uGroundLight, uSkyLight, n.y * 0.5 + 0.5) * ao;
+    if (MAT != 3 && MAT != 4) color += diffuseColor * skyLight(n) * ao;
     vec3 h = normalize(uSunDir + v);
     float gloss = 1.0 - rough;
     vec3 specColor = mix(vec3(0.04), albedo, metal);
     float fres = pow(1.0 - max(dot(h, v), 0.0), 5.0);
     float shine = mix(8.0, 220.0, gloss * gloss);
-    // Rough scenery hardly shines: left out there.
-    bool dull = MAT == 1 || MAT == 2 || MAT == 5 || MAT == 12;
+    // The far mountains and the soil do not shine.
+    bool dull = MAT == 2 || MAT == 5;
     if (!dull) color += uSunColor * sh * pow(max(dot(n, h), 0.0001), shine) * gloss * max(ndl, 0.0) * (specColor + (1.0 - specColor) * fres) * 3.0;
 
-    // Metal mirrors the sky above and the ground below.
+    // Metal mirrors the sky above and the ground below, blurred by its roughness.
     if (metal > 0.0) {
         vec3 r = reflect(-v, n);
-        vec3 env = mix(uGroundLight * 1.5, skyColor(r) + uSkyLight, smoothstep(-0.35, 0.35, r.y));
+        vec3 env = textureLod(uEnv, r, rough * 5.0).rgb;
+        // Half its colour only: iron under a blue sky is still grey.
+        env = mix(env, vec3(dot(env, vec3(0.2126, 0.7152, 0.0722))), 0.6) + uSkyLight * smoothstep(-0.35, 0.35, r.y);
         color += env * specColor * (0.6 + 0.8 * gloss);
     }
 
@@ -465,6 +495,8 @@ uniform mat4 uInvViewProj;
 uniform vec3 uCamPos;
 uniform float uStars;
 uniform vec3 uCloud;
+uniform vec3 uCloudShade;
+uniform mediump sampler2D uClouds;
 """ + SKY + TONE + """
 // Stars: one in some cells of a grid over the sky, twinkling.
 float stars(vec3 d, float cells, float seed) {
@@ -488,11 +520,18 @@ void main() {
         if (uStars > 0.0) c += vec3(0.85, 0.9, 1.0) * (stars(d, 160.0, 0.0) * 1.2 + stars(d, 90.0, 31.0) * 2.0) * fade * uStars;
         // The low sun.
         if (uDisc > 0.0) c += uGlow * 9.0 * smoothstep(cos(uDisc), cos(uDisc * 0.86), dot(d, uGlowDir.xyz));
-        // Thin cloud drifting low.
-        vec2 p = d.xz / max(d.y, 0.02) * 0.6 + vec2(uTime * 0.003, 0.0);
-        float cl = noise2(p * 1.3) * 0.55 + noise2(p * 2.9) * 0.3 + noise2(p * 6.1) * 0.15;
-        cl = smoothstep(0.55, 0.85, cl) * smoothstep(0.02, 0.2, d.y) * (1.0 - smoothstep(0.35, 0.7, d.y));
-        c = mix(c, uCloud, cl * 0.6);
+        // Heaped clouds drifting by; fine noise frays their edges, which the picture is too coarse for.
+        vec2 at = vec2(atan(d.x, -d.z) * 0.63661977 + uTime * 0.0004, asin(d.y) / 0.7);
+        if (at.y < 1.0) {
+            vec2 cl = textureLod(uClouds, at, 0.0).rg;
+            if (cl.g > 0.0) {
+                float fray = noise2(at * vec2(420.0, 190.0)) - 0.5;
+                float a = clamp(cl.g + fray * 2.0 * cl.g * (1.0 - cl.g), 0.0, 1.0) * smoothstep(0.0, 0.05, d.y);
+                // Far clouds fade into the haze.
+                vec3 body = mix(uCloudShade, uCloud, clamp(cl.r + fray * 0.1, 0.0, 1.0));
+                c = mix(c, body, a * (0.35 + 0.65 * smoothstep(0.02, 0.2, d.y)));
+            }
+        }
     }
     frag = vec4(tone(c), 1.0);
 }

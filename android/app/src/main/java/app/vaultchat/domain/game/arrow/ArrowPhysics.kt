@@ -75,7 +75,7 @@ data class Rock(val left: Double, val right: Double, val top: Double) {
     fun contains(p: Vec): Boolean = p.x in left..right && p.y <= top
 }
 
-/** The field of one game: where the two archers start (on their pillars), the rocks and the wind. */
+/** The field of one game: where the two archers start (on their pillars), the rocks (those two pillars; open ground between them) and the wind. */
 data class Field(val leftFeet: Vec, val rightFeet: Vec, val rocks: List<Rock>, val wind: Double) {
     /** Where the archer on [side] starts: the middle of its pillar's top. */
     fun feet(side: Side): Vec = if (side == Side.LEFT) leftFeet else rightFeet
@@ -134,13 +134,14 @@ data class Field(val leftFeet: Vec, val rightFeet: Vec, val rocks: List<Rock>, v
             val rightX = WIDTH - 5.0 - r.steps(6) * 0.5
             val leftH = r.steps(12) * 0.5
             val rightH = r.steps(12) * 0.5
-            val middleH = 1.0 + r.steps(10) * 0.5
+            // Until 2026-12-27 a third pillar stood in the middle (owner: "bich mein se wall hta do, open ground"). Its number is
+            // still drawn, so that a seed keeps its wind on a phone that has not been updated yet.
+            r.steps(10)
             // Wind from −3.5 to +3.5 m/s², in half steps; positive blows to the right.
             val wind = (r.steps(15) - 7) * 0.5
             val rocks = listOf(
                 Rock(leftX - PILLAR_HALF_W, leftX + PILLAR_HALF_W, leftH),
                 Rock(rightX - PILLAR_HALF_W, rightX + PILLAR_HALF_W, rightH),
-                Rock(WIDTH / 2 - 1.0, WIDTH / 2 + 1.0, middleH),
             )
             return Field(Vec(leftX, leftH), Vec(rightX, rightH), rocks, wind)
         }

@@ -106,6 +106,19 @@ class Ready(val scene: World3d<*>) {
 
     /** The scenery's meshes, cut up, by id. */
     val splits: Map<Int, SplitMesh> = scene.scenery.associate { it.mesh to SplitMesh.of(scene.meshes[it.mesh]) }
+
+    /** The sky as light, and the pictures both games share. */
+    val sky = Sky3d(scene.look)
+    val clouds: ByteArray = Clouds.picture
+    val surfaces: ByteArray = Surfaces.maps
+
+    companion object {
+        /** Makes the pictures both games share; as soon as a game's screen opens, so that they do not hold up the game. */
+        fun warm() {
+            Clouds.picture
+            Surfaces.maps
+        }
+    }
 }
 
 /** The longest side of the box round this mesh. */

@@ -997,6 +997,22 @@ The audit report is not in the repository (it lists open weaknesses, and the rep
 - **Measured (desktop preview, per frame):** Arrow Duel 707 draws and about 400,000 triangles, now 47 and about 164,000; Jet Duel 286 and 320,000, now 30 and 112,000.
 - **Checked:** `Smooth3dTest` (8), `Arrow3dTest` (8) and `Jet3dTest` (4) pass locally; before and after pictures compared in headless Edge.
 - **Not checked:** the frame rate on a phone. `adb logcat -s DuelRenderer` prints it every 5 seconds during a game.
+- Status: merged (PR 79, all checks passed) and published as update 1050; no redeploy. The frame rate on a phone is still not measured.
+
+## Open ground and better graphics in the games (owner 2026-12-27)
+
+- **Asked:** "arrow wale game mein bich mein se player k wall hta do, open ground rhega kuch nhi hoga", and "normal maps, HDRI sky, procedural noise,
+  roughness map, ambient occlusion and color grading in game". Taken as: the middle tower goes, the archers keep their own.
+- **Rules:** `Field.fromSeed` has two rocks instead of three. The third one's random number is still drawn, so a seed keeps its wind. Phones on
+  different versions disagree about an arrow over the middle: both need the update. The server knows nothing of the towers.
+- **Graphics, both 3D games (`ui/game/arrow3d/`):** `Surfaces` (tiles for stone, soil, rock and planks made from noise: normal, roughness, occlusion),
+  `Occlusion` (how hidden each vertex of the scenery is, worked out once), darkness under the figures, `Sky3d` (the sky with its clouds as a cube of
+  high dynamic range light, mirrored by metal and water, and its light as spherical harmonics), `Clouds`, and `Grade` in each `Look3d`. The sky is worked
+  out in code, not a photo. The figures get the sky's light and the grading, not normal maps.
+- **Cost:** the pictures are made off the drawing thread as soon as a game's screen opens (`Ready.warm`; about 0.6 s on the PC). Drawing a frame in the
+  desktop preview takes about as long as before (medians of 3 runs: Arrow Duel 7.3 before, 7.0 ms now; Jet Duel 7.0 and 6.8 ms).
+- **Checked:** `Arrow3dTest` (9), `Jet3dTest` (4), `Smooth3dTest` (8) and the new `Surface3dTest` (6) pass locally; before and after pictures compared.
+- **Not checked:** the Android build and `ArrowDuelTest` (CI), and the look and frame rate on a phone.
 - Status: App only: **needs a new APK**, no redeploy.
 
 ## Next task
