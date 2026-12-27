@@ -139,7 +139,7 @@ fun GameScreen(viewModel: GameViewModel, peerName: String, acceptOnOpen: Boolean
     val controller = viewModel.controller
     // Without what changes every frame: the cards, buttons and texts are then not made again 60 times a second.
     val steady = remember(controller) { controller.state.map { it.steady() }.distinctUntilChanged() }
-    val state by steady.collectAsStateWithLifecycle(controller.state.value.steady())
+    val state by steady.collectAsStateWithLifecycle(remember(controller) { controller.steadyNow() })
     val context = LocalContext.current
     LandscapeGameWindow(context)
 
@@ -353,6 +353,9 @@ private fun ArenaField(controller: DuelController, state: DuelState, peerName: S
         }
     }
 }
+
+/** [steady] of the state right now, to begin with. */
+private fun DuelController.steadyNow(): DuelState = state.value.steady()
 
 /**
  * The state without what moves every frame (the arena reads that by itself as it draws), the fuel in steps too small to
