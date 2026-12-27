@@ -92,6 +92,7 @@ import app.vaultchat.domain.game.arrow.DuelState
 import app.vaultchat.domain.game.arrow.HitPart
 import app.vaultchat.domain.game.arrow.ArrowGameRepository
 import app.vaultchat.domain.game.arrow.HitMark
+import app.vaultchat.domain.game.arrow.Mover
 import app.vaultchat.domain.game.arrow.Side
 import app.vaultchat.domain.game.arrow.Vec
 import app.vaultchat.domain.realtime.RealtimeSignals
@@ -99,6 +100,7 @@ import app.vaultchat.domain.treat.TreatKind
 import app.vaultchat.ui.game.arrow3d.ArcherLook
 import app.vaultchat.ui.game.arrow3d.DuelGlState
 import app.vaultchat.ui.game.arrow3d.DuelGlView
+import app.vaultchat.ui.game.arrow3d.MIN_FRAME_NS
 import app.vaultchat.ui.game.arrow3d.Scene3d
 import app.vaultchat.ui.game.arrow3d.Snapshot3d
 import app.vaultchat.ui.game.arrow3d.Zoom
@@ -109,6 +111,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.ceil
@@ -138,7 +142,9 @@ class ArrowGameViewModel(repo: ArrowGameRepository, signals: RealtimeSignals?, l
 @Composable
 fun ArrowGameScreen(viewModel: ArrowGameViewModel, peerName: String, acceptOnOpen: Boolean, onClose: () -> Unit, onBuckets: () -> Unit = {}) {
     val controller = viewModel.controller
-    val state by controller.state.collectAsStateWithLifecycle()
+    // Without what changes every frame: the cards, buttons and texts are then not made again 60 times a second.
+    val steady = remember(controller) { controller.state.map { it.steady() }.distinctUntilChanged() }
+    val state by steady.collectAsStateWithLifecycle(remember(controller) { controller.steadyNow() })
     val context = LocalContext.current
     LandscapeGameWindow(context)
 
@@ -205,6 +211,15 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+/** [steady] of the state right now, to begin with. */
+private fun DuelController.steadyNow(): DuelState = state.value.steady()
+
+/**
+ * The state without what moves every frame (the field reads that by itself as it draws): the rest of the screen is made
+ * again only when something on it changes (owner 2026-12-25, "60 frame krna hai smooth").
+ */
+private fun DuelState.steady() = copy(me = Mover(Vec(0.0, 0.0)), peerFeet = Vec(0.0, 0.0), peerFlying = false, arrows = emptyList())
+
 /** The field, the archers and the arrows, redrawn every frame; dragging aims and shoots. */
 @Composable
 private fun DuelField(controller: DuelController, state: DuelState) {
@@ -244,7 +259,7 @@ private fun DuelField(controller: DuelController, state: DuelState) {
     }
     LaunchedEffect(gl, field, use3d) {
         if (!use3d || (gl.scene as? Scene3d)?.field == field) return@LaunchedEffect
-        gl.scene = withContext(Dispatchers.Default) { Scene3d(field) }
+        withContext(Dispatchers.Default) { gl.load(Scene3d(field)) }
         sceneReady = true
     }
     val three = use3d && sceneReady
@@ -253,6 +268,7 @@ private fun DuelField(controller: DuelController, state: DuelState) {
         var last = 0L
         while (true) {
             withFrameNanos { now ->
+                if (last != 0L && now - last < MIN_FRAME_NS) return@withFrameNanos
                 val dt = if (last == 0L) 1.0 / 60 else ((now - last) / 1e9).coerceIn(0.0, 0.05)
                 last = now
                 controller.tick()
@@ -273,7 +289,7 @@ private fun DuelField(controller: DuelController, state: DuelState) {
         lastHp = state.myHp
     }
     val mySide = state.mySide
-    fun feetOf(side: Side): Vec = if (side == mySide) state.me.feet else state.peerFeet
+    fun feetOf(side: Side): Vec = controller.state.value.let { if (side == mySide) it.me.feet else it.peerFeet }
     LaunchedEffect(gameId, state.myLives, state.peerLives) {
         for ((side, lives) in listOf(mySide to state.myLives, mySide.other to state.peerLives)) {
             val before = livesSeen[side]
@@ -384,6 +400,8 @@ private fun DuelField(controller: DuelController, state: DuelState) {
         ) {
             // Reading the frame time redraws this every frame.
             if (frameNanos == -1L) return@Canvas
+            @Suppress("NAME_SHADOWING")
+            val state = controller.state.value
             val now = controller.nowMs()
             val timeS = now / 1000.0
             // Only the drawing jolts, not what the fingers do.
@@ -431,7 +449,7 @@ private fun DuelField(controller: DuelController, state: DuelState) {
                 }
             }
             if (three) {
-                gl.snapshot.set(Snapshot3d(now, mySide == Side.RIGHT, looks, state.arrows, state.hits, shown))
+                gl.show(Snapshot3d(now, mySide == Side.RIGHT, looks, state.arrows, state.hits, shown))
             } else {
                 drawArrows(view, state.arrows, now)
             }

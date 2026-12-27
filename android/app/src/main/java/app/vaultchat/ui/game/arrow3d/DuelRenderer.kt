@@ -16,6 +16,16 @@ import javax.microedition.khronos.opengles.GL10
  */
 class DuelGlState<S : Any> {
     @Volatile var scene: World3d<S>? = null
+        private set
+    @Volatile internal var ready: Ready? = null
+        private set
+
+    /** Hands over the world of this game; not on the main thread, it takes a moment. */
+    fun load(world: World3d<S>) {
+        ready = Ready(world)
+        scene = world
+    }
+
     val snapshot = AtomicReference<S?>(null)
 
     /** Set when this phone cannot draw the 3D view (no OpenGL ES 3, a program that will not build): the 2D one is used. */
@@ -27,53 +37,97 @@ class DuelGlState<S : Any> {
     /** The view's size in pixels (the camera's), which may be larger than what is drawn (see [DuelGlView]). */
     @Volatile var viewWidth: Int = 0
     @Volatile var viewHeight: Int = 0
+
+    /** Set by the view: draws one frame. */
+    @Volatile internal var draw: (() -> Unit)? = null
+
+    /**
+     * Shows [snapshot]: one picture for each one handed over (2026-12-25). Drawing on its own clock, as before, showed some
+     * twice and skipped others, which looks like stutter even at a high frame rate.
+     */
+    fun show(snapshot: S) {
+        this.snapshot.set(snapshot)
+        draw?.invoke()
+    }
 }
 
 /**
  * Draws a 3D game (Arrow Duel, owner 2026-12-10; Jet Duel, 2026-12-24) with OpenGL ES 3.0: a shadow map from its [Look3d]'s sun, the lit scene, the
  * sky, see-through things (ice) and soft points (flames, sparks, mist), in that order. The same passes as the desktop
  * preview the look was checked with.
+ *
+ * Light on the GPU since 2026-12-25 (owner: "60 frame krna hai smooth"): only the scenery on the screen is drawn ([SplitMesh]),
+ * its shadows are kept while the sun's picture stays the same, everything that moves goes in a few draws ([Batches]), and
+ * the picture gets fewer pixels when the phone still cannot keep up ([quality]; [onQuality] is told, on the drawing thread).
  */
-class DuelRenderer<S : Any>(private val state: DuelGlState<S>) : GLSurfaceView.Renderer {
+class DuelRenderer<S : Any>(
+    private val state: DuelGlState<S>,
+    private val quality: Quality = Quality(),
+    private val onQuality: (Int) -> Unit = {},
+) : GLSurfaceView.Renderer {
     private class Program(val id: Int, private val names: Map<String, Int>) {
         operator fun get(name: String): Int = names[name] ?: -1
     }
 
-    private class GpuMesh(val vao: Int, val count: Int, val buffers: IntArray)
+    private class GpuMesh(val vao: Int, val count: Int, val buffers: IntArray, val split: SplitMesh?)
 
-    private var lit: Program? = null
-    private var shadowProg: Program? = null
+    /** One part of the scenery with the program of its material. */
+    private class Still(val draw: Draw, val program: Program)
+
+    private var figures: Program? = null
+    private val stills = HashMap<Int, Program>()
+    private var shadowStill: Program? = null
+    private var shadowMoving: Program? = null
     private var sky: Program? = null
     private var points: Program? = null
     private var meshes: List<GpuMesh> = emptyList()
     private var meshesFor: World3d<S>? = null
-    private var shadowFbo = 0
-    private var shadowTex = 0
+    private var scenery: List<Still> = emptyList()
+    private var batches: Batches? = null
+    private var copiesVbo = 0
+    private var copiesBuf: FloatBuffer = floats(1024 * Batches.FLOATS)
+    private val stillShadow = IntArray(2)
+    private val movingShadow = IntArray(2)
+
+    /** The sun's picture [stillShadow] was drawn with; null: not drawn yet. */
+    private var stillShadowFor: FloatArray? = null
+    private var noiseTex = 0
+    private var fence = 0L
+    private var seconds = 0
     private var emptyVao = 0
     private var pointVao = 0
     private var pointVbo = 0
-    private var pointBuf: FloatBuffer = ByteBuffer.allocateDirect(8 * 4 * 1024).order(ByteOrder.nativeOrder()).asFloatBuffer()
+    private var pointBuf: FloatBuffer = floats(8 * 1024)
     private var width = 1
     private var height = 1
-    private val normal = FloatArray(9)
+
+    private fun floats(n: Int): FloatBuffer = ByteBuffer.allocateDirect(n * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         // A new context: everything on the GPU is gone.
         meshes = emptyList()
         meshesFor = null
         try {
-            lit = program(Shaders.LIT_VERTEX, Shaders.LIT_FRAGMENT)
-            shadowProg = program(Shaders.SHADOW_VERTEX, Shaders.SHADOW_FRAGMENT)
+            stills.clear()
+            scenery = emptyList()
+            stillShadowFor = null
+            fence = 0L
+            figures = program(Shaders.FIGURE_VERTEX, Shaders.FIGURE_FRAGMENT)
+            shadowStill = program(Shaders.SHADOW_VERTEX, Shaders.SHADOW_FRAGMENT)
+            shadowMoving = program(Shaders.SHADOW_MOVING_VERTEX, Shaders.SHADOW_FRAGMENT)
             sky = program(Shaders.SKY_VERTEX, Shaders.SKY_FRAGMENT)
             points = program(Shaders.POINT_VERTEX, Shaders.POINT_FRAGMENT)
-            makeShadowMap()
+            shadowMap(stillShadow, SHADOW_SIZE, GLES30.GL_DEPTH_COMPONENT24)
+            shadowMap(movingShadow, MOVING_SHADOW_SIZE, GLES30.GL_DEPTH_COMPONENT24)
+            makeNoise()
             val ids = IntArray(2)
             GLES30.glGenVertexArrays(2, ids, 0)
             emptyVao = ids[0]
             pointVao = ids[1]
-            val b = IntArray(1)
-            GLES30.glGenBuffers(1, b, 0)
+            val b = IntArray(2)
+            GLES30.glGenBuffers(2, b, 0)
             pointVbo = b[0]
+            copiesVbo = b[1]
             GLES30.glBindVertexArray(pointVao)
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, pointVbo)
             GLES30.glEnableVertexAttribArray(0)
@@ -94,71 +148,93 @@ class DuelRenderer<S : Any>(private val state: DuelGlState<S>) : GLSurfaceView.R
     }
 
     override fun onDrawFrame(gl: GL10?) {
-        GLES30.glClearColor(0.02f, 0.025f, 0.04f, 1f)
-        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
-        if (state.failed) return
-        val scene = state.scene ?: return
-        val snap = state.snapshot.get() ?: return
-        val lit = lit ?: return
+        val scene = state.scene
+        val snap = state.snapshot.get()
+        if (state.failed || scene == null || snap == null) {
+            GLES30.glClearColor(0.02f, 0.025f, 0.04f, 1f)
+            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
+            return
+        }
         try {
             if (meshesFor !== scene) upload(scene)
+            count()
             val vw = state.viewWidth.takeIf { it > 0 } ?: width
             val vh = state.viewHeight.takeIf { it > 0 } ?: height
-            draw(scene.draw(snap, vw.toFloat(), vh.toFloat()), scene.look, lit, height.toFloat() / vh)
+            draw(scene.draw(snap, vw.toFloat(), vh.toFloat()), scene.look, height.toFloat() / vh)
+            if (fence == 0L) fence = GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
         } catch (e: RuntimeException) {
             fail(e)
         }
     }
 
-    private fun draw(frame: Frame3d, look: Look3d, lit: Program, pixelScale: Float) {
-        // 1. Shadows: depth as the sun sees it.
-        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, shadowFbo)
-        GLES30.glViewport(0, 0, SHADOW_SIZE, SHADOW_SIZE)
+    /** Counts this frame for [quality]: was the GPU still busy with the last one? */
+    private fun count() {
+        var late = false
+        if (fence != 0L) {
+            late = GLES30.glClientWaitSync(fence, 0, 0L) == GLES30.GL_TIMEOUT_EXPIRED
+            GLES30.glDeleteSync(fence)
+            fence = 0L
+        }
+        val before = quality.level
+        if (!quality.frame(System.nanoTime(), late)) return
+        if (quality.level != before) onQuality(quality.level)
+        if (++seconds % 5 == 0 || quality.level != before) Log.i(TAG, "${quality.fps} fps at ${width}x$height, level ${quality.level}")
+    }
+
+    private fun draw(frame: Frame3d, look: Look3d, pixelScale: Float) {
+        val moving = batches ?: return
+        moving.build(frame)
+        if (copiesBuf.capacity() < moving.copies * Batches.FLOATS) copiesBuf = floats(moving.copies * Batches.FLOATS * 2)
+        copiesBuf.clear()
+        copiesBuf.put(moving.data, 0, moving.copies * Batches.FLOATS)
+        copiesBuf.flip()
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, copiesVbo)
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, moving.copies * Batches.FLOATS * 4, copiesBuf, GLES30.GL_STREAM_DRAW)
+
+        // 1. Shadows: depth as the sun sees it. What stands still is drawn again only when the sun's picture moved.
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glDepthFunc(GLES30.GL_LESS)
         GLES30.glDepthMask(true)
         GLES30.glDisable(GLES30.GL_BLEND)
-        GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT)
         GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL)
         GLES30.glPolygonOffset(2f, 4f)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
         GLES30.glFrontFace(GLES30.GL_CCW)
-        val sp = shadowProg!!
-        GLES30.glUseProgram(sp.id)
-        GLES30.glUniformMatrix4fv(sp["uLightVP"], 1, false, frame.lightViewProj, 0)
-        for (d in frame.draws) {
-            if (!d.shadow || d.alpha < 1f) continue
-            GLES30.glUniformMatrix4fv(sp["uModel"], 1, false, d.model, 0)
-            drawMesh(d.mesh)
+        if (stillShadowFor?.contentEquals(frame.lightViewProj) != true) {
+            shadowPass(stillShadow, SHADOW_SIZE, shadowStill!!, frame)
+            for (s in scenery) if (s.draw.shadow) drawVisible(s.draw.mesh, frame.lightViewProj)
+            stillShadowFor = frame.lightViewProj.copyOf()
         }
+        shadowPass(movingShadow, MOVING_SHADOW_SIZE, shadowMoving!!, frame)
+        for (b in moving.solid) if (b.shadow) drawCopies(b)
         GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
 
-        // 2. The scene.
+        // 2. The scene: what moves is nearest, then the scenery from the towers to the mountains, so little is painted twice.
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glViewport(0, 0, width, height)
+        GLES30.glClearColor(0.02f, 0.025f, 0.04f, 1f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
         val cam = frame.camera
         GLES30.glFrontFace(if (cam.mirror) GLES30.GL_CW else GLES30.GL_CCW)
-        GLES30.glUseProgram(lit.id)
-        GLES30.glUniformMatrix4fv(lit["uViewProj"], 1, false, cam.viewProj, 0)
-        GLES30.glUniformMatrix4fv(lit["uLightVP"], 1, false, frame.lightViewProj, 0)
-        air(lit, look)
-        GLES30.glUniform3fv(lit["uSunColor"], 1, look.sunColor, 0)
-        GLES30.glUniform3fv(lit["uSkyLight"], 1, look.skyLight, 0)
-        GLES30.glUniform3fv(lit["uGroundLight"], 1, look.groundLight, 0)
-        GLES30.glUniform3fv(lit["uRim"], 1, look.rim, 0)
-        GLES30.glUniform3fv(lit["uMist"], 1, look.mist, 0)
-        GLES30.glUniform3f(lit["uCamPos"], cam.eye.x, cam.eye.y, cam.eye.z)
-        GLES30.glUniform1f(lit["uFog"], look.fog)
-        GLES30.glUniform1f(lit["uTime"], frame.timeS)
-        GLES30.glUniform1f(lit["uShadowTexel"], 1f / SHADOW_SIZE)
-        GLES30.glUniform4fv(lit["uLightPos[0]"], Shaders.MAX_LIGHTS, frame.lightPos, 0)
-        GLES30.glUniform3fv(lit["uLightColor[0]"], Shaders.MAX_LIGHTS, frame.lightColor, 0)
-        GLES30.glUniform1i(lit["uLightCount"], frame.lightCount)
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shadowTex)
-        GLES30.glUniform1i(lit["uShadow"], 0)
-        for (d in frame.draws) if (d.alpha >= 1f) drawLit(lit, d)
+        texture(0, stillShadow[0])
+        texture(1, movingShadow[0])
+        texture(2, noiseTex)
+        val fig = figures!!
+        light(fig, frame, look)
+        for (b in moving.solid) {
+            cull(b.cull)
+            drawCopies(b)
+        }
+        var lit: Program? = null
+        for (s in scenery) {
+            val p = s.program
+            if (p !== lit) light(p, frame, look)
+            lit = p
+            cull(s.draw.cull)
+            GLES30.glUniform3fv(p["uBase"], 1, s.draw.color, 0)
+            GLES30.glUniform1f(p["uRough"], s.draw.rough)
+            drawVisible(s.draw.mesh, cam.viewProj)
+        }
 
         // 3. The sky, only where nothing else is.
         GLES30.glDisable(GLES30.GL_CULL_FACE)
@@ -169,6 +245,7 @@ class DuelRenderer<S : Any>(private val state: DuelGlState<S>) : GLSurfaceView.R
         GLES30.glUniformMatrix4fv(sk["uInvViewProj"], 1, false, cam.invViewProj, 0)
         GLES30.glUniform3f(sk["uCamPos"], cam.eye.x, cam.eye.y, cam.eye.z)
         air(sk, look)
+        GLES30.glUniform1i(sk["uNoise"], 2)
         GLES30.glUniform1f(sk["uStars"], look.stars)
         GLES30.glUniform3fv(sk["uCloud"], 1, look.cloud, 0)
         GLES30.glUniform1f(sk["uTime"], frame.timeS)
@@ -179,24 +256,24 @@ class DuelRenderer<S : Any>(private val state: DuelGlState<S>) : GLSurfaceView.R
         // 4. See-through things, the farthest first.
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
-        val clear = frame.draws.filter { it.alpha < 1f }
-        if (clear.isNotEmpty()) {
-            GLES30.glUseProgram(lit.id)
-            val ez = cam.eye.z
-            for (d in clear.sortedBy { ez - it.model[14] }.asReversed()) drawLit(lit, d)
+        if (moving.clear.isNotEmpty()) {
+            GLES30.glUseProgram(fig.id)
+            for (b in moving.clear) {
+                cull(b.cull)
+                drawCopies(b)
+            }
         }
 
         // 5. Soft points.
         val count = frame.particles.count
         if (count > 0) {
+            GLES30.glDisable(GLES30.GL_CULL_FACE)
             GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
             val pp = points!!
             GLES30.glUseProgram(pp.id)
             GLES30.glUniformMatrix4fv(pp["uViewProj"], 1, false, cam.viewProj, 0)
             GLES30.glUniform1f(pp["uPointScale"], cam.pointScale * pixelScale)
-            if (pointBuf.capacity() < count * 8) {
-                pointBuf = ByteBuffer.allocateDirect(count * 8 * 4 * 2).order(ByteOrder.nativeOrder()).asFloatBuffer()
-            }
+            if (pointBuf.capacity() < count * 8) pointBuf = floats(count * 8 * 2)
             pointBuf.clear()
             pointBuf.put(frame.particles.data, 0, count * 8)
             pointBuf.flip()
@@ -208,6 +285,48 @@ class DuelRenderer<S : Any>(private val state: DuelGlState<S>) : GLSurfaceView.R
         GLES30.glDepthMask(true)
         GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glBindVertexArray(0)
+        // The depths are not needed any more: phone GPUs then need not write them to memory.
+        GLES30.glInvalidateFramebuffer(GLES30.GL_FRAMEBUFFER, 1, DEPTH, 0)
+    }
+
+    private fun texture(unit: Int, id: Int) {
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + unit)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, id)
+    }
+
+    private fun cull(on: Boolean) = if (on) GLES30.glEnable(GLES30.GL_CULL_FACE) else GLES30.glDisable(GLES30.GL_CULL_FACE)
+
+    private fun shadowPass(map: IntArray, size: Int, p: Program, frame: Frame3d) {
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, map[1])
+        GLES30.glViewport(0, 0, size, size)
+        GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT)
+        GLES30.glUseProgram(p.id)
+        GLES30.glUniformMatrix4fv(p["uLightVP"], 1, false, frame.lightViewProj, 0)
+    }
+
+    /** Everything about this frame that a program for things (not the sky) needs. */
+    private fun light(p: Program, frame: Frame3d, look: Look3d) {
+        val cam = frame.camera
+        GLES30.glUseProgram(p.id)
+        GLES30.glUniformMatrix4fv(p["uViewProj"], 1, false, cam.viewProj, 0)
+        GLES30.glUniformMatrix4fv(p["uLightVP"], 1, false, frame.lightViewProj, 0)
+        air(p, look)
+        GLES30.glUniform3fv(p["uSunColor"], 1, look.sunColor, 0)
+        GLES30.glUniform3fv(p["uSkyLight"], 1, look.skyLight, 0)
+        GLES30.glUniform3fv(p["uGroundLight"], 1, look.groundLight, 0)
+        GLES30.glUniform3fv(p["uRim"], 1, look.rim, 0)
+        GLES30.glUniform3fv(p["uMist"], 1, look.mist, 0)
+        GLES30.glUniform3f(p["uCamPos"], cam.eye.x, cam.eye.y, cam.eye.z)
+        GLES30.glUniform1f(p["uFog"], look.fog)
+        GLES30.glUniform1f(p["uTime"], frame.timeS)
+        GLES30.glUniform1f(p["uShadowTexel"], 1f / SHADOW_SIZE)
+        GLES30.glUniform1f(p["uMovingTexel"], 1f / MOVING_SHADOW_SIZE)
+        GLES30.glUniform4fv(p["uLightPos[0]"], Shaders.MAX_LIGHTS, frame.lightPos, 0)
+        GLES30.glUniform3fv(p["uLightColor[0]"], Shaders.MAX_LIGHTS, frame.lightColor, 0)
+        GLES30.glUniform1i(p["uLightCount"], frame.lightCount)
+        GLES30.glUniform1i(p["uShadow"], 0)
+        GLES30.glUniform1i(p["uShadowMoving"], 1)
+        GLES30.glUniform1i(p["uNoise"], 2)
     }
 
     /** The sky's colours, which the sky and everything that fades into it share. */
@@ -222,22 +341,23 @@ class DuelRenderer<S : Any>(private val state: DuelGlState<S>) : GLSurfaceView.R
         GLES30.glUniform1f(p["uDisc"], look.disc)
     }
 
-    private fun drawLit(p: Program, d: Draw) {
-        if (d.cull) GLES30.glEnable(GLES30.GL_CULL_FACE) else GLES30.glDisable(GLES30.GL_CULL_FACE)
-        GLES30.glUniformMatrix4fv(p["uModel"], 1, false, d.model, 0)
-        Mat4.normalMatrix(d.model).copyInto(normal)
-        GLES30.glUniformMatrix3fv(p["uNormalMat"], 1, false, normal, 0)
-        GLES30.glUniform3fv(p["uBase"], 1, d.color, 0)
-        GLES30.glUniform1f(p["uRough"], d.rough)
-        GLES30.glUniform1f(p["uAlpha"], d.alpha)
-        GLES30.glUniform1i(p["uMaterial"], d.material)
-        drawMesh(d.mesh)
+    private fun drawVisible(id: Int, viewProj: FloatArray) {
+        val m = meshes.getOrNull(id) ?: return
+        val split = m.split ?: return
+        GLES30.glBindVertexArray(m.vao)
+        split.visible(viewProj) { first, count ->
+            GLES30.glDrawElements(GLES30.GL_TRIANGLES, count, GLES30.GL_UNSIGNED_INT, first * 4)
+        }
     }
 
-    private fun drawMesh(id: Int) {
-        val m = meshes.getOrNull(id) ?: return
+    private fun drawCopies(b: Batch) {
+        val m = meshes.getOrNull(b.mesh) ?: return
         GLES30.glBindVertexArray(m.vao)
-        GLES30.glDrawElements(GLES30.GL_TRIANGLES, m.count, GLES30.GL_UNSIGNED_INT, 0)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, copiesVbo)
+        val stride = Batches.FLOATS * 4
+        for (k in 0 until 4) GLES30.glVertexAttribPointer(4 + k, 4, GLES30.GL_FLOAT, false, stride, b.first * stride + k * 16)
+        GLES30.glVertexAttribPointer(8, 2, GLES30.GL_FLOAT, false, stride, b.first * stride + 64)
+        GLES30.glDrawElementsInstanced(GLES30.GL_TRIANGLES, m.count, GLES30.GL_UNSIGNED_INT, 0, b.count)
     }
 
     private fun upload(scene: World3d<S>) {
@@ -245,7 +365,16 @@ class DuelRenderer<S : Any>(private val state: DuelGlState<S>) : GLSurfaceView.R
             GLES30.glDeleteVertexArrays(1, intArrayOf(m.vao), 0)
             GLES30.glDeleteBuffers(2, m.buffers, 0)
         }
-        meshes = scene.meshes.map { mesh ->
+        // The scenery from near to far, each part with its material's program.
+        val fixed = scene.scenery.sortedBy { ORDER.indexOf(it.material).let { k -> if (k < 0) ORDER.size else k } }
+        scenery = fixed.map { d -> Still(d, stills.getOrPut(d.material) { program(Shaders.fixedVertex(d.material), Shaders.fixedFragment(d.material)) }) }
+        val ready = state.ready?.takeIf { it.scene === scene } ?: Ready(scene)
+        val moving = ready.batches
+        batches = moving
+        stillShadowFor = null
+        meshes = moving.all.mapIndexed { id, mesh ->
+            val split = ready.splits[id]
+            val indices = split?.indices ?: mesh.indices
             val vao = IntArray(1)
             GLES30.glGenVertexArrays(1, vao, 0)
             GLES30.glBindVertexArray(vao[0])
@@ -264,22 +393,45 @@ class DuelRenderer<S : Any>(private val state: DuelGlState<S>) : GLSurfaceView.R
             GLES30.glVertexAttribPointer(2, 3, GLES30.GL_FLOAT, false, stride, 24)
             GLES30.glEnableVertexAttribArray(3)
             GLES30.glVertexAttribPointer(3, 1, GLES30.GL_FLOAT, false, stride, 36)
-            val ib = ByteBuffer.allocateDirect(mesh.indices.size * 4).order(ByteOrder.nativeOrder())
-            ib.asIntBuffer().put(mesh.indices)
+            if (split == null) for (k in 4..8) {
+                GLES30.glEnableVertexAttribArray(k)
+                GLES30.glVertexAttribDivisor(k, 1)
+            }
+            val ib = ByteBuffer.allocateDirect(indices.size * 4).order(ByteOrder.nativeOrder())
+            ib.asIntBuffer().put(indices)
             GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, bufs[1])
-            GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, mesh.indices.size * 4, ib, GLES30.GL_STATIC_DRAW)
+            GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, indices.size * 4, ib, GLES30.GL_STATIC_DRAW)
             GLES30.glBindVertexArray(0)
-            GpuMesh(vao[0], mesh.indices.size, bufs)
+            GpuMesh(vao[0], indices.size, bufs, split)
         }
         meshesFor = scene
     }
 
-    private fun makeShadowMap() {
+    private fun makeNoise() {
         val t = IntArray(1)
         GLES30.glGenTextures(1, t, 0)
-        shadowTex = t[0]
+        noiseTex = t[0]
+        val n = Shaders.NOISE_SIZE
+        val bytes = Shaders.noiseTexture()
+        val buf = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder())
+        buf.put(bytes).flip()
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, noiseTex)
+        GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RG8, n, n, 0, GLES30.GL_RG, GLES30.GL_UNSIGNED_BYTE, buf)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_REPEAT)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_REPEAT)
+    }
+
+    /** Makes a depth picture of [size] pixels a side: [out] gets its texture and its framebuffer. */
+    private fun shadowMap(out: IntArray, size: Int, format: Int) {
+        val t = IntArray(1)
+        GLES30.glGenTextures(1, t, 0)
+        val shadowTex = t[0]
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shadowTex)
-        GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D, 1, GLES30.GL_DEPTH_COMPONENT24, SHADOW_SIZE, SHADOW_SIZE)
+        GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D, 1, format, size, size)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
@@ -288,7 +440,9 @@ class DuelRenderer<S : Any>(private val state: DuelGlState<S>) : GLSurfaceView.R
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_COMPARE_FUNC, GLES30.GL_LEQUAL)
         val f = IntArray(1)
         GLES30.glGenFramebuffers(1, f, 0)
-        shadowFbo = f[0]
+        val shadowFbo = f[0]
+        out[0] = shadowTex
+        out[1] = shadowFbo
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, shadowFbo)
         GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_DEPTH_ATTACHMENT, GLES30.GL_TEXTURE_2D, shadowTex, 0)
         GLES30.glDrawBuffers(1, intArrayOf(GLES30.GL_NONE), 0)
@@ -350,6 +504,16 @@ class DuelRenderer<S : Any>(private val state: DuelGlState<S>) : GLSurfaceView.R
 
     companion object {
         private const val TAG = "DuelRenderer"
-        const val SHADOW_SIZE = 2048
+        private const val SHADOW_SIZE = 2048
+
+        /** The shadows of what moves are drawn every frame, so they are coarser. */
+        private const val MOVING_SHADOW_SIZE = 1024
+        private val DEPTH = intArrayOf(GLES30.GL_DEPTH)
+
+        /** The scenery's materials from what is mostly near to what is mostly far. */
+        private val ORDER = intArrayOf(
+            Shaders.BRICK, Shaders.WOOD, Shaders.METAL, Shaders.GLOW, Shaders.ROCK, Shaders.FOLIAGE, Shaders.GRASS,
+            Shaders.TERRAIN, Shaders.PLAIN, Shaders.WATER, Shaders.FAR,
+        )
     }
 }

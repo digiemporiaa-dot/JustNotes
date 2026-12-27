@@ -6,9 +6,12 @@ package app.vaultchat.ui.game.arrow3d
  * Original shading written for these games: sunlight with soft shadows from a
  * shadow map, warm flickering torch light, a starry sky that the distance and a low mist fade into, and brick, soil and
  * grass detail made from noise (no image files).
+ *
+ * Since 2026-12-25 (owner: "60 frame krna hai smooth") each scenery material is a program of its own ([fixedFragment]) and
+ * what moves shares one ([FIGURE_FRAGMENT]); the noise comes from a small texture ([noiseTexture]) instead of sines.
  */
 object Shaders {
-    /** Materials: how [LIT_FRAGMENT] shades a surface (the uMaterial uniform). */
+    /** Materials: how [LIT_FRAGMENT] shades a surface (its MAT). */
     const val PLAIN = 0
     const val BRICK = 1
     const val TERRAIN = 2
@@ -31,6 +34,20 @@ object Shaders {
     /** Torch lights at most. */
     const val MAX_LIGHTS = 4
 
+    /** The noise texture's side; it repeats after that many steps. */
+    const val NOISE_SIZE = 256
+
+    /** The noise as two bytes a pixel: the value there, and the one 37 to the right and 17 up (the next layer of noise3). */
+    fun noiseTexture(): ByteArray {
+        val n = NOISE_SIZE
+        fun at(x: Int, y: Int) = (Noise.hash(x and (n - 1), y and (n - 1), 977) * 255f).toInt().toByte()
+        return ByteArray(n * n * 2) { i ->
+            val x = i / 2 % n
+            val y = i / 2 / n
+            if (i % 2 == 0) at(x, y) else at(x + 37, y + 17)
+        }
+    }
+
     /** The sky's colour for a view direction (no stars, no disc); far things fade into it. */
     private const val SKY = """
 uniform vec3 uSunDir;
@@ -45,19 +62,18 @@ uniform vec4 uGlowDir;
 uniform float uDisc;
 
 float hash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+uniform highp sampler2D uNoise;
 float noise2(vec2 p) {
     vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash2(i), hash2(i + vec2(1.0, 0.0)), u.x), mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), u.x), u.y);
+    vec2 f = p - i;
+    return textureLod(uNoise, (i + f * f * (3.0 - 2.0 * f) + 0.5) / 256.0, 0.0).r;
 }
 
 vec3 skyColor(vec3 d) {
     float h = clamp(d.y, -0.2, 1.0);
     vec3 c = mix(uHorizon, uMid, smoothstep(0.0, 0.18, h));
     c = mix(c, uZenith, smoothstep(0.18, 0.85, h));
-    float s = max(dot(d, uGlowDir.xyz), 0.0);
-    c += uGlow * pow(s, uGlowDir.w);
+    c += uGlow * pow(max(dot(d, uGlowDir.xyz), 0.0001), uGlowDir.w);
     if (h < 0.0) c = mix(c, uBelow, smoothstep(0.0, -0.2, h));
     return c;
 }
@@ -72,62 +88,134 @@ vec3 tone(vec3 c) {
 }
 """
 
-    const val LIT_VERTEX = """#version 300 es
+    /** What stands still, all in material [material]: every other material's code is left out. */
+    fun fixedVertex(material: Int) = "#version 300 es\n#define MAT $material\n$LIT_VERTEX"
+    fun fixedFragment(material: Int) = "#version 300 es\n#define MAT $material\n$LIT_FRAGMENT"
+
+    /** What moves: many copies of a shape in one draw, each with its own place, colour and material (see [Batches]). */
+    val FIGURE_VERTEX: String get() = "#version 300 es\n#define FIGURE\n#define MAT int(iLook.y + 0.5)\n$LIT_VERTEX"
+    val FIGURE_FRAGMENT: String get() = "#version 300 es\n#define FIGURE\n#define MAT int(vLook.z + 0.5)\n$LIT_FRAGMENT"
+
+    private const val LIT_VERTEX = """
+precision highp float;
+precision highp int;
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec3 aColor;
 layout(location = 3) in float aAux;
-uniform mat4 uModel;
-uniform mat3 uNormalMat;
+#ifdef FIGURE
+// This copy's matrix (its rows), colour and roughness, alpha and material.
+layout(location = 4) in vec4 iRow0;
+layout(location = 5) in vec4 iRow1;
+layout(location = 6) in vec4 iRow2;
+layout(location = 7) in vec4 iColor;
+layout(location = 8) in vec2 iLook;
+flat out vec3 vLook;
+#else
+uniform vec3 uBase;
+#endif
 uniform mat4 uViewProj;
 uniform mat4 uLightVP;
-uniform int uMaterial;
-uniform float uTime;
+uniform vec3 uCamPos;
+uniform float uFog;
+uniform vec3 uMist;
+uniform vec4 uLightPos[4];
+uniform vec3 uLightColor[4];
+uniform int uLightCount;
 out vec3 vWorld;
 out vec3 vNormal;
-out vec3 vColor;
-out vec4 vLight;
+out vec3 vAlbedo;
+out vec3 vLight;
 out float vAux;
+// What the air adds, and how much of the thing still shows through it.
+out vec4 vAir;
+out vec3 vTorch;
+""" + SKY + """
 void main() {
-    vec4 w = uModel * vec4(aPos, 1.0);
-    if (uMaterial == 3) {
+#ifdef FIGURE
+    vec4 p = vec4(aPos, 1.0);
+    vec3 w = vec3(dot(iRow0, p), dot(iRow1, p), dot(iRow2, p));
+    vec3 c0 = vec3(iRow0.x, iRow1.x, iRow2.x);
+    vec3 c1 = vec3(iRow0.y, iRow1.y, iRow2.y);
+    vec3 c2 = vec3(iRow0.z, iRow1.z, iRow2.z);
+    vec3 n = cross(c1, c2) * aNormal.x + cross(c2, c0) * aNormal.y + cross(c0, c1) * aNormal.z;
+    if (dot(cross(c0, c1), c2) < 0.0) n = -n;
+    // Scaled up first: the cross products of a small part are too small to square.
+    vNormal = normalize(n / max(max(abs(n.x), abs(n.y)), max(abs(n.z), 1e-20)));
+    vAlbedo = pow(iColor.rgb * aColor, vec3(2.2));
+    vLook = vec3(iColor.a, iLook);
+#else
+    vec3 w = aPos;
+    vNormal = normalize(aNormal);
+    vAlbedo = pow(uBase * aColor, vec3(2.2));
+#endif
+    if (MAT == 3) {
         // Grass sways in gusts, the tips most.
         float k = aAux * aAux;
         float gust = sin(uTime * 1.3 + w.x * 0.21 + w.z * 0.13) * 0.5 + 0.5;
         float s = sin(uTime * 2.3 + w.x * 0.9 + w.z * 1.7) * (0.35 + gust * 0.65);
         w.x += s * 0.14 * k;
         w.z += s * 0.05 * k;
-    } else if (uMaterial == 4) {
-        w.xyz += aNormal * sin(uTime * 1.6 + w.x * 0.7 + w.y * 1.3) * 0.04;
+    } else if (MAT == 4) {
+        w += aNormal * sin(uTime * 1.6 + w.x * 0.7 + w.y * 1.3) * 0.04;
     }
-    vWorld = w.xyz;
-    vNormal = normalize(uNormalMat * aNormal);
-    vColor = aColor;
+    vWorld = w;
     vAux = aAux;
-    vLight = uLightVP * w;
-    gl_Position = uViewProj * w;
+    // The sun is far away: its picture of the world is flat, so this can be worked out here.
+    vLight = (uLightVP * vec4(w, 1.0)).xyz * 0.5 + 0.5;
+    gl_Position = uViewProj * vec4(w, 1.0);
+
+    // The air: far things fade into the sky, and a mist lies low in the valley.
+    vec3 toPoint = w - uCamPos;
+    float dist = length(toPoint);
+    float fog = 1.0 - exp(-dist * uFog * (MAT == 5 ? 2.0 : 1.0));
+    float mist = clamp(exp(-max(w.y + 1.0, 0.0) * 0.12) * smoothstep(30.0, 160.0, dist) * 0.75, 0.0, 1.0);
+    vAir = vec4(mix(skyColor(toPoint / max(dist, 0.001)) * fog, uMist, mist), (1.0 - fog) * (1.0 - mist));
+
+    // Torches on leaves and blades are the same all over each: worked out here.
+    vTorch = vec3(0.0);
+    if (MAT == 3 || MAT == 4) {
+        for (int i = 0; i < 4; i++) {
+            if (i >= uLightCount) break;
+            vec3 toL = uLightPos[i].xyz - w;
+            float d = length(toL);
+            float fall = clamp(1.0 - d / uLightPos[i].w, 0.0, 1.0);
+            fall = fall * fall / (1.0 + d * d * 0.35);
+            vTorch += uLightColor[i] * fall * (0.35 + 0.65 * max(dot(vNormal, toL / max(d, 0.001)), 0.0));
+        }
+    }
 }
 """
 
-    const val LIT_FRAGMENT = """#version 300 es
+    private const val LIT_FRAGMENT = """
 precision highp float;
 precision highp int;
 precision highp sampler2DShadow;
 in vec3 vWorld;
 in vec3 vNormal;
-in vec3 vColor;
-in vec4 vLight;
+in vec3 vAlbedo;
+in vec3 vLight;
 in float vAux;
+in vec4 vAir;
+in vec3 vTorch;
 out vec4 frag;
-uniform vec3 uBase;
+#ifdef FIGURE
+flat in vec3 vLook;
+#define ROUGH vLook.x
+#define ALPHA vLook.y
+#else
 uniform float uRough;
-uniform float uAlpha;
-uniform int uMaterial;
+#define ROUGH uRough
+#define ALPHA 1.0
+#endif
 uniform vec3 uSunColor;
 uniform vec3 uCamPos;
 uniform float uFog;
+// The shadows of what stands still, kept from frame to frame, and of what moves.
 uniform sampler2DShadow uShadow;
+uniform sampler2DShadow uShadowMoving;
 uniform float uShadowTexel;
+uniform float uMovingTexel;
 // Torches: xyz and reach in metres; colour already scaled by its flicker.
 uniform vec4 uLightPos[4];
 uniform vec3 uLightColor[4];
@@ -135,29 +223,33 @@ uniform int uLightCount;
 uniform vec3 uSkyLight;
 uniform vec3 uGroundLight;
 uniform vec3 uRim;
-uniform vec3 uMist;
 """ + SKY + TONE + """
-float hash3(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
 float noise3(vec3 p) {
     vec3 i = floor(p);
-    vec3 f = fract(p);
-    vec3 u = f * f * (3.0 - 2.0 * f);
-    float a = mix(mix(hash3(i), hash3(i + vec3(1, 0, 0)), u.x), mix(hash3(i + vec3(0, 1, 0)), hash3(i + vec3(1, 1, 0)), u.x), u.y);
-    float b = mix(mix(hash3(i + vec3(0, 0, 1)), hash3(i + vec3(1, 0, 1)), u.x), mix(hash3(i + vec3(0, 1, 1)), hash3(i + vec3(1, 1, 1)), u.x), u.y);
-    return mix(a, b, u.z);
+    vec3 f = p - i;
+    f = f * f * (3.0 - 2.0 * f);
+    vec2 ab = textureLod(uNoise, (i.xy + vec2(37.0, 17.0) * i.z + f.xy + 0.5) / 256.0, 0.0).rg;
+    return mix(ab.x, ab.y, f.z);
 }
 float fbm2(vec2 p) { return noise2(p) * 0.55 + noise2(p * 2.07) * 0.3 + noise2(p * 4.2) * 0.15; }
 
 float shadowAt(float ndl) {
-    vec3 p = vLight.xyz / vLight.w * 0.5 + 0.5;
+    vec3 p = vLight;
     if (p.x <= 0.0 || p.x >= 1.0 || p.y <= 0.0 || p.y >= 1.0 || p.z >= 1.0) return 1.0;
-    float bias = 0.0008 + 0.0025 * (1.0 - ndl);
+    float still = p.z - 0.0008 - 0.0025 * (1.0 - ndl);
+    float moving = p.z - 0.0012 - 0.004 * (1.0 - ndl);
+    if (MAT == 3) return min(texture(uShadow, vec3(p.xy, still)), texture(uShadowMoving, vec3(p.xy, moving)));
     float t = uShadowTexel;
-    float s = texture(uShadow, vec3(p.xy + vec2(-t, -t), p.z - bias));
-    s += texture(uShadow, vec3(p.xy + vec2(t, -t), p.z - bias));
-    s += texture(uShadow, vec3(p.xy + vec2(-t, t), p.z - bias));
-    s += texture(uShadow, vec3(p.xy + vec2(t, t), p.z - bias));
-    return s * 0.25;
+    float s = texture(uShadow, vec3(p.xy + vec2(-t, -t), still));
+    s += texture(uShadow, vec3(p.xy + vec2(t, -t), still));
+    s += texture(uShadow, vec3(p.xy + vec2(-t, t), still));
+    s += texture(uShadow, vec3(p.xy + vec2(t, t), still));
+    t = uMovingTexel * 0.5;
+    float m = texture(uShadowMoving, vec3(p.xy + vec2(-t, -t), moving));
+    m += texture(uShadowMoving, vec3(p.xy + vec2(t, -t), moving));
+    m += texture(uShadowMoving, vec3(p.xy + vec2(-t, t), moving));
+    m += texture(uShadowMoving, vec3(p.xy + vec2(t, t), moving));
+    return min(s, m) * 0.25;
 }
 
 // Stone blocks in rows on the walls, flagstones on top: 1 on a stone, 0 in the mortar; id names the stone.
@@ -183,19 +275,22 @@ float bricks(vec3 n, out vec2 id, out vec2 edge) {
 
 void main() {
     vec3 n = normalize(vNormal);
-    if (!gl_FrontFacing && uMaterial != 3 && uMaterial != 4) n = -n;
+    if (!gl_FrontFacing && MAT != 3 && MAT != 4) n = -n;
     vec3 v = normalize(uCamPos - vWorld);
-    vec3 albedo = pow(uBase * vColor, vec3(2.2));
-    float rough = uRough;
+    vec3 albedo = vAlbedo;
+    float rough = ROUGH;
     float ao = 1.0;
     float translucent = 0.0;
     float metal = 0.0;
 
-    if (uMaterial == 6) {
-        frag = vec4(tone(albedo * 4.0), uAlpha);
+    if (MAT == 6) {
+        frag = vec4(tone(albedo * 4.0), ALPHA);
         return;
     }
-    if (uMaterial == 1) {
+#ifdef FIGURE
+    if (MAT == 10) metal = 1.0;
+#else
+    if (MAT == 1) {
         // Old castle stone: blocks of slightly different greys, dark mortar, chipped faces.
         vec2 id;
         vec2 edge;
@@ -208,25 +303,25 @@ void main() {
         n = normalize(n + (vec3(noise3(vWorld * 5.0), grain, noise3(vWorld * 5.0 + 9.0)) - 0.5) * 0.35 * stone);
         ao = mix(0.55, 1.0, stone) * (1.0 - bevel * 0.2);
         rough = 0.9;
-    } else if (uMaterial == 2) {
-        // Bare, stony soil with dark grass in patches (the big patches are in vColor).
+    } else if (MAT == 2) {
+        // Bare, stony soil with dark grass in patches (the big patches are in the mesh's colours).
         float q = fbm2(vWorld.xz * 0.9 + 7.0);
         float speck = noise2(vWorld.xz * 9.0);
         albedo *= (0.75 + 0.45 * q) * (0.85 + 0.3 * speck);
         rough = 0.95;
-    } else if (uMaterial == 3) {
+    } else if (MAT == 3) {
         ao = mix(0.3, 1.0, vAux);
         translucent = 0.3 * vAux;
         rough = 0.7;
-    } else if (uMaterial == 4) {
+    } else if (MAT == 4) {
         float leaf = noise3(vWorld * 6.0);
         albedo *= 0.7 + 0.5 * leaf;
         ao = 0.6 + 0.4 * leaf;
         translucent = 0.3;
         rough = 0.8;
-    } else if (uMaterial == 10) {
+    } else if (MAT == 10) {
         metal = 1.0;
-    } else if (uMaterial == 11) {
+    } else if (MAT == 11) {
         // Planks, with the grain along them.
         vec3 an = abs(n);
         vec2 uv = an.x > 0.6 ? vWorld.zy : (an.y > 0.6 ? vWorld.xz : vWorld.xy);
@@ -236,7 +331,7 @@ void main() {
         float grain = noise2(vec2(uv.x * 1.6 + id * 7.3, uv.y * 26.0));
         albedo *= (0.72 + 0.35 * hash2(vec2(id, 3.0))) * (0.8 + 0.35 * grain) * mix(0.3, 1.0, smoothstep(0.004, 0.02, gap));
         rough = 0.75;
-    } else if (uMaterial == 12) {
+    } else if (MAT == 12) {
         float big = noise3(vWorld * vec3(0.7, 1.1, 0.7));
         float fine = noise3(vWorld * 5.0);
         float layer = noise2(vec2(vWorld.y * 5.0 + big * 2.5, 3.0));
@@ -245,7 +340,7 @@ void main() {
         float moss = smoothstep(0.55, 0.85, n.y + (fine - 0.5) * 0.4);
         albedo = mix(albedo, vec3(0.075, 0.17, 0.035) * (0.6 + 0.8 * noise2(vWorld.xz * 6.0)), moss);
         rough = 0.92;
-    } else if (uMaterial == 13) {
+    } else if (MAT == 13) {
         // Still water: the sky in it, broken by small waves, brighter the flatter one looks at it.
         float wx = noise2(vWorld.xz * vec2(0.35, 1.1) + vec2(uTime * 0.25, uTime * 0.12)) - 0.5;
         float wz = noise2(vWorld.xz * vec2(0.9, 2.3) - vec2(uTime * 0.18, uTime * 0.3)) - 0.5;
@@ -257,15 +352,16 @@ void main() {
         w += uGlow * 1.6 * pow(max(dot(r, uGlowDir.xyz), 0.0), 220.0);
         vec3 far = vWorld - uCamPos;
         w = mix(w, skyColor(normalize(far)), 1.0 - exp(-length(far) * uFog));
-        frag = vec4(tone(w), uAlpha);
+        frag = vec4(tone(w), ALPHA);
         return;
     }
+#endif
 
     // Sunlight, with shadows.
     float ndl = dot(n, uSunDir);
-    float sh = uMaterial == 5 ? 1.0 : shadowAt(max(ndl, 0.0));
+    float sh = MAT == 5 || ndl <= 0.0 && MAT != 3 && MAT != 4 && MAT != 8 ? 1.0 : shadowAt(max(ndl, 0.0));
     float diffuseTerm = max(ndl, 0.0);
-    if (uMaterial == 8) diffuseTerm = max((ndl + 0.35) / 1.35, 0.0);
+    if (MAT == 8) diffuseTerm = max((ndl + 0.35) / 1.35, 0.0);
     vec3 diffuseColor = albedo * (1.0 - metal * 0.85);
     vec3 color = diffuseColor * uSunColor * sh * diffuseTerm;
     color += albedo * uSunColor * sh * translucent * max(-ndl, 0.0);
@@ -275,8 +371,10 @@ void main() {
     float gloss = 1.0 - rough;
     vec3 specColor = mix(vec3(0.04), albedo, metal);
     float fres = pow(1.0 - max(dot(h, v), 0.0), 5.0);
-    float spec = pow(max(dot(n, h), 0.0), mix(8.0, 220.0, gloss * gloss));
-    color += uSunColor * sh * spec * gloss * max(ndl, 0.0) * (specColor + (1.0 - specColor) * fres) * 3.0;
+    float shine = mix(8.0, 220.0, gloss * gloss);
+    // Rough scenery hardly shines: left out there.
+    bool dull = MAT == 1 || MAT == 2 || MAT == 5 || MAT == 12;
+    if (!dull) color += uSunColor * sh * pow(max(dot(n, h), 0.0001), shine) * gloss * max(ndl, 0.0) * (specColor + (1.0 - specColor) * fres) * 3.0;
 
     // Metal mirrors the sky above and the ground below.
     if (metal > 0.0) {
@@ -285,40 +383,38 @@ void main() {
         color += env * specColor * (0.6 + 0.8 * gloss);
     }
 
-    // Torches: warm light that falls off with distance.
-    for (int i = 0; i < 4; i++) {
-        if (i >= uLightCount) break;
-        vec3 toL = uLightPos[i].xyz - vWorld;
-        float d = length(toL);
-        vec3 l = toL / max(d, 1e-4);
-        float reach = uLightPos[i].w;
-        float fall = clamp(1.0 - d / reach, 0.0, 1.0);
-        fall = fall * fall / (1.0 + d * d * 0.35);
-        float nl = max(dot(n, l), 0.0);
-        if (uMaterial == 3 || uMaterial == 4) nl = 0.35 + 0.65 * nl;
-        color += diffuseColor * uLightColor[i] * nl * fall * ao;
-        vec3 hl = normalize(l + v);
-        color += uLightColor[i] * fall * pow(max(dot(n, hl), 0.0), mix(8.0, 220.0, gloss * gloss)) * gloss * (specColor + (1.0 - specColor) * fres) * 2.0;
+    // Torches: warm light that falls off with distance (on grass and leaves from the vertices).
+    if (MAT == 3 || MAT == 4) {
+        color += diffuseColor * vTorch * ao;
+    } else if (MAT != 5) {
+        for (int i = 0; i < 4; i++) {
+            if (i >= uLightCount) break;
+            vec3 toL = uLightPos[i].xyz - vWorld;
+            float reach = uLightPos[i].w;
+            float d2 = dot(toL, toL);
+            if (d2 >= reach * reach) continue;
+            float d = sqrt(d2);
+            vec3 l = toL / max(d, 0.001);
+            float fall = 1.0 - d / reach;
+            fall = fall * fall / (1.0 + d2 * 0.35);
+            color += diffuseColor * uLightColor[i] * max(dot(n, l), 0.0) * fall * ao;
+            if (!dull) color += uLightColor[i] * fall * pow(max(dot(n, normalize(l + v)), 0.0001), shine) * gloss * (specColor + (1.0 - specColor) * fres) * 2.0;
+        }
     }
 
     // A rim of light from the sky keeps the figures apart from what is behind them.
-    float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
-    float rimK = uMaterial == 9 || uMaterial == 8 || uMaterial == 10 ? 0.5 : 0.12;
+    float rim = 1.0 - max(dot(n, v), 0.0);
+    rim = rim * rim * rim;
+    float rimK = MAT == 9 || MAT == 8 || MAT == 10 ? 0.5 : 0.12;
     color += uRim * rim * rimK * ao * max(n.y * 0.5 + 0.6, 0.0);
 
-    // The air: far things fade into the sky, and a mist lies low in the valley.
-    vec3 toPoint = vWorld - uCamPos;
-    float dist = length(toPoint);
-    float fog = 1.0 - exp(-dist * uFog * (uMaterial == 5 ? 2.0 : 1.0));
-    color = mix(color, skyColor(normalize(toPoint)), clamp(fog, 0.0, 1.0));
-    float mist = exp(-max(vWorld.y + 1.0, 0.0) * 0.12) * smoothstep(30.0, 160.0, dist);
-    color = mix(color, uMist, clamp(mist * 0.75, 0.0, 1.0));
+    color = color * vAir.a + vAir.rgb;
 
-    float alpha = uAlpha;
-    if (uMaterial == 7) {
+    float alpha = ALPHA;
+    if (MAT == 7) {
         float f = pow(1.0 - max(dot(n, v), 0.0), 2.0);
         color = color + vec3(0.12, 0.2, 0.3) + f * 0.4;
-        alpha = clamp(uAlpha + f * 0.5, 0.0, 0.9);
+        alpha = clamp(ALPHA + f * 0.5, 0.0, 0.9);
     }
     frag = vec4(tone(color), alpha);
 }
@@ -326,10 +422,22 @@ void main() {
 
     const val SHADOW_VERTEX = """#version 300 es
 layout(location = 0) in vec3 aPos;
-uniform mat4 uModel;
 uniform mat4 uLightVP;
 void main() {
-    gl_Position = uLightVP * uModel * vec4(aPos, 1.0);
+    gl_Position = uLightVP * vec4(aPos, 1.0);
+}
+"""
+
+    /** The same for the copies of [FIGURE_VERTEX]. */
+    const val SHADOW_MOVING_VERTEX = """#version 300 es
+layout(location = 0) in vec3 aPos;
+layout(location = 4) in vec4 iRow0;
+layout(location = 5) in vec4 iRow1;
+layout(location = 6) in vec4 iRow2;
+uniform mat4 uLightVP;
+void main() {
+    vec4 p = vec4(aPos, 1.0);
+    gl_Position = uLightVP * vec4(dot(iRow0, p), dot(iRow1, p), dot(iRow2, p), 1.0);
 }
 """
 
@@ -377,8 +485,7 @@ void main() {
     vec3 c = skyColor(d);
     if (d.y > 0.0) {
         float fade = smoothstep(0.0, 0.12, d.y);
-        float s = stars(d, 160.0, 0.0) * 1.2 + stars(d, 90.0, 31.0) * 2.0;
-        c += vec3(0.85, 0.9, 1.0) * s * fade * uStars;
+        if (uStars > 0.0) c += vec3(0.85, 0.9, 1.0) * (stars(d, 160.0, 0.0) * 1.2 + stars(d, 90.0, 31.0) * 2.0) * fade * uStars;
         // The low sun.
         if (uDisc > 0.0) c += uGlow * 9.0 * smoothstep(cos(uDisc), cos(uDisc * 0.86), dot(d, uGlowDir.xyz));
         // Thin cloud drifting low.

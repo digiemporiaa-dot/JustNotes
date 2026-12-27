@@ -984,6 +984,21 @@ The audit report is not in the repository (it lists open weaknesses, and the rep
 - **Not checked:** Compose code not compiled locally; nothing seen on a phone (smoothness, heat, battery).
 - Status: App only: **needs a new APK**, no redeploy.
 
+## Games at 60 frames a second (owner 2026-12-25)
+
+- **Why:** the owner after update 1049: "games ki frames attak rhe hai, usnko better 60 frame krna hai smooth". Found by reading the code, not by
+  measuring on the phone (none was connected).
+- **Screen:** both game screens were made again every frame (cards, buttons, texts) because the state changes every frame. They now follow
+  `steady()`, the state without what moves; the field itself reads the full state as it draws.
+- **Drawing (`ui/game/arrow3d/`):** `Batches` (same shapes in one draw; coarser copies of small shapes, chosen by their size on the screen), `SplitMesh` (only the
+  scenery on the screen), shadows of the scenery kept until the sun's picture moves, one GPU program per scenery material, noise from a small texture.
+- **Pace:** one picture per game step instead of a clock of its own; 60 Hz asked for (60 to 90 before). `Quality` lowers the number of pixels
+  when frames stay under 55 a second because of the GPU, and the phone remembers it.
+- **Measured (desktop preview, per frame):** Arrow Duel 707 draws and about 400,000 triangles, now 47 and about 164,000; Jet Duel 286 and 320,000, now 30 and 112,000.
+- **Checked:** `Smooth3dTest` (8), `Arrow3dTest` (8) and `Jet3dTest` (4) pass locally; before and after pictures compared in headless Edge.
+- **Not checked:** the frame rate on a phone. `adb logcat -s DuelRenderer` prints it every 5 seconds during a game.
+- Status: App only: **needs a new APK**, no redeploy.
+
 ## Next task
 
 1. **Owner: first two-phone test** following `docs/PHONE_TEST_GUIDE.md` (no Firebase needed for it);
