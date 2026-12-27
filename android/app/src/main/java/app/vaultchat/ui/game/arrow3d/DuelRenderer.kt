@@ -92,6 +92,10 @@ class DuelRenderer<S : Any>(
     /** The sun's picture [stillShadow] was drawn with; null: not drawn yet. */
     private var stillShadowFor: FloatArray? = null
     private var noiseTex = 0
+    private var surfacesTex = 0
+    private var cloudsTex = 0
+    private var skyTex = 0
+    private var skyLight = FloatArray(27)
     private var fence = 0L
     private var seconds = 0
     private var emptyVao = 0
@@ -112,6 +116,9 @@ class DuelRenderer<S : Any>(
             scenery = emptyList()
             stillShadowFor = null
             fence = 0L
+            surfacesTex = 0
+            cloudsTex = 0
+            skyTex = 0
             figures = program(Shaders.FIGURE_VERTEX, Shaders.FIGURE_FRAGMENT)
             shadowStill = program(Shaders.SHADOW_VERTEX, Shaders.SHADOW_FRAGMENT)
             shadowMoving = program(Shaders.SHADOW_MOVING_VERTEX, Shaders.SHADOW_FRAGMENT)
@@ -219,6 +226,9 @@ class DuelRenderer<S : Any>(
         texture(0, stillShadow[0])
         texture(1, movingShadow[0])
         texture(2, noiseTex)
+        texture(3, surfacesTex, GLES30.GL_TEXTURE_2D_ARRAY)
+        texture(4, skyTex, GLES30.GL_TEXTURE_CUBE_MAP)
+        texture(5, cloudsTex)
         val fig = figures!!
         light(fig, frame, look)
         for (b in moving.solid) {
@@ -246,7 +256,9 @@ class DuelRenderer<S : Any>(
         GLES30.glUniform3f(sk["uCamPos"], cam.eye.x, cam.eye.y, cam.eye.z)
         air(sk, look)
         GLES30.glUniform1i(sk["uNoise"], 2)
+        GLES30.glUniform1i(sk["uClouds"], 5)
         GLES30.glUniform1f(sk["uStars"], look.stars)
+        GLES30.glUniform3fv(sk["uCloudShade"], 1, look.cloudShade, 0)
         GLES30.glUniform3fv(sk["uCloud"], 1, look.cloud, 0)
         GLES30.glUniform1f(sk["uTime"], frame.timeS)
         GLES30.glBindVertexArray(emptyVao)
@@ -289,9 +301,9 @@ class DuelRenderer<S : Any>(
         GLES30.glInvalidateFramebuffer(GLES30.GL_FRAMEBUFFER, 1, DEPTH, 0)
     }
 
-    private fun texture(unit: Int, id: Int) {
+    private fun texture(unit: Int, id: Int, kind: Int = GLES30.GL_TEXTURE_2D) {
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + unit)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, id)
+        GLES30.glBindTexture(kind, id)
     }
 
     private fun cull(on: Boolean) = if (on) GLES30.glEnable(GLES30.GL_CULL_FACE) else GLES30.glDisable(GLES30.GL_CULL_FACE)
@@ -313,7 +325,8 @@ class DuelRenderer<S : Any>(
         air(p, look)
         GLES30.glUniform3fv(p["uSunColor"], 1, look.sunColor, 0)
         GLES30.glUniform3fv(p["uSkyLight"], 1, look.skyLight, 0)
-        GLES30.glUniform3fv(p["uGroundLight"], 1, look.groundLight, 0)
+        GLES30.glUniform3fv(p["uSh[0]"], 9, skyLight, 0)
+        GLES30.glUniform4fv(p["uFeet[0]"], Frame3d.FEET, frame.feet, 0)
         GLES30.glUniform3fv(p["uRim"], 1, look.rim, 0)
         GLES30.glUniform3fv(p["uMist"], 1, look.mist, 0)
         GLES30.glUniform3f(p["uCamPos"], cam.eye.x, cam.eye.y, cam.eye.z)
@@ -327,6 +340,8 @@ class DuelRenderer<S : Any>(
         GLES30.glUniform1i(p["uShadow"], 0)
         GLES30.glUniform1i(p["uShadowMoving"], 1)
         GLES30.glUniform1i(p["uNoise"], 2)
+        GLES30.glUniform1i(p["uMaps"], 3)
+        GLES30.glUniform1i(p["uEnv"], 4)
     }
 
     /** The sky's colours, which the sky and everything that fades into it share. */
@@ -339,6 +354,9 @@ class DuelRenderer<S : Any>(
         GLES30.glUniform3fv(p["uGlow"], 1, look.glow, 0)
         GLES30.glUniform4f(p["uGlowDir"], look.glowDir.x, look.glowDir.y, look.glowDir.z, look.glowPower)
         GLES30.glUniform1f(p["uDisc"], look.disc)
+        GLES30.glUniform2f(p["uGrade"], look.grade.contrast, look.grade.saturation)
+        GLES30.glUniform3fv(p["uGradeDark"], 1, look.grade.shadows, 0)
+        GLES30.glUniform3fv(p["uGradeLight"], 1, look.grade.lights, 0)
     }
 
     private fun drawVisible(id: Int, viewProj: FloatArray) {
@@ -371,6 +389,7 @@ class DuelRenderer<S : Any>(
         val ready = state.ready?.takeIf { it.scene === scene } ?: Ready(scene)
         val moving = ready.batches
         batches = moving
+        makePictures(ready)
         stillShadowFor = null
         meshes = moving.all.mapIndexed { id, mesh ->
             val split = ready.splits[id]
@@ -405,6 +424,46 @@ class DuelRenderer<S : Any>(
             GpuMesh(vao[0], indices.size, bufs, split)
         }
         meshesFor = scene
+    }
+
+    /** The surfaces and the clouds, the same for every game, and the sky of this one (see [Ready]). */
+    private fun makePictures(ready: Ready) {
+        skyLight = ready.sky.light
+        val ids = IntArray(1)
+        fun make(kind: Int, wrapT: Int, small: Int): Int {
+            GLES30.glGenTextures(1, ids, 0)
+            GLES30.glBindTexture(kind, ids[0])
+            GLES30.glTexParameteri(kind, GLES30.GL_TEXTURE_MIN_FILTER, small)
+            GLES30.glTexParameteri(kind, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(kind, GLES30.GL_TEXTURE_WRAP_S, if (kind == GLES30.GL_TEXTURE_CUBE_MAP) GLES30.GL_CLAMP_TO_EDGE else GLES30.GL_REPEAT)
+            GLES30.glTexParameteri(kind, GLES30.GL_TEXTURE_WRAP_T, wrapT)
+            return ids[0]
+        }
+        fun bytes(b: ByteArray) = ByteBuffer.allocateDirect(b.size).order(ByteOrder.nativeOrder()).apply { put(b).flip() }
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE3)
+        if (surfacesTex == 0) {
+            val kind = GLES30.GL_TEXTURE_2D_ARRAY
+            surfacesTex = make(kind, GLES30.GL_REPEAT, GLES30.GL_LINEAR_MIPMAP_LINEAR)
+            val n = Surfaces.SIZE
+            GLES30.glTexImage3D(kind, 0, GLES30.GL_RGBA8, n, n, Surfaces.LAYERS, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, bytes(ready.surfaces))
+            GLES30.glGenerateMipmap(kind)
+            // The ground is seen at a flat angle: sharper there, where the GPU can.
+            if (GLES30.glGetString(GLES30.GL_EXTENSIONS)?.contains("texture_filter_anisotropic") == true) GLES30.glTexParameterf(kind, ANISOTROPY, 2f)
+        }
+        if (cloudsTex == 0) {
+            cloudsTex = make(GLES30.GL_TEXTURE_2D, GLES30.GL_CLAMP_TO_EDGE, GLES30.GL_LINEAR)
+            GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RG8, Clouds.WIDTH, Clouds.HEIGHT, 0, GLES30.GL_RG, GLES30.GL_UNSIGNED_BYTE, bytes(ready.clouds))
+        }
+        if (skyTex != 0) GLES30.glDeleteTextures(1, intArrayOf(skyTex), 0)
+        skyTex = make(GLES30.GL_TEXTURE_CUBE_MAP, GLES30.GL_CLAMP_TO_EDGE, GLES30.GL_LINEAR_MIPMAP_LINEAR)
+        ready.sky.cube.forEachIndexed { level, light ->
+            val n = Sky3d.CUBE shr level
+            for (face in 0 until Sky3d.FACES) {
+                val b = floats(n * n * 4)
+                b.put(light, face * n * n * 4, n * n * 4).flip()
+                GLES30.glTexImage2D(GLES30.GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, level, GLES30.GL_RGBA16F, n, n, 0, GLES30.GL_RGBA, GLES30.GL_FLOAT, b)
+            }
+        }
     }
 
     private fun makeNoise() {
@@ -508,6 +567,8 @@ class DuelRenderer<S : Any>(
 
         /** The shadows of what moves are drawn every frame, so they are coarser. */
         private const val MOVING_SHADOW_SIZE = 1024
+        /** GL_TEXTURE_MAX_ANISOTROPY_EXT, which Android's GLES30 does not name. */
+        private const val ANISOTROPY = 0x84FE
         private val DEPTH = intArrayOf(GLES30.GL_DEPTH)
 
         /** The scenery's materials from what is mostly near to what is mostly far. */

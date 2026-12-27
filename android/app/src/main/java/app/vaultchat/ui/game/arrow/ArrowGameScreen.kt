@@ -101,6 +101,7 @@ import app.vaultchat.ui.game.arrow3d.ArcherLook
 import app.vaultchat.ui.game.arrow3d.DuelGlState
 import app.vaultchat.ui.game.arrow3d.DuelGlView
 import app.vaultchat.ui.game.arrow3d.MIN_FRAME_NS
+import app.vaultchat.ui.game.arrow3d.Ready
 import app.vaultchat.ui.game.arrow3d.Scene3d
 import app.vaultchat.ui.game.arrow3d.Snapshot3d
 import app.vaultchat.ui.game.arrow3d.Zoom
@@ -147,6 +148,8 @@ fun ArrowGameScreen(viewModel: ArrowGameViewModel, peerName: String, acceptOnOpe
     val state by steady.collectAsStateWithLifecycle(remember(controller) { controller.steadyNow() })
     val context = LocalContext.current
     LandscapeGameWindow(context)
+    // The pictures of the 3D view are made while one waits for the other person, not when the game begins.
+    LaunchedEffect(Unit) { if (supports3d(context)) withContext(Dispatchers.Default) { Ready.warm() } }
 
     // Played from the invite dialog: the invite is accepted as soon as it has loaded.
     var accepted by remember { mutableStateOf(false) }

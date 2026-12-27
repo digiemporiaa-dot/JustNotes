@@ -5,8 +5,10 @@ import app.vaultchat.domain.game.Block
 import app.vaultchat.ui.game.arrow3d.Mesh
 import app.vaultchat.ui.game.arrow3d.MeshBuilder
 import app.vaultchat.ui.game.arrow3d.Noise
+import app.vaultchat.ui.game.arrow3d.Occlusion
 import app.vaultchat.ui.game.arrow3d.Scenery
 import app.vaultchat.ui.game.arrow3d.Shaders
+import app.vaultchat.ui.game.arrow3d.Solid
 import app.vaultchat.ui.game.arrow3d.StaticPart
 import app.vaultchat.ui.game.arrow3d.V3
 import kotlin.math.PI
@@ -70,7 +72,7 @@ object JetScenery {
         islands(rock, wood, leaves)
         cliff(rock)
         groundGrass(grass, arena)
-        return listOf(
+        val parts = listOf(
             StaticPart(terrain(), Shaders.TERRAIN, WHITE, 0.95f, shadow = false, cull = true),
             StaticPart(mountains(), Shaders.FAR, WHITE, 0.9f, shadow = false, cull = false),
             StaticPart(water(), Shaders.WATER, floatArrayOf(0.12f, 0.2f, 0.32f), 0.1f, shadow = false, cull = false),
@@ -82,6 +84,8 @@ object JetScenery {
             StaticPart(grass.build(), Shaders.GRASS, WHITE, 0.7f, shadow = false, cull = false),
             StaticPart(glow.build(), Shaders.GLOW, floatArrayOf(1f, 0.72f, 0.36f), 0f, shadow = false, cull = true),
         )
+        val solids = arena.blocks.filter { it.kind != Block.Kind.GROUND }.map { Solid(it.left.toFloat(), it.right.toFloat(), it.bottom.toFloat(), it.top.toFloat(), BACK, FRONT) }
+        return Occlusion.bake(parts, solids)
     }
 
     // ---- The ground, the lake and the mountains ---------------------------------------------------------------------

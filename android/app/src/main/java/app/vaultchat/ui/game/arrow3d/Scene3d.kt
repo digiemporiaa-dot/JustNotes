@@ -135,7 +135,14 @@ class Frame3d(
     val lightPos: FloatArray,
     val lightColor: FloatArray,
     val lightCount: Int,
-)
+    /** Where the figures stand, which darkens the ground under them: x, y, z and how much (4 floats each). */
+    val feet: FloatArray = FloatArray(FEET * 4),
+) {
+    companion object {
+        /** Figures at most. */
+        const val FEET = 2
+    }
+}
 
 /** The 3D Arrow Duel's world for one game's [field] (owner 2026-12-10): fixed scenery plus what moves each frame. */
 class Scene3d(val field: Field) : World3d<Snapshot3d> {
@@ -172,9 +179,11 @@ class Scene3d(val field: Field) : World3d<Snapshot3d> {
             val r = field.rocks[if (a.side == Side.LEFT) 0 else 1]
             model.banner(out, a.mine, ((r.left + r.right) / 2).toFloat(), r.top.toFloat(), timeS)
         }
-        val middle = field.rocks[2]
-        // Beside the torch when that stands on the middle tower's top.
-        model.windFlag(out, V3(middle.right.toFloat() - 0.25f, middle.top.toFloat(), -Scenery.TOWER_HALF_D + 0.12f), timeS)
+        // A wind flag on each tower's corner towards the other archer; nothing stands between them.
+        for ((i, r) in field.rocks.withIndex()) {
+            val x = if (i == 0) r.right.toFloat() - 0.25f else r.left.toFloat() + 0.25f
+            model.windFlag(out, V3(x, r.top.toFloat(), -Scenery.TOWER_HALF_D + 0.12f), timeS)
+        }
         arrows(out, particles, s.arrows, s.nowMs)
         for (hit in s.hits) hit(particles, hit, s.nowMs)
         val lightPos = FloatArray(Shaders.MAX_LIGHTS * 4)
@@ -191,7 +200,15 @@ class Scene3d(val field: Field) : World3d<Snapshot3d> {
         var lights = torches.size
         if (lights < Shaders.MAX_LIGHTS) brightest(s)?.let { light(lights++, it.at, it.reach, it.color, it.power) }
         ambient(particles, timeS)
-        return Frame3d(camera, lightViewProj, out, particles, timeS, lightPos, lightColor, lights)
+        val feet = FloatArray(Frame3d.FEET * 4)
+        s.archers.take(Frame3d.FEET).forEachIndexed { i, a ->
+            val f = a.pose[ArcherBody.FRONT_FOOT]
+            val b = a.pose[ArcherBody.BACK_FOOT]
+            feet[i * 4] = ((f.x + b.x) / 2).toFloat()
+            feet[i * 4 + 1] = min(f.y, b.y).toFloat()
+            feet[i * 4 + 3] = 0.6f
+        }
+        return Frame3d(camera, lightViewProj, out, particles, timeS, lightPos, lightColor, lights, feet)
     }
 
     private class Flash(val at: V3, val reach: Float, val color: FloatArray, val power: Float)
@@ -573,9 +590,11 @@ class Scene3d(val field: Field) : World3d<Snapshot3d> {
             zenith = floatArrayOf(0.012f, 0.13f, 0.62f), mid = floatArrayOf(0.05f, 0.33f, 0.88f),
             horizon = floatArrayOf(0.3f, 0.62f, 0.95f), below = floatArrayOf(0.25f, 0.4f, 0.4f),
             glow = floatArrayOf(0.12f, 0.1f, 0.05f), glowDir = V3(-0.5f, 0.5f, -0.7f).unit(), glowPower = 6f, disc = 0f, stars = 0f,
-            cloud = floatArrayOf(1.9f, 1.95f, 2f),
+            cloud = floatArrayOf(1.55f, 1.48f, 1.38f), cloudShade = floatArrayOf(0.24f, 0.36f, 0.56f),
             skyLight = floatArrayOf(0.3f, 0.35f, 0.42f), groundLight = floatArrayOf(0.17f, 0.16f, 0.11f),
             rim = floatArrayOf(0.16f, 0.18f, 0.2f), mist = floatArrayOf(0.22f, 0.44f, 0.62f),
+            // Clear and warm: cool shadows, golden light.
+            grade = Grade(contrast = 0.3f, saturation = 1.02f, shadows = floatArrayOf(0.98f, 0.99f, 1.03f), lights = floatArrayOf(1.04f, 1.01f, 0.95f)),
         )
 
         // Colours (screen colours; the shader turns them into light).

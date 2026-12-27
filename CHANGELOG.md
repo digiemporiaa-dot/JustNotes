@@ -6,6 +6,9 @@ Versions of the Android app (`versionName`) and the backend (`package.json`). Th
 ## Unreleased
 
 ### Games
+- **Arrow Duel, open ground:** the tower between the two archers is gone; nothing stops an arrow there. Both phones need this update.
+- **Better graphics in both games:** stone, rock, wood and soil with real relief, their own shine and shaded corners; heaped clouds; light and reflections
+  that come from the sky itself; tuned colours.
 - **Smoother:** Arrow Duel and Jet Duel are made for a steady 60 frames a second. They look the same but are much lighter to draw, and on a phone that
   still cannot keep up the picture gets a little less sharp instead of stuttering.
 

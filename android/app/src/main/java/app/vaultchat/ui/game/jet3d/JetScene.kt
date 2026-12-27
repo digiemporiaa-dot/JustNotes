@@ -8,6 +8,7 @@ import app.vaultchat.domain.game.Soldier
 import app.vaultchat.domain.game.Weapon
 import app.vaultchat.ui.game.arrow3d.Draw
 import app.vaultchat.ui.game.arrow3d.Frame3d
+import app.vaultchat.ui.game.arrow3d.Grade
 import app.vaultchat.ui.game.arrow3d.Look3d
 import app.vaultchat.ui.game.arrow3d.Mat4
 import app.vaultchat.ui.game.arrow3d.Mesh
@@ -142,7 +143,13 @@ class JetScene(val arena: Arena, private val visibleH: Float) : World3d<JetSnaps
         val cx = (snapshot.camX / 2f).toInt() * 2f
         val cy = (snapshot.camY / 2f).toInt() * 2f
         val light = lightBox(DUSK.sun, V3(cx, cy, -3f), cx - halfW - 2f..cx + halfW + 2f, cy - visibleH * 0.75f - 2f..cy + visibleH * 0.75f + 2f, -13f..3f)
-        return Frame3d(camera, light, out, fx, timeS, pos, color, count)
+        val feet = FloatArray(Frame3d.FEET * 4)
+        snapshot.troopers.take(Frame3d.FEET).forEachIndexed { i, t ->
+            feet[i * 4] = t.soldier.x.toFloat()
+            feet[i * 4 + 1] = t.soldier.y.toFloat()
+            feet[i * 4 + 3] = 0.6f
+        }
+        return Frame3d(camera, light, out, fx, timeS, pos, color, count, feet)
     }
 
     // ---- The troopers ----------------------------------------------------------------------------------------------
@@ -483,9 +490,10 @@ class JetScene(val arena: Arena, private val visibleH: Float) : World3d<JetSnaps
             zenith = floatArrayOf(0.02f, 0.022f, 0.12f), mid = floatArrayOf(0.17f, 0.065f, 0.2f),
             horizon = floatArrayOf(0.62f, 0.22f, 0.15f), below = floatArrayOf(0.26f, 0.12f, 0.14f),
             glow = floatArrayOf(0.8f, 0.36f, 0.1f), glowDir = V3(0.3f, 0.085f, -0.95f).unit(), glowPower = 14f, disc = 0.05f, stars = 0.8f,
-            cloud = floatArrayOf(0.62f, 0.2f, 0.2f),
+            cloud = floatArrayOf(1.05f, 0.42f, 0.3f), cloudShade = floatArrayOf(0.24f, 0.09f, 0.2f),
             skyLight = floatArrayOf(0.36f, 0.32f, 0.6f), groundLight = floatArrayOf(0.24f, 0.17f, 0.2f),
             rim = floatArrayOf(1f, 0.52f, 0.36f), mist = floatArrayOf(0.4f, 0.17f, 0.17f),
+            grade = Grade(contrast = 0.3f, saturation = 1.06f, shadows = floatArrayOf(0.95f, 0.97f, 1.08f), lights = floatArrayOf(1.05f, 1f, 0.94f)),
         )
     }
 }

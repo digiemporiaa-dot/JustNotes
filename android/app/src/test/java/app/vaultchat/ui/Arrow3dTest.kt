@@ -103,6 +103,24 @@ class Arrow3dTest {
     }
 
     @Test
+    fun `between the two towers is open ground`() {
+        for (seed in 1..200) {
+            val field = Field.fromSeed(seed)
+            assertEquals(2, field.rocks.size)
+            // Nothing to stand on or to stop an arrow between the two pillars.
+            var x = field.rocks[0].right + 0.5
+            while (x < field.rocks[1].left - 0.5) {
+                assertEquals(0.0, field.standOn(x, 99.0), 0.0)
+                x += 0.5
+            }
+            val flat = Arrow.fly(Field(Vec(6.0, 0.0), Vec(34.0, 0.0), field.rocks.map { it.copy(top = 0.0) }, 0.0), Side.LEFT, Vec(30.0, 7.5))
+            assertTrue("an arrow low over the middle flies on", flat.points.last().x > Field.WIDTH / 2 + 2)
+        }
+        // The seeds keep the wind they had with the third pillar.
+        assertEquals(listOf(-1.5, -0.5, 1.0, -1.5, 2.0), listOf(1, 7, 42, 99, 1234).map { Field.fromSeed(it).wind })
+    }
+
+    @Test
     fun `a frame with every kind of arrow builds without gaps`() {
         val field = Field.fromSeed(7)
         val scene = Scene3d(field)
@@ -120,9 +138,9 @@ class Arrow3dTest {
         val frame = scene.frame(Snapshot3d(now, false, looks, arrows, hits), Camera3d(2400f, 1080f, false))
         assertTrue(frame.draws.size > 100)
         assertTrue(frame.particles.count > 20)
-        // The three torches and the light of the arrow, strike or blast that shines brightest.
-        assertEquals(4, frame.lightCount)
-        assertEquals(3, scene.frame(Snapshot3d(now, false, looks, emptyList(), emptyList()), Camera3d(2400f, 1080f, false)).lightCount)
+        // The two torches and the light of the arrow, strike or blast that shines brightest.
+        assertEquals(3, frame.lightCount)
+        assertEquals(2, scene.frame(Snapshot3d(now, false, looks, emptyList(), emptyList()), Camera3d(2400f, 1080f, false)).lightCount)
         for (d in frame.draws) {
             assertTrue("mesh ${d.mesh}", d.mesh in scene.meshes.indices)
             assertTrue("model", d.model.none { it.isNaN() || it.isInfinite() })
