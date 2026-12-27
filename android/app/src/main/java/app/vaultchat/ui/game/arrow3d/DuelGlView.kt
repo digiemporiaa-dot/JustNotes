@@ -20,7 +20,6 @@ import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.egl.EGLDisplay
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 /** True when this phone can draw the 3D games (OpenGL ES 3.0 or later). */
 fun supports3d(context: Context): Boolean {
@@ -28,15 +27,16 @@ fun supports3d(context: Context): Boolean {
     return am.deviceConfigurationInfo.reqGlEsVersion >= 0x30000
 }
 
-/** The highest frame rate the game asks the screen for (owner 2026-12-10: 60 to 90). */
-const val TARGET_FPS = 90f
+/** The frame rate the games ask the screen for: 60 (owner 2026-12-25; 60 to 90 before), which more phones can keep up steadily. */
+const val TARGET_FPS = 60f
 
-/** About this many pixels are drawn; a larger screen is drawn smaller and scaled up, so it stays smooth. */
-private const val MAX_PIXELS = 1_700_000f
+/** A frame sooner than this after the last one is left out, on a screen that stays faster than [TARGET_FPS]. */
+const val MIN_FRAME_NS = 10_000_000L
 
 /**
- * A 3D game's view (Arrow Duel, owner 2026-12-10; Jet Duel, 2026-12-24): an OpenGL surface that draws continuously, with 4× anti-aliasing where the
- * phone offers it, asking the screen for up to [TARGET_FPS] frames a second while it is shown.
+ * A 3D game's view (Arrow Duel, owner 2026-12-10; Jet Duel, 2026-12-24): an OpenGL surface that draws each snapshot it is shown
+ * ([DuelGlState.show]), with 4× anti-aliasing where the phone offers it, asking the screen for [TARGET_FPS] frames a second. On a
+ * phone that cannot keep that up it draws fewer pixels ([Quality]), and starts the next game that way.
  */
 @Composable
 fun <S : Any> DuelGlView(state: DuelGlState<S>, modifier: Modifier = Modifier) {
@@ -47,19 +47,36 @@ fun <S : Any> DuelGlView(state: DuelGlState<S>, modifier: Modifier = Modifier) {
         modifier = modifier,
         factory = { ctx ->
             GLSurfaceView(ctx).apply {
+                val saved = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                var level = saved.getInt(LEVEL, 0)
+                fun resize() {
+                    val w = state.viewWidth
+                    val h = state.viewHeight
+                    if (w <= 0 || h <= 0) return
+                    val k = Quality.scale(level, w, h)
+                    holder.setFixedSize((w * k).roundToInt(), (h * k).roundToInt())
+                }
                 setEGLContextClientVersion(3)
                 setEGLConfigChooser(MsaaChooser())
                 preserveEGLContextOnPause = true
-                setRenderer(DuelRenderer(state))
-                renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
-                addOnLayoutChangeListener { v, l, t, r, b, _, _, _, _ ->
+                setRenderer(
+                    DuelRenderer(state, Quality(level)) { to ->
+                        post {
+                            level = to
+                            saved.edit().putInt(LEVEL, to).apply()
+                            resize()
+                        }
+                    },
+                )
+                renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
+                state.draw = ::requestRender
+                addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
                     val w = r - l
                     val h = b - t
                     if (w <= 0 || h <= 0 || (w == state.viewWidth && h == state.viewHeight)) return@addOnLayoutChangeListener
                     state.viewWidth = w
                     state.viewHeight = h
-                    val k = minOf(1f, sqrt(MAX_PIXELS / (w.toFloat() * h)))
-                    (v as GLSurfaceView).holder.setFixedSize((w * k).roundToInt(), (h * k).roundToInt())
+                    resize()
                 }
                 this.holder.addCallback(object : SurfaceHolder.Callback {
                     override fun surfaceCreated(h: SurfaceHolder) {
@@ -74,7 +91,7 @@ fun <S : Any> DuelGlView(state: DuelGlState<S>, modifier: Modifier = Modifier) {
             }
         },
     )
-    // Pause drawing with the app; ask the screen for its fastest mode up to 90 Hz while the game is shown.
+    // Pause drawing with the app; ask the screen for its fastest mode up to 60 Hz while the game is shown.
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -100,11 +117,17 @@ fun <S : Any> DuelGlView(state: DuelGlState<S>, modifier: Modifier = Modifier) {
         onDispose {
             lifecycle.removeObserver(observer)
             if (window != null) window.attributes = window.attributes.also { it.preferredDisplayModeId = before }
+            state.draw = null
             viewRef.view?.onPause()
             viewRef.view = null
         }
     }
 }
+
+private const val PREFS = "games_3d"
+
+/** The [Quality] level this phone keeps up. */
+private const val LEVEL = "level"
 
 /** Keeps the surface view for the lifecycle callbacks. */
 private class ViewHolder3d {

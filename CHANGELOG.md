@@ -5,6 +5,10 @@ Versions of the Android app (`versionName`) and the backend (`package.json`). Th
 
 ## Unreleased
 
+### Games
+- **Smoother:** Arrow Duel and Jet Duel are made for a steady 60 frames a second. They look the same but are much lighter to draw, and on a phone that
+  still cannot keep up the picture gets a little less sharp instead of stuttering.
+
 ### Reminders
 - **EMI reminders stay:** the water reminder no longer takes an unread EMI reminder away.
 - **After a restart** a medicine you missed rings with the alarm sound; on Android 15 and later the app could close instead.

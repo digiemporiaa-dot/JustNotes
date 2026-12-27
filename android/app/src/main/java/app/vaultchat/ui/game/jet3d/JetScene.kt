@@ -105,16 +105,16 @@ class JetScene(val arena: Arena, private val visibleH: Float) : World3d<JetSnaps
     override val meshes: List<Mesh> = UNIT_SHAPES + statics.map { it.mesh }
     override val look: Look3d = DUSK
 
-    private val staticDraws = statics.mapIndexed { i, s ->
-        Draw(Scene3d.FIRST_STATIC + i, Mat4.identity(), s.color, s.material, s.rough, shadow = s.shadow, cull = s.cull)
+    override val scenery: List<Draw> = statics.mapIndexed { i, s ->
+        Draw(Scene3d.FIRST_STATIC + i, Mat4.identity(), s.color, s.material, s.rough, shadow = s.shadow, cull = s.cull, fixed = true)
     }
 
     private class Light(val at: V3, val reach: Float, val color: FloatArray)
 
     override fun draw(snapshot: JetSnapshot, width: Float, height: Float): Frame3d {
         val camera = JetCamera(width, height, snapshot.camX, snapshot.camY, visibleH)
-        val out = ArrayList<Draw>(staticDraws.size + 160)
-        out += staticDraws
+        val out = ArrayList<Draw>(scenery.size + 160)
+        out += scenery
         val fx = Particles()
         val timeS = (snapshot.nowMs % 3_600_000L) / 1000f
         val lights = ArrayList<Light>()

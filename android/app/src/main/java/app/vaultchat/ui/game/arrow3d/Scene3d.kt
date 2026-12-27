@@ -26,6 +26,8 @@ class Draw(
     val alpha: Float = 1f,
     val shadow: Boolean = true,
     val cull: Boolean = true,
+    /** Part of the scenery: always there, never moved ([model] is not looked at). */
+    val fixed: Boolean = false,
 )
 
 /** How one archer looks this frame (copied from the game screen, so the drawing thread never reads live state). */
@@ -148,8 +150,8 @@ class Scene3d(val field: Field) : World3d<Snapshot3d> {
 
     private val model = ArcherModel(ArcherModel.Ids(FIRST_STATIC + statics.size), field.wind.toFloat())
 
-    private val staticDraws = statics.mapIndexed { i, s ->
-        Draw(FIRST_STATIC + i, Mat4.identity(), s.color, s.material, s.rough, shadow = s.shadow, cull = s.cull)
+    override val scenery: List<Draw> = statics.mapIndexed { i, s ->
+        Draw(FIRST_STATIC + i, Mat4.identity(), s.color, s.material, s.rough, shadow = s.shadow, cull = s.cull, fixed = true)
     }
 
     val lightViewProj: FloatArray = lightBox(SUN, V3(20f, 4f, -4f), -16f..56f, -1f..24f, -24f..10f)
@@ -161,8 +163,8 @@ class Scene3d(val field: Field) : World3d<Snapshot3d> {
     private val torches = Scenery.torches(field).take(Shaders.MAX_LIGHTS)
 
     fun frame(s: Snapshot3d, camera: Camera3d): Frame3d {
-        val out = ArrayList<Draw>(staticDraws.size + 160)
-        out += staticDraws
+        val out = ArrayList<Draw>(scenery.size + 160)
+        out += scenery
         val particles = Particles()
         val timeS = (s.nowMs % 3_600_000L) / 1000f
         for (a in s.archers) {

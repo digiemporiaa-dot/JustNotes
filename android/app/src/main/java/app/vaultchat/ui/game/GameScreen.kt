@@ -85,6 +85,7 @@ import app.vaultchat.domain.game.DuelState
 import app.vaultchat.domain.game.GameLink
 import app.vaultchat.domain.game.GameRepository
 import app.vaultchat.domain.game.Side
+import app.vaultchat.domain.game.Soldier
 import app.vaultchat.domain.game.Sticks
 import app.vaultchat.domain.game.Vec
 import app.vaultchat.domain.game.Weapon
@@ -93,6 +94,7 @@ import app.vaultchat.domain.treat.TreatKind
 import app.vaultchat.ui.components.AppIcons
 import app.vaultchat.ui.game.arrow3d.DuelGlState
 import app.vaultchat.ui.game.arrow3d.DuelGlView
+import app.vaultchat.ui.game.arrow3d.MIN_FRAME_NS
 import app.vaultchat.ui.game.arrow3d.supports3d
 import app.vaultchat.ui.game.jet3d.JetScene
 import app.vaultchat.ui.game.jet3d.JetSnapshot
@@ -102,6 +104,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -133,7 +137,9 @@ class GameViewModel(repo: GameRepository, signals: RealtimeSignals?, link: GameL
 @Composable
 fun GameScreen(viewModel: GameViewModel, peerName: String, acceptOnOpen: Boolean, onClose: () -> Unit, onBuckets: () -> Unit = {}) {
     val controller = viewModel.controller
-    val state by controller.state.collectAsStateWithLifecycle()
+    // Without what changes every frame: the cards, buttons and texts are then not made again 60 times a second.
+    val steady = remember(controller) { controller.state.map { it.steady() }.distinctUntilChanged() }
+    val state by steady.collectAsStateWithLifecycle(controller.state.value.steady())
     val context = LocalContext.current
     LandscapeGameWindow(context)
 
@@ -240,7 +246,7 @@ private fun ArenaField(controller: DuelController, state: DuelState, peerName: S
     }
     LaunchedEffect(gl, arena, use3d) {
         if (!use3d || (gl.scene as? JetScene)?.arena === arena) return@LaunchedEffect
-        gl.scene = withContext(Dispatchers.Default) { JetScene(arena, ArenaView.VISIBLE_H.toFloat()) }
+        withContext(Dispatchers.Default) { gl.load(JetScene(arena, ArenaView.VISIBLE_H.toFloat())) }
         sceneReady = true
     }
     val three = use3d && sceneReady
@@ -249,6 +255,7 @@ private fun ArenaField(controller: DuelController, state: DuelState, peerName: S
         var last = 0L
         while (true) {
             withFrameNanos { now ->
+                if (last != 0L && now - last < MIN_FRAME_NS) return@withFrameNanos
                 val dt = if (last == 0L) 1.0 / 60 else ((now - last) / 1e9).coerceIn(0.0, 0.05)
                 last = now
                 controller.frame(thumbs.sticks())
@@ -321,7 +328,7 @@ private fun ArenaField(controller: DuelController, state: DuelState, peerName: S
         val view = ArenaView(still.width, still.height, still.camX + shake.x, still.camY + shake.y, still.scale)
         if (s.phase != DuelPhase.OVER) overAt[0] = 0L else if (overAt[0] == 0L) overAt[0] = now
         if (three) {
-            gl.snapshot.set(JetSnapshot(now, view.camX.toFloat(), view.camY.toFloat(), listOf(look(s, false, now, walk[1], overAt[0]), look(s, true, now, walk[0], overAt[0])), s.bullets, s.impacts))
+            gl.show(JetSnapshot(now, view.camX.toFloat(), view.camY.toFloat(), listOf(look(s, false, now, walk[1], overAt[0]), look(s, true, now, walk[0], overAt[0])), s.bullets, s.impacts))
             drawNameTag(view, s.peer.feet, peerName, DuelColors.Peer, text)
             if (thumbs.rightId != null && !s.myDown(now) && s.phase != DuelPhase.OVER) drawAimGuide(view, arena, s.me, s.myAim)
             drawImpacts(view, s.impacts, now, text, headshot, effects = false)
@@ -346,6 +353,21 @@ private fun ArenaField(controller: DuelController, state: DuelState, peerName: S
         }
     }
 }
+
+/**
+ * The state without what moves every frame (the arena reads that by itself as it draws), the fuel in steps too small to
+ * see: the rest of the screen is made again only when something on it changes (owner 2026-12-25, "60 frame krna hai smooth").
+ */
+private fun DuelState.steady() = copy(
+    me = Soldier(0.0, 0.0, fuel = Math.round(me.fuel * 40) / 40.0),
+    peer = Soldier(0.0, 0.0),
+    myAim = 0.0,
+    peerAim = 0.0,
+    myLastShotMs = 0,
+    peerLastShotMs = 0,
+    bullets = emptyList(),
+    impacts = emptyList(),
+)
 
 /** One trooper for the 3D view, copied from the state on the main thread. */
 private fun look(s: DuelState, mine: Boolean, now: Long, walk: Double, overAt: Long): TrooperLook {

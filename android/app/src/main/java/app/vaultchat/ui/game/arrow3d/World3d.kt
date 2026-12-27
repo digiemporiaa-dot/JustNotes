@@ -16,6 +16,9 @@ interface View3d {
 interface World3d<S : Any> {
     /** Every mesh, by id. */
     val meshes: List<Mesh>
+
+    /** What stands still, the same in every frame ([Draw.fixed]). */
+    val scenery: List<Draw>
     val look: Look3d
 
     /** The frame for [snapshot] on a view of [width] × [height] pixels. */
