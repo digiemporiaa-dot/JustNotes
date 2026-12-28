@@ -85,7 +85,7 @@ fun MiniCall(session: CallSession, onOpen: (video: Boolean, peerUsername: String
             }
         if (video && remoteVideo != null) {
             Box(modifier = place.padding(top = 64.dp).size(width = 108.dp, height = 156.dp).clip(RoundedCornerShape(14.dp)).background(Color.Black)) {
-                VideoView(session.media.room, remoteVideo, mirror = false, modifier = Modifier.fillMaxSize())
+                VideoView(session.media, remoteVideo, mirror = false, modifier = Modifier.fillMaxSize())
                 // The video view takes no touches itself; this layer makes the picture tappable.
                 Box(modifier = Modifier.fillMaxSize().clickable(onClickLabel = stringResource(R.string.call_return), onClick = open))
             }

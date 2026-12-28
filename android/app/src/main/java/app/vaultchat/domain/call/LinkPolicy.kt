@@ -27,6 +27,11 @@ data class LinkReading(
     val upBps: Double? = null,
     /** The received picture's short side, px; null while none comes in. */
     val recvSize: Int? = null,
+    /**
+     * Whether more video comes in than the connection carries: packets get lost or queue up for long. Only then does a smaller
+     * picture help. A stop without loss, or uneven arrival (jitter), is not that (measured 2026-12-24: as many stops at 360p).
+     */
+    val crowded: LinkLevel = LinkLevel.GOOD,
 )
 
 /** Reads one interval. Thresholds are deliberately simple; tune them from real calls (docs/IMPLEMENTATION_PLAN.md). */
@@ -48,6 +53,11 @@ fun readLink(prev: StatsSample?, now: StatsSample): LinkReading {
         (lossIn ?: 0.0) >= 2 || (jitter ?: 0.0) >= 40 || (rtt ?: 0.0) >= 350 || freezes >= 1 -> LinkLevel.SHAKY
         else -> LinkLevel.GOOD
     }
+    val crowded = when {
+        (lossIn ?: 0.0) >= 8 || (rtt ?: 0.0) >= 600 -> LinkLevel.BAD
+        (lossIn ?: 0.0) >= 3 || (rtt ?: 0.0) >= 350 -> LinkLevel.SHAKY
+        else -> LinkLevel.GOOD
+    }
     val bandwidthLimited = now.qualityLimitation == "bandwidth"
     // The estimate only means something while video goes out (with the camera off or paused it sinks to the voice).
     val estimate = now.availableOutgoingBitrate.takeIf { now.sendWidth != null }
@@ -56,11 +66,11 @@ fun readLink(prev: StatsSample?, now: StatsSample): LinkReading {
         (lossOut ?: 0.0) >= 2 || (rtt ?: 0.0) >= 350 || (estimate != null && estimate < 600_000) || bandwidthLimited -> LinkLevel.SHAKY
         else -> LinkLevel.GOOD
     }
-    return LinkReading(down, up, lossIn, lossOut, jitter, rtt, freezes, cpuLimited = now.qualityLimitation == "cpu", upBps = estimate, recvSize = now.recvSize)
+    return LinkReading(down, up, lossIn, lossOut, jitter, rtt, freezes, cpuLimited = now.qualityLimitation == "cpu", upBps = estimate, recvSize = now.recvSize, crowded = crowded)
 }
 
-/** The largest picture this phone asks of the other one: no limit, 720p, 360p or 180p. */
-enum class ReceiveCap { NONE, HIGH, MEDIUM, LOW }
+/** The largest picture this phone asks of the other one, by its short side ([px]; null: no limit). */
+enum class ReceiveCap(val px: Int?) { NONE(null), P720(720), P540(540), P360(360), P180(180) }
 
 /** What the call should do now; the media layer acts on changes only. */
 data class LinkAdvice(
@@ -90,7 +100,9 @@ data class LinkAdvice(
 class LinkPolicy {
     private var advice = LinkAdvice()
     private var downWeak = 0
-    private var downBad = 0
+    private var crowded = 0
+    private var veryCrowded = 0
+    private var clear = 0
     private var downGood = 0
     private var upBad = 0
     private var upGood = 0
@@ -103,7 +115,8 @@ class LinkPolicy {
     private var largeDrops = 0
     private val videoPauses = Patience()
     private val sizeDrops = Patience()
-    private val receiveDrops = Patience()
+    /** At most a minute: a picture that stays small for long is what the owner saw as "dhundhli" (2026-12-28). */
+    private val receiveDrops = Patience(longest = 3)
     private val smoothDrops = Patience()
     private var fast = 0
     private var notFast = 0
@@ -112,39 +125,48 @@ class LinkPolicy {
 
     fun update(r: LinkReading, nowMs: Long): LinkAdvice {
         downWeak = if (r.down != LinkLevel.GOOD) downWeak + 1 else 0
-        downBad = if (r.down == LinkLevel.BAD) downBad + 1 else 0
+        crowded = if (r.crowded != LinkLevel.GOOD) crowded + 1 else 0
+        veryCrowded = if (r.crowded == LinkLevel.BAD) veryCrowded + 1 else 0
+        clear = if (r.crowded == LinkLevel.GOOD) clear + 1 else 0
         downGood = if (r.down == LinkLevel.GOOD) downGood + 1 else 0
         upBad = if (r.up == LinkLevel.BAD) upBad + 1 else 0
         upGood = if (r.up == LinkLevel.GOOD) upGood + 1 else 0
-        veryBad = if (r.down == LinkLevel.BAD || r.up == LinkLevel.BAD) veryBad + 1 else 0
-        allGood = if (r.down == LinkLevel.GOOD && r.up == LinkLevel.GOOD) allGood + 1 else 0
+        veryBad = if (r.crowded == LinkLevel.BAD || r.up == LinkLevel.BAD) veryBad + 1 else 0
+        allGood = if (r.crowded == LinkLevel.GOOD && r.up == LinkLevel.GOOD) allGood + 1 else 0
         cpu = if (r.cpuLimited) cpu + 1 else 0
 
         var cap = advice.receiveCap
         when {
-            downBad >= DOWN_AFTER && cap != ReceiveCap.LOW -> {
-                if (cap == ReceiveCap.NONE && (r.recvSize ?: 0) > LARGE) largeDrops++
-                cap = ReceiveCap.LOW
-            }
-            // One size at a time: from more than 720p first to 720p. What is 720p already goes to 360p.
+            // More than 720p is given up at the first trouble of any kind, stops included: it is the hardest to deliver.
             downWeak >= DOWN_AFTER && cap == ReceiveCap.NONE && (r.recvSize ?: 0) > LARGE -> {
-                cap = ReceiveCap.HIGH
+                cap = ReceiveCap.P720
                 largeDrops++
                 downWeak = 0
+                crowded = 0
+                veryCrowded = 0
             }
-            downWeak >= DOWN_AFTER && cap < ReceiveCap.MEDIUM -> cap = ReceiveCap.MEDIUM
-            downGood >= UP_AFTER * receiveDrops.factor && cap != ReceiveCap.NONE && nowMs - lastCapChangeAt >= HOLD_MS -> {
-                cap = when (cap) {
-                    ReceiveCap.LOW -> ReceiveCap.MEDIUM
-                    ReceiveCap.MEDIUM -> ReceiveCap.HIGH
-                    // Too much for this connection twice: 720p for the rest of the call (owner 2026-12-24).
-                    else -> if (largeDrops >= LARGE_TRIES) ReceiveCap.HIGH else ReceiveCap.NONE
-                }
-                downGood = 0
+            // Below that only when the connection really carries too little, one size at a time.
+            veryCrowded >= DOWN_AFTER && cap < ReceiveCap.P180 -> {
+                cap = if (cap < ReceiveCap.P360) ReceiveCap.P360 else ReceiveCap.P180
+                crowded = 0
+                veryCrowded = 0
+            }
+            crowded >= DOWN_AFTER && cap < ReceiveCap.P360 -> {
+                cap = if (cap < ReceiveCap.P540) ReceiveCap.P540 else ReceiveCap.P360
+                crowded = 0
+                veryCrowded = 0
+            }
+            cap == ReceiveCap.P720 -> {
+                // Too much for this connection twice: 720p for the rest of the call (owner 2026-12-24).
+                if (largeDrops < LARGE_TRIES && downGood >= UP_AFTER && nowMs - lastCapChangeAt >= HOLD_MS) cap = ReceiveCap.NONE
+            }
+            clear >= UP_AFTER * receiveDrops.factor && cap != ReceiveCap.NONE && nowMs - lastCapChangeAt >= HOLD_MS -> {
+                cap = ReceiveCap.entries[cap.ordinal - 1]
+                clear = 0
             }
         }
         if (cap != advice.receiveCap) lastCapChangeAt = nowMs
-        receiveDrops.follow(lowered = cap != ReceiveCap.NONE, nowMs)
+        receiveDrops.follow(lowered = cap > ReceiveCap.P720, nowMs)
 
         val sendSmall = when {
             upBad >= DOWN_AFTER -> true
@@ -186,14 +208,14 @@ class LinkPolicy {
      * stopped again every half minute. Each time in a row the wait before going back up is three times longer (20 s, 1 min,
      * 3 min); [CALM_MS] without trouble starts over.
      */
-    private class Patience {
+    private class Patience(private val longest: Int = 9) {
         private var times = 0
         private var lowered = false
         private var raisedAt = 0L
         val factor: Int get() = when {
             times <= 1 -> 1
             times == 2 -> 3
-            else -> 9
+            else -> longest
         }
 
         fun follow(lowered: Boolean, nowMs: Long) {

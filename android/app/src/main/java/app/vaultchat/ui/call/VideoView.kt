@@ -10,7 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import io.livekit.android.renderer.TextureViewRenderer
-import io.livekit.android.room.Room
+import app.vaultchat.platform.call.LiveKitMediaSession
 import io.livekit.android.room.track.RemoteVideoTrack
 import io.livekit.android.room.track.Track
 import io.livekit.android.room.track.VideoTrack
@@ -25,13 +25,13 @@ import io.livekit.android.room.track.video.ViewVisibility
  * sizes). Null: the real size of the view, as before.
  */
 @Composable
-fun VideoView(room: Room, track: VideoTrack?, mirror: Boolean, modifier: Modifier = Modifier, maxHeight: Int? = null) {
+fun VideoView(media: LiveKitMediaSession, track: VideoTrack?, mirror: Boolean, modifier: Modifier = Modifier, maxHeight: Int? = null) {
     var renderer by remember { mutableStateOf<TextureViewRenderer?>(null) }
     val cap = remember { CapHolder() }
     AndroidView(
         factory = { ctx ->
             TextureViewRenderer(ctx).also {
-                room.initVideoRenderer(it)
+                media.showOn(it)
                 it.setMirror(mirror)
                 renderer = it
             }

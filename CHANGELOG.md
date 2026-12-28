@@ -49,6 +49,9 @@ Versions of the Android app (`versionName`) and the backend (`package.json`). Th
   arrows light up what is near. The archer facing left is no longer drawn inside out.
 
 ### Calls
+- **Sharper picture:** the other person's video no longer turns small and blurred because of a short stop, only when the network really carries too little,
+  and it comes back faster. It is also sharpened a little on your screen. Both phones need this update.
+- **Brighter in the dark:** a dark camera picture is brightened by itself, with stronger colours; night mode still gives the most.
 - **Fewer picture stops:** video is held back by 0.1 to 0.2 seconds, so short hiccups of the network do not show. Needs the new server.
 - **Steadier picture:** the size changes in steps, and stays at 720p when 1080p was too much twice in a call.
 - **End means end:** the microphone and camera stop the moment you tap End, also on a bad network, and a call you cancel right away no longer
