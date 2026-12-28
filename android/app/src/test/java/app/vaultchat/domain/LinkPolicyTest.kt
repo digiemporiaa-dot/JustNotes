@@ -17,8 +17,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LinkPolicyTest {
-    private fun reading(down: LinkLevel = LinkLevel.GOOD, up: LinkLevel = LinkLevel.GOOD, cpu: Boolean = false) =
-        LinkReading(down, up, lossInPct = 0.0, lossOutPct = 0.0, jitterMs = 10.0, rttMs = 50.0, newFreezes = 0, cpuLimited = cpu)
+    private fun reading(down: LinkLevel = LinkLevel.GOOD, up: LinkLevel = LinkLevel.GOOD, cpu: Boolean = false, crowded: LinkLevel = down) =
+        LinkReading(down, up, lossInPct = 0.0, lossOutPct = 0.0, jitterMs = 10.0, rttMs = 50.0, newFreezes = 0, cpuLimited = cpu, crowded = crowded)
 
     /** Feeds [n] readings 2 s apart from [startMs]; returns the time after the last. */
     private fun LinkPolicy.feed(n: Int, r: LinkReading, startMs: Long): Long {
@@ -61,49 +61,80 @@ class LinkPolicyTest {
     }
 
     @Test
-    fun `received video is held down fast and let up slowly, one step at a time`() {
+    fun `on a connection that carries too little the picture gets smaller one size at a time, and slowly larger again`() {
         val p = LinkPolicy()
-        var t = p.feed(1, reading(down = LinkLevel.SHAKY), 0)
-        assertEquals(ReceiveCap.NONE, p.current.receiveCap)
-        t = p.feed(1, reading(down = LinkLevel.SHAKY), t)
-        assertEquals(ReceiveCap.MEDIUM, p.current.receiveCap)
-        t = p.feed(2, reading(down = LinkLevel.BAD), t)
-        assertEquals(ReceiveCap.LOW, p.current.receiveCap)
-        // A short good spell does not lift it.
-        t = p.feed(5, reading(), t)
-        assertEquals(ReceiveCap.LOW, p.current.receiveCap)
-        // A long one lifts it one step, then another long one the rest.
-        t = p.feed(5, reading(), t)
-        assertEquals(ReceiveCap.MEDIUM, p.current.receiveCap)
-        t = p.feed(9, reading(), t)
-        assertEquals(ReceiveCap.MEDIUM, p.current.receiveCap)
-        t = p.feed(1, reading(), t)
-        assertEquals(ReceiveCap.HIGH, p.current.receiveCap)
-        p.feed(10, reading(), t)
-        assertEquals(ReceiveCap.NONE, p.current.receiveCap)
+        val sizes = mutableListOf<ReceiveCap>()
+        fun LinkPolicy.step(n: Int, r: LinkReading, from: Long) = feed(n, r, from).also { sizes += current.receiveCap }
+        var t = p.step(1, reading(down = LinkLevel.SHAKY), 0)
+        t = p.step(1, reading(down = LinkLevel.SHAKY), t)
+        t = p.step(2, reading(down = LinkLevel.SHAKY), t)
+        // Only a really bad one goes to 180p.
+        t = p.step(10, reading(down = LinkLevel.SHAKY), t)
+        t = p.step(2, reading(down = LinkLevel.BAD), t)
+        assertEquals(listOf(ReceiveCap.NONE, ReceiveCap.P540, ReceiveCap.P360, ReceiveCap.P360, ReceiveCap.P180), sizes)
+        sizes.clear()
+        t = p.step(9, reading(), t)
+        repeat(4) { t = p.step(if (it == 0) 1 else 10, reading(), t) }
+        assertEquals(listOf(ReceiveCap.P180, ReceiveCap.P360, ReceiveCap.P540, ReceiveCap.P720, ReceiveCap.NONE), sizes)
     }
 
     @Test
-    fun `1080p goes down and up through 720p, and stays there after the second time`() {
+    fun `a very bad connection goes to 360p at once`() {
         val p = LinkPolicy()
-        val large = 1080
-        fun weak(size: Int) = reading(down = LinkLevel.SHAKY).copy(recvSize = size)
+        p.feed(2, reading(down = LinkLevel.BAD), 0)
+        assertEquals(ReceiveCap.P360, p.current.receiveCap)
+    }
+
+    @Test
+    fun `picture stops and uneven arrival alone never make a 720p picture small`() {
+        // The owner's calls of 2026-12-24: up to 11 stops a minute with hardly any loss. The picture was at 360p for most of them.
+        val prev = StatsSample(atMs = 0, packetsReceived = 1_000, freezeCount = 1, recvWidth = 720, recvHeight = 1280)
+        val stopped = readLink(prev, StatsSample(atMs = 2_000, packetsReceived = 1_600, packetsLost = 3, freezeCount = 3, jitterMs = 70.0, rttMs = 90.0, recvWidth = 720, recvHeight = 1280))
+        assertEquals("shown as shaky", LinkLevel.SHAKY, stopped.down)
+        assertEquals(LinkLevel.GOOD, stopped.crowded)
+        val p = LinkPolicy()
+        p.feed(300, stopped, 0)
+        assertEquals(ReceiveCap.NONE, p.current.receiveCap)
+        assertFalse(p.current.audioOnly)
+    }
+
+    @Test
+    fun `loss or a long queue is what makes it smaller`() {
+        val prev = StatsSample(atMs = 0, packetsReceived = 1_000)
+        assertEquals(LinkLevel.SHAKY, readLink(prev, StatsSample(atMs = 2_000, packetsReceived = 1_096, packetsLost = 4)).crowded)
+        assertEquals(LinkLevel.BAD, readLink(prev, StatsSample(atMs = 2_000, packetsReceived = 1_090, packetsLost = 10)).crowded)
+        assertEquals(LinkLevel.SHAKY, readLink(prev, StatsSample(atMs = 2_000, packetsReceived = 1_100, rttMs = 400.0)).crowded)
+        assertEquals(LinkLevel.GOOD, readLink(prev, StatsSample(atMs = 2_000, packetsReceived = 1_100, rttMs = 120.0, jitterMs = 90.0)).crowded)
+    }
+
+    @Test
+    fun `1080p goes down to 720p at the first trouble, and stays there after the second time`() {
+        val p = LinkPolicy()
+        val stops = reading(down = LinkLevel.SHAKY, crowded = LinkLevel.GOOD).copy(recvSize = 1080)
         fun good(size: Int) = reading().copy(recvSize = size)
-        var t = p.feed(2, weak(large), 0)
-        assertEquals(ReceiveCap.HIGH, p.current.receiveCap)
-        // Still weak at 720p: only after two more samples 360p.
-        t = p.feed(1, weak(720), t)
-        assertEquals(ReceiveCap.HIGH, p.current.receiveCap)
-        t = p.feed(1, weak(720), t)
-        assertEquals(ReceiveCap.MEDIUM, p.current.receiveCap)
-        t = p.feed(10, good(360), t)
-        assertEquals("not straight to 1080p", ReceiveCap.HIGH, p.current.receiveCap)
+        var t = p.feed(2, stops, 0)
+        assertEquals(ReceiveCap.P720, p.current.receiveCap)
+        // Stops at 720p leave it there.
+        t = p.feed(20, stops.copy(recvSize = 720), t)
+        assertEquals(ReceiveCap.P720, p.current.receiveCap)
         t = p.feed(10, good(720), t)
         assertEquals(ReceiveCap.NONE, p.current.receiveCap)
-        t = p.feed(2, weak(large), t)
-        assertEquals(ReceiveCap.HIGH, p.current.receiveCap)
+        t = p.feed(2, stops, t)
         p.feed(300, good(720), t)
-        assertEquals("ten good minutes later", ReceiveCap.HIGH, p.current.receiveCap)
+        assertEquals("ten good minutes later", ReceiveCap.P720, p.current.receiveCap)
+    }
+
+    @Test
+    fun `after repeated trouble the picture is full again within about three minutes, not ten`() {
+        val p = LinkPolicy()
+        var t = 0L
+        repeat(6) {
+            t = p.feed(4, reading(down = LinkLevel.SHAKY), t)
+            assertEquals(ReceiveCap.P360, p.current.receiveCap)
+            val from = t
+            while (p.current.receiveCap > ReceiveCap.P720) t = p.feed(1, reading(), t)
+            assertTrue("${(t - from) / 1000} s", t - from <= 125_000)
+        }
     }
 
     @Test

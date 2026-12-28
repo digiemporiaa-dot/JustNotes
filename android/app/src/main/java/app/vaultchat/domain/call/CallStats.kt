@@ -49,6 +49,8 @@ data class StatsSample(
     val sourceFrames: Long? = null,
     /** Video frames this phone has encoded so far, all layers (outbound-rtp); null where not reported. */
     val framesEncoded: Long? = null,
+    /** What encodes the sent video (e.g. a chip's encoder or "libvpx"), as WebRTC names it. */
+    val encoder: String? = null,
 ) {
     /** The received picture's short side (the phone may be held either way), px. */
     val recvSize: Int? get() = if (recvWidth != null && recvHeight != null) minOf(recvWidth, recvHeight) else null
@@ -132,6 +134,7 @@ object WebRtcStats {
                 .mapNotNull { it.num("frames")?.toLong() }.takeIf { it.isNotEmpty() }?.sum(),
             framesEncoded = publisher.filter { it.type == "outbound-rtp" && it.kind() == "video" }
                 .mapNotNull { it.num("framesEncoded")?.toLong() }.takeIf { it.isNotEmpty() }?.sum(),
+            encoder = outVideo?.str("encoderImplementation")?.take(40),
         )
     }
 
@@ -183,6 +186,10 @@ class CallStatsAggregator {
             // How long the picture stood still in all, and how often it changed size (owner 2026-12-24).
             "videoFreezeSec" to round1(increase { (it.freezeSec * 1000).toLong() } / 1000.0),
             "recvSizeChanges" to samples.mapNotNull { it.recvSize }.zipWithNext().count { (a, b) -> a != b },
+            // How sharp the call really was: the usual size, and how much of it was small (owner 2026-12-28).
+            "recvSizeMid" to samples.mapNotNull { it.recvSize }.sorted().let { if (it.isEmpty()) null else it[it.size / 2] },
+            "recvSmallPct" to samples.mapNotNull { it.recvSize }.let { s -> if (s.isEmpty()) null else round1(100.0 * s.count { it < 540 } / s.size) },
+            "encoder" to samples.mapNotNull { it.encoder }.lastOrNull(),
             "audioConcealmentEvents" to increase { it.concealmentEvents },
             "path" to listOfNotNull(last.candidateType, last.protocol).joinToString("/").ifEmpty { null },
         )

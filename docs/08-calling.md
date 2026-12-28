@@ -249,7 +249,7 @@ from there is still to be read from a call (Admin Console → Calls, `rttMsAvg`)
   itself when the upload falls.
 - **30 fps, 60 only on a fast upload.** 60 fps starts after 20 s of a good link with at least 5 Mbps to spare and stops within 4 s when it
   falls below 4.3 Mbps, gets lossy or the phone cannot keep up (`LinkAdvice.smooth`); each time in a row it waits longer.
-- **A weak receiver asks for less.** Topic `vaultchat.video_max`, payload `720`, `360`, `180` or `0` (no limit), reliable, repeated every 10 s while a limit
+- **A weak receiver asks for less.** Topic `vaultchat.video_max`, payload `720`, `540`, `360`, `180` or `0` (no limit), reliable, repeated every 10 s while a limit
   holds. The sender scales the encoder down (`SentVideo`), the camera is not touched. Also used while the call is minimised (360p). An older
   app does not ask: on a weak network it gets the full picture or none, so both phones should be updated. An older sender still sends three
   copies and is limited through the height the view reports, as before.
@@ -265,6 +265,20 @@ from there is still to be read from a call (Admin Console → Calls, `rttMsAvg`)
   aims at ten times the jitter within them (`pkg/sfu/playoutdelay.go`, read 2026-12-24). It hides short bursts, not a delay of half a second or more.
 - **Steps:** a picture above 720p goes down to 720p before 360p and comes back up the same way; after the second time it stays at 720p for the call
   (`LinkPolicy`). An older app does not know `720` and sends its full size.
+
+### Sharper, brighter picture (owner 2026-12-28: "sharpness nahi hai, dhundhli, andhera ya rang feeke")
+
+- **Small only when it helps.** Until now a single picture stop or uneven arrival (jitter) in two samples in a row was enough for 360p, and coming back
+  took up to minutes. With 5 stops a minute at random, a simulated 10 minute call spent 62 % of its time at 360p or less, with 11 stops 93 %. Now
+  only loss (3 % or more) or a round trip of 350 ms or more (`LinkReading.crowded`) makes a picture of 720p smaller, in steps 540p, 360p and, when really
+  bad, 180p; the longest wait before the next step up is 1 min instead of 3. Above 720p any trouble still gives 720p. The video also stops
+  altogether only for those reasons. **Risk:** if small pictures did prevent some stops, there are more of them now; compare `videoFreezes`.
+- **Sharpened on the screen.** `SharpDrawer` draws call video with contrast adaptive sharpening and 10 % more colour, on the graphics chip of the phone
+  that shows it. Phones with little memory get the colour only. Measured (computer, `ConferenceMotion`, libvpx realtime, SSIM against the source):
+  360p 0.893 → 0.898, 540p 0.934 → 0.937, with edges 10-19 % stronger. At full size it moves away from the source (0.952 → 0.948 at the weakest
+  strength tried), so a picture that is not enlarged gets less, and one shown smaller none.
+- **Light by itself.** `AutoLight` measures the middle of the camera's picture twice a second and brightens a dark one slowly (full lift after about 8 s),
+  with stronger colours. A bright one is untouched. Paused with night mode when the phone cannot keep up. Night mode is the full lift at once.
 
 **Since 2026-12-23 (audit fixes):** Video that was
 paused for a weak connection comes back after 20 s, then 1 min, then 3 min of a good one, if it keeps failing. A phone with little memory
@@ -433,7 +447,7 @@ No media, no IP addresses, no location. A hidden "debug overlay" shows live valu
 reads `Room.getPublisherRTCStats` / `getSubscriberRTCStats` (API names checked in the livekit-android
 2.29.1 sources). Summary keys: `rttMsMin/Avg/Max`, `jitterMsAvg/Max`, `lossPct`, `sendKbpsAvg`,
 `recvKbpsAvg`, `sendResMax`, `recvResMax`, `sendFpsAvg`, `recvFpsAvg`, `qualityLimitedPct`,
-`qualityLimitation`, `videoFreezes`, `videoFreezeSec`, `recvSizeChanges`, `audioConcealmentEvents`, `path`, `statsSamples`.
+`qualityLimitation`, `videoFreezes`, `videoFreezeSec`, `recvSizeChanges`, `recvSizeMid` (the usual short side), `recvSmallPct` (share of samples below 540), `encoder`, `audioConcealmentEvents`, `path`, `statsSamples`.
 
 ## 12. Battery and thermal
 

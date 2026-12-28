@@ -80,6 +80,19 @@ class CallStatsTest {
         assertEquals(4L, s["videoFreezes"])
         assertEquals(1.9, s["videoFreezeSec"])
         assertEquals(2, s["recvSizeChanges"])
+        assertEquals("the usual size", 1080, s["recvSizeMid"])
+        assertEquals("one of four samples was small", 25.0, s["recvSmallPct"])
+    }
+
+    @Test
+    fun `the call record names the encoder and stays within the server's limits`() {
+        val publisher = listOf(RawStat("o", "outbound-rtp", mapOf("kind" to "video", "frameWidth" to 1280.0, "encoderImplementation" to "SimulcastEncoderAdapter (c2.vendor.vp8.encoder, c2.vendor.vp8.encoder)")))
+        val a = CallStatsAggregator()
+        a.add(WebRtcStats.sample(publisher, emptyList()).copy(atMs = 0))
+        val s = a.summary()
+        assertEquals("SimulcastEncoderAdapter (c2.vendor.vp8.e", s["encoder"])
+        // The controller adds six more at most; the server takes 40.
+        assertTrue("${s.size} values", s.size <= 34)
     }
 
     @Test

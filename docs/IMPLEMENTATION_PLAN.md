@@ -1015,6 +1015,17 @@ The audit report is not in the repository (it lists open weaknesses, and the rep
 - **Not checked:** the Android build and `ArrowDuelTest` (CI), and the look and frame rate on a phone.
 - Status: App only: **needs a new APK**, no redeploy.
 
+## Sharper, brighter video calls (owner 2026-12-28)
+
+- **Asked:** "video call ko or better krna hai": no sharpness, blurred, dark or pale. Chosen order: quality first, then a floating call outside the
+  app, beauty filters and a new call screen (**Planned**).
+- **Done:** a smaller picture only on loss or a long round trip (`LinkPolicy`), `SharpDrawer`, `AutoLight`, and `recvSizeMid`, `recvSmallPct` and `encoder` in
+  the call record and the Admin Console (docs/08 "Sharper, brighter picture").
+- **Checked locally:** 287 app tests, debug build, lint without errors. The drawing and the brightening ran on an Android 11 emulator with test
+  pictures, upright and turned: no graphics errors, edges 2.1 → 3.8, a dark picture 35 → 76 of 255, a bright one unchanged.
+- **Not checked:** a real call. The emulator is too slow to show call video, so the look, the heat and the number of stops need the owner's two phones.
+- Status: **needs a new APK on both phones**. A redeploy (no migration) only for the new values in the Admin Console.
+
 ## Next task
 
 1. **Owner: first two-phone test** following `docs/PHONE_TEST_GUIDE.md` (no Firebase needed for it);

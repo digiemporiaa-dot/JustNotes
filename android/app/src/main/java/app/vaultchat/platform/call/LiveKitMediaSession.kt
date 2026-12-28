@@ -7,7 +7,6 @@ import android.os.PowerManager
 import android.util.Size
 import app.vaultchat.domain.call.CaptureQuality
 import app.vaultchat.domain.call.LinkAdvice
-import app.vaultchat.domain.call.ReceiveCap
 import app.vaultchat.domain.call.VideoQualityPolicy
 import io.livekit.android.room.track.CameraPosition
 import io.livekit.android.room.track.DataPublishReliability
@@ -26,7 +25,11 @@ import app.vaultchat.domain.call.WebRtcStats
 import io.livekit.android.webrtc.RTCStatsGetter
 import io.livekit.android.webrtc.getStats
 import kotlinx.coroutines.withTimeoutOrNull
+import io.livekit.android.renderer.TextureViewRenderer
+import livekit.org.webrtc.EglBase
 import livekit.org.webrtc.RTCStatsReport
+import livekit.org.webrtc.RendererCommon
+import livekit.org.webrtc.SharpDrawer
 import com.twilio.audioswitch.AudioDevice
 import io.livekit.android.AudioOptions
 import io.livekit.android.LiveKit
@@ -82,9 +85,9 @@ import kotlinx.coroutines.withContext
 private const val TOPIC_SWITCH_CAMERA = "vaultchat.switch_camera"
 /** Camera zoom: "set:<zoom>" asks the receiver to zoom its camera, "is:<zoom>" reports the sender's zoom. */
 private const val TOPIC_CAMERA_ZOOM = "vaultchat.camera_zoom"
-/** "360", "180" or "0" (no limit): the tallest video the receiver of this message is asked to send, for a weak network. */
+/** "720", "540", "360", "180" or "0" (no limit): the tallest video the receiver of this message is asked to send, for a weak network. */
 private const val TOPIC_VIDEO_MAX = "vaultchat.video_max"
-private val VIDEO_MAX_VALUES = listOf(720, 360, 180)
+private val VIDEO_MAX_VALUES = listOf(720, 540, 360, 180)
 private val SWITCH_CAMERA_PAYLOAD = ByteArray(0)
 
 // LiveKit's CameraX camera (for the back camera's light) is built on CameraX's Camera2 interop.
@@ -139,6 +142,9 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
     /** After the Bluetooth permission was granted mid-call, looks for earbuds again. */
     fun bluetoothPermissionGranted() = audio.restart()
 
+    /** The graphics context the video is decoded and drawn with; our own, so that [showOn] can draw with [SharpDrawer]. */
+    private val egl: EglBase? = runCatching { EglBase.create() }.getOrNull()
+
     val room: Room = LiveKit.create(
         appContext,
         RoomOptions(
@@ -148,9 +154,18 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
             videoTrackPublishDefaults = publishDefaults(quality),
         ),
         LiveKitOverrides(
+            eglBase = egl,
             audioOptions = AudioOptions(audioHandler = audio),
         ),
     )
+
+    /** Prepares [view] for this call's video, sharpened on the way to the screen ([SharpDrawer]). */
+    fun showOn(view: TextureViewRenderer) {
+        val shared = egl?.eglBaseContext ?: return room.initVideoRenderer(view)
+        view.init(shared, null, EglBase.CONFIG_PLAIN, SharpDrawer.create(sharpen = !lowEndPhone(view.context)))
+        view.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+        view.setEnableHardwareScaler(false)
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _events = MutableSharedFlow<MediaEvent>(extraBufferCapacity = 32)
@@ -177,6 +192,7 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
     private fun zoomProcessor() = ZoomVideoProcessor(
         level = { zoom },
         night = { nightVideo && !effectsHeld },
+        autoLight = { !effectsHeld },
         blurOn = { blurOn },
         blur = { blurrer },
     )
@@ -194,7 +210,7 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
     private val _receiveCap = MutableStateFlow<Int?>(null)
 
     /**
-     * The tallest received video this phone wants, px (720, 360 or 180), or null for no limit. The other phone sends one copy and is
+     * The tallest received video this phone wants, px ([ReceiveCap.px]), or null for no limit. The other phone sends one copy and is
      * asked to make it smaller ([syncVideoMax]). One with an older app still sends three; there the server picks the copy from
      * the height of the view showing it (livekit-server v1.13.7 MediaTrackReceiver.GetQualityForDimension), so the call screen
      * reports at most this height.
@@ -248,12 +264,7 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
         if (released) return
         val nowMs = android.os.SystemClock.elapsedRealtime()
         lastAdviceAtMs = nowMs
-        _receiveCap.value = when (advice.receiveCap) {
-            ReceiveCap.NONE -> null
-            ReceiveCap.HIGH -> 720
-            ReceiveCap.MEDIUM -> 360
-            ReceiveCap.LOW -> 180
-        }
+        _receiveCap.value = advice.receiveCap.px
         syncVideoMax()
         val heat = power?.currentThermalStatus ?: 0
         if (heat >= PowerManager.THERMAL_STATUS_MODERATE) warm = true
@@ -1072,6 +1083,7 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
         _remoteVideo.value = null
         room.disconnect()
         room.release()
+        egl?.release()
         audioOnlyJob?.cancel()
         _audioOnly.value = false
         _remoteCameraOff.value = false

@@ -399,7 +399,6 @@ fun CallScreen(
                 // WhatsApp-style: tap the small picture to swap which one fills the screen; drag it anywhere.
                 val selfShown = kind == CallKind.VIDEO && localVideo != null && state.cameraOn && state.phase != CallPhase.ENDED
                 val selfIsBig = selfBig && showVideo && selfShown
-                val room = viewModel.media.room
                 // Screen zoom (this phone only): pinch the big picture to enlarge it, drag to move, double-tap to
                 // reset (owner request 2026-11-03). It starts again at 1x when the pictures are swapped.
                 var viewZoom by remember(selfIsBig) { mutableFloatStateOf(1f) }
@@ -411,9 +410,9 @@ fun CallScreen(
                     translationY = viewPan.y
                 }
                 if (selfIsBig) {
-                    VideoView(room, localVideo, mirror = localFront, modifier = zoomedView)
+                    VideoView(viewModel.media, localVideo, mirror = localFront, modifier = zoomedView)
                 } else if (showVideo) {
-                    VideoView(room, remoteVideo, mirror = false, modifier = zoomedView, maxHeight = receiveCap)
+                    VideoView(viewModel.media, remoteVideo, mirror = false, modifier = zoomedView, maxHeight = receiveCap)
                 }
                 if (showVideo) {
                     Box(
@@ -471,7 +470,7 @@ fun CallScreen(
                                 .safeDrawingPadding()
                                 .padding(end = 16.dp, bottom = 112.dp)
                                 .offset { IntOffset(pipOffset.x.roundToInt(), pipOffset.y.roundToInt()) },
-                            content = { VideoView(room, smallTrack, mirror = !selfIsBig && localFront, modifier = Modifier.fillMaxSize(), maxHeight = if (selfIsBig) receiveCap else null) },
+                            content = { VideoView(viewModel.media, smallTrack, mirror = !selfIsBig && localFront, modifier = Modifier.fillMaxSize(), maxHeight = if (selfIsBig) receiveCap else null) },
                             onDrag = { drag ->
                                 pipOffset = Offset(
                                     (pipOffset.x + drag.x).coerceIn(-maxPipX, 0f),
@@ -494,7 +493,7 @@ fun CallScreen(
                             .size(width = 112.dp, height = 160.dp)
                             .clip(RoundedCornerShape(12.dp)),
                     ) {
-                        VideoView(room, smallTrack, mirror = !selfIsBig && localFront, modifier = Modifier.fillMaxSize(), maxHeight = if (selfIsBig) receiveCap else null)
+                        VideoView(viewModel.media, smallTrack, mirror = !selfIsBig && localFront, modifier = Modifier.fillMaxSize(), maxHeight = if (selfIsBig) receiveCap else null)
                         // A transparent layer on top takes the taps and drags (the video view itself does not).
                         Box(
                             modifier = Modifier
