@@ -26,6 +26,8 @@ import io.livekit.android.room.track.video.ViewVisibility
  */
 @Composable
 fun VideoView(media: LiveKitMediaSession, track: VideoTrack?, mirror: Boolean, modifier: Modifier = Modifier, maxHeight: Int? = null) {
+    // Behind the small call window nothing is drawn, and the video is decoded for that window only.
+    if (LocalCallWindow.current) return
     var renderer by remember { mutableStateOf<TextureViewRenderer?>(null) }
     val cap = remember { CapHolder() }
     AndroidView(

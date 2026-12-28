@@ -89,7 +89,14 @@ class CallForegroundService : Service() {
     }
 }
 
-/** "End call" on the notification of a running call. */
+/** The microphone button of the small call window. */
+class MuteCallReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        (context.applicationContext as VaultChatApplication).container.activeCall.value?.controller?.toggleMicrophone()
+    }
+}
+
+/** "End call" on the notification of a running call and in the small call window. */
 class EndCallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         (context.applicationContext as VaultChatApplication).container.activeCall.value?.controller?.hangup()

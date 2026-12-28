@@ -14,6 +14,7 @@ import app.vaultchat.domain.call.SystemCalls
 import app.vaultchat.domain.realtime.RealtimeSignals
 import app.vaultchat.domain.call.CallPhase
 import app.vaultchat.platform.call.CallRinger
+import app.vaultchat.platform.call.CallForegroundService
 import app.vaultchat.platform.call.LiveKitMediaSession
 import app.vaultchat.platform.call.PhoneCallWatcher
 import kotlinx.coroutines.CoroutineScope
@@ -52,6 +53,8 @@ class CallSession(
         scope.launch {
             controller.state.map { it.phase }.distinctUntilChanged().collect { phase ->
                 if (phase == CallPhase.RINGING_IN) ringer.start() else ringer.stop()
+                // The screens stop the service too, but not while the app is away: its notification stayed until it was opened.
+                if (phase == CallPhase.ENDED) CallForegroundService.stop(application)
                 // Android's call framework tells about other calls itself, where the build uses it.
                 if (phase == CallPhase.ENDED) phoneCalls.stop() else if (systemCalls == null) phoneCalls.start()
             }

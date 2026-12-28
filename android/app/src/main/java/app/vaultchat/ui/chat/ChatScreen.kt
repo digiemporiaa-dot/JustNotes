@@ -32,7 +32,7 @@ import android.text.TextWatcher
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
-import androidx.activity.ComponentActivity
+import app.vaultchat.MainActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -218,8 +218,9 @@ fun ChatScreen(
     val activity = context.findActivity()
 
     // App in the foreground → the presence lease is renewed. This screen displayed → messages are seen.
+    // Not the activity's own lifecycle: in the small call window (owner 2026-12-28) that still counts as started.
     DisposableEffect(activity) {
-        val lifecycle = (activity as? ComponentActivity)?.lifecycle
+        val lifecycle = (activity as? MainActivity)?.callWindow?.screens?.lifecycle
         val observer = LifecycleEventObserver { _, _ ->
             controller.setForeground(lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) ?: true)
         }

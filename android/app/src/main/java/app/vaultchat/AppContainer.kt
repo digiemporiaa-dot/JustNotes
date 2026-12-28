@@ -141,6 +141,12 @@ class AppContainer(context: Context) {
     /** The call in progress, if any. It outlives the call screen so the call can be minimised. */
     val activeCall = MutableStateFlow<CallSession?>(null)
 
+    /** The small call window was enlarged: the call screen is opened, also when the call was small inside the app. */
+    val reopenCall = MutableStateFlow(false)
+
+    /** A call that ended while the app was away is only forgotten when the app is opened, so its phase counts. */
+    private fun callRunning() = activeCall.value?.let { it.controller.state.value.phase != app.vaultchat.domain.call.CallPhase.ENDED } == true
+
     /** Ends [session] and forgets it (the call screen was closed for good, or the call ended while minimised). */
     fun endCall(session: CallSession) {
         session.dispose()
@@ -154,10 +160,10 @@ class AppContainer(context: Context) {
         applicationScope,
         userId = { authRepository.currentUser()?.id },
     )
-    val reminders = app.vaultchat.platform.reminder.Reminders(appContext, wellness, inCall = { activeCall.value != null })
+    val reminders = app.vaultchat.platform.reminder.Reminders(appContext, wellness, inCall = ::callRunning)
 
     /** Rings the clock alarms (D-38). */
-    val clock = app.vaultchat.platform.clock.ClockAlarms(appContext, wellness, inCall = { activeCall.value != null })
+    val clock = app.vaultchat.platform.clock.ClockAlarms(appContext, wellness, inCall = ::callRunning)
 
     init {
         wellness.onOwnChanged = {

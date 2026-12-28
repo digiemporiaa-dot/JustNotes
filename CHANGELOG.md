@@ -49,6 +49,10 @@ Versions of the Android app (`versionName`) and the backend (`package.json`). Th
   arrows light up what is near. The archer facing left is no longer drawn inside out.
 
 ### Calls
+- **The call outside the app:** press Home or open another app during a video call and the other person stays in a small window, as in WhatsApp, with
+  buttons to mute and to end. A tap and the enlarge button bring the call back; ✕ hides the picture and the call goes on. The window shows only the call, and
+  the chats lock as whenever you leave the app.
+- **Call over while the app was closed:** its notification goes away at once, and alarms no longer think you are still on a call.
 - **Sharper picture:** the other person's video no longer turns small and blurred because of a short stop, only when the network really carries too little,
   and it comes back faster. It is also sharpened a little on your screen. Both phones need this update.
 - **Brighter in the dark:** a dark camera picture is brightened by itself, with stronger colours; night mode still gives the most.

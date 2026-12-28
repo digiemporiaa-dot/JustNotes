@@ -368,8 +368,16 @@ Permissions are requested at the moment they are needed, with a one-line explana
 - Back during a running call makes it small (it used to hang up); while it only rings, Back calls it off. The running-call notification has
   an **End call** button.
 - Voice call: continues in the background via the foreground service.
-- Video call: when the user leaves the app, outgoing video is paused (privacy and battery) and the call
-  enters picture-in-picture if supported; audio continues. Video resumes when the app returns.
+- Video call (**Implemented**, owner 2026-12-28): when the user leaves the app (Home, Recents, another app) the call goes on in a small window,
+  Android's picture-in-picture (`CallWindow`). Video goes on both ways, the foreground service keeps the camera. From Android 12 on the system opens the
+  window itself (`setAutoEnterEnabled`), before that `onUserLeaveHint` does, but not when the app opens something itself, such as the gallery.
+  Not for voice calls or a call that still rings, and not on phones without the feature or where the user switched it off: the call goes on as before.
+- **What the window shows:** Android shrinks the whole activity, so `CallWindowHost` shows only the other person's picture (or initial) and leaves the
+  app's screens out: they are not drawn. With the call small inside the app it already covers the chat when the app is left, because
+  Android shrinks what is on the screen before it tells the app. For the screens the small window counts as leaving the app (`HeldLifecycle`): the chats lock (D-36), messages
+  do not count as seen, the presence lease of the chat is not renewed and new messages are notified.
+- **Buttons:** mute and end. ✕ closes the window and the call goes on, with "End call" in the notification. Enlarging it opens the call screen, also when the
+  call was small inside the app. When the call ends, the window says so for about a second and goes away. The other phone is asked for 360p meanwhile.
 - The app never captures camera or microphone outside an active call. Capture starts only after the
   user starts or accepts a call and stops in cleanup. There is no recording of calls.
 

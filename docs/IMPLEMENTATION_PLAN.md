@@ -1026,6 +1026,21 @@ The audit report is not in the repository (it lists open weaknesses, and the rep
 - **Not checked:** a real call. The emulator is too slow to show call video, so the look, the heat and the number of stops need the owner's two phones.
 - Status: **needs a new APK on both phones**. A redeploy (no migration) only for the new values in the Admin Console.
 
+## The call in a small window outside the app (owner 2026-12-28)
+
+- **Asked:** a floating call outside the app like WhatsApp ("A-D", then "chhoti call window banana shuru karo").
+- **Done:** picture-in-picture for a running video call: `CallWindow`, `CallWindowRules`, `HeldLifecycle`, `MuteCallReceiver` (docs/08 §10.3). The window shows only
+  the call, and the chats lock as when the app is left (D-36 unchanged). No new permission, no server change.
+- **Found on the way:** a call that ended while the app was away left its notification and counted as running for the alarms until the app was opened;
+  the call statistics were read on the main thread every 2 s and held the screen up while LiveKit was busy. Both changed.
+- **Checked:** 290 app tests, debug build, lint without errors. On an Android 12 emulator, with a shrunk test build and a browser as the other person: Home
+  opens the window, mute (its action), enlarge, end from the other side and a lost connection close it, the app stays as it was, the chats ask for the
+  passcode afterwards. With a chat open the small window showed only the call; the chat can still be seen for the moment in which Android shrinks the
+  picture.
+- **Not checked:** real video in the window (the emulator's camera was refused, it is too slow for video), Android 10 and 11, the End button of the window by
+  touch, the ✕, and other makers' versions of picture-in-picture. Needs the owner's phones: T-BG-VIDEO in docs/09.
+- Status: App only: **needs a new APK**, no redeploy.
+
 ## Next task
 
 1. **Owner: first two-phone test** following `docs/PHONE_TEST_GUIDE.md` (no Firebase needed for it);
