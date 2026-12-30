@@ -285,6 +285,15 @@ paused for a weak connection comes back after 20 s, then 1 min, then 3 min of a 
 sends 30 fps, and one that gets warm during a call goes to 30 fps for the rest of it. With background blur on, a busy or hot phone sends
 360p; the blur itself never stops on its own, and a frame that cannot be blurred is not sent.
 
+### Switching the camera (owner 2026-12-30: "camera switch krne pr camera band ho rha")
+
+- **Closing waits, opening needs the main thread.** WebRTC's `stopCapture()` waits until a camera that is still opening has opened, and LiveKit's CameraX camera
+  (`CameraXSession`, SDK 2.29.1) opens on the main thread. Called there, both waited for ever. Every close now runs off the main thread (`stopCamera`,
+  `leaveRoom`).
+- **One after the other.** `CameraXSession` closes a moment later, and then with `unbindAll()`, which takes every open camera of the app with it. A new camera is
+  opened only after the old one reported that it is closed (`CameraWatch.awaitClosed`, at most 1.5 s).
+- **A camera without a picture** within 5 s is opened again, then once on Camera2; after that the call goes on by voice and says so.
+
 ### Noise filter (RNNoise): removed on 2026-12-23
 
 Built on 2026-10-29 and switched off the same week, when calls stopped connecting with it; WebRTC's own noise suppression stays on. The code

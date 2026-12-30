@@ -1,5 +1,9 @@
 package app.vaultchat.platform.call
 
+import io.livekit.android.room.track.LocalAudioTrack
+import kotlin.concurrent.thread
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.NonCancellable
 import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
@@ -582,6 +586,15 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
      */
     private val cameraLock = Mutex()
 
+    /**
+     * Closes the camera off the main thread, always. WebRTC waits there until a camera that is still opening has opened, and
+     * LiveKit's CameraX camera needs the main thread for that: on the main thread both waited for ever, and the app stood still
+     * (a second flip, a turned-off camera or End within the second in which a camera opens).
+     */
+    private suspend fun stopCamera(track: LocalVideoTrack) {
+        withContext(NonCancellable + Dispatchers.IO) { runCatching { track.stopCapture() } }
+    }
+
     /** Brings the camera in line with what the person wants and the network allows at this moment. */
     private suspend fun applyCamera() = cameraLock.withLock {
         val enabled = wantCamera && !_audioOnly.value
@@ -590,6 +603,7 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
             // The first camera track is ours, not LiveKit's default, so it carries the zoom processor.
             publishOwnCamera()
         } else if (camera != null) {
+            if (!enabled) (camera.track as? LocalVideoTrack)?.let { stopCamera(it) }
             room.localParticipant.setCameraEnabled(enabled)
         }
         val wanted = pending
@@ -760,6 +774,7 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
         val participant = room.localParticipant
         // The capture defaults already carry this call's size (set at creation and by capQuality).
         val track = participant.createVideoTrack(videoProcessor = zoomProcessor())
+        val watch = CameraWatch(track)
         val published = try {
             track.startCapture()
             participant.publishVideoTrack(
@@ -773,15 +788,16 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
             )
         } catch (e: Throwable) {
             // The camera must not stay open behind a call that shows none.
-            track.stopCapture()
+            stopCamera(track)
             track.dispose()
             throw e
         }
         if (published) {
             applySent(track)
             tuneCamera(track)
+            openAgainWithoutPicture(track, watch, again = 0)
         } else {
-            track.stopCapture()
+            stopCamera(track)
             track.dispose()
             useLiveKitCamera()
         }
@@ -940,7 +956,8 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
                     applySent(track)
                     return@withLock
                 }
-                track.capturer.changeCaptureFormat(capture.width, capture.height, capture.maxFps)
+                // It closes the camera first: off the main thread, see [stopCamera].
+                withContext(Dispatchers.IO) { track.capturer.changeCaptureFormat(capture.width, capture.height, capture.maxFps) }
                 // Turning the camera off and on restarts capture from these options; keep them at this size.
                 track.options = track.options.copy(captureParams = capture)
                 applySent(track)
@@ -1029,6 +1046,8 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
         forced: Boolean,
         /** Open this camera instead of the one in use (front/back flip). */
         position: CameraPosition? = null,
+        /** How often this camera was opened again because no picture came. */
+        again: Int = 0,
     ): Boolean {
         val p = preset(quality)
         val participant = room.localParticipant
@@ -1038,8 +1057,16 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
             old.options.copy(captureParams = p.capture, deviceId = null, position = position)
         }
         val fresh = participant.createVideoTrack(options = options, videoProcessor = zoomProcessor())
-        participant.unpublishTrack(old)
+        val before = CameraWatch(old)
         _localVideo.value = null
+        stopCamera(old)
+        before.awaitClosed()
+        participant.unpublishTrack(old)
+        if (released) {
+            fresh.dispose()
+            return false
+        }
+        val watch = CameraWatch(fresh)
         fresh.startCapture()
         val published = participant.publishVideoTrack(
             fresh,
@@ -1055,8 +1082,9 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
             publishedQuality = quality
             applySent(fresh)
             tuneCamera(fresh)
+            openAgainWithoutPicture(fresh, watch, again)
         } else {
-            fresh.stopCapture()
+            stopCamera(fresh)
             fresh.dispose()
             // The old camera is already unpublished: without this the call would go on with no camera at all (owner
             // 2026-12-01: "camera band ho jata hai").
@@ -1073,17 +1101,74 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
         return published
     }
 
+    /**
+     * A camera that was opened but gives no picture: the other person saw black and nothing in the app noticed. It is opened once
+     * more, then once more on the usual Camera2 camera; after that the call goes on by voice and says so.
+     */
+    private fun openAgainWithoutPicture(track: LocalVideoTrack, watch: CameraWatch, again: Int) {
+        scope.launch {
+            if (watch.delivers()) return@launch
+            try {
+                cameraLock.withLock {
+                    val publication = room.localParticipant.getTrackPublication(Track.Source.CAMERA)
+                    // Turned off, turned round or replaced in the meantime.
+                    if (released || !joined || publication == null || publication.track !== track || publication.muted) return@launch
+                    if (again < 2) {
+                        if (again == 1) dropCameraX()
+                        republishCamera(track, publishedQuality ?: quality, forced = userPicked, again = again + 1)
+                    } else {
+                        wantCamera = false
+                        stopCamera(track)
+                        room.localParticipant.setCameraEnabled(false)
+                        _localVideo.value = null
+                        _events.emit(MediaEvent.CameraFailed)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                _events.emit(MediaEvent.CameraFailed)
+            }
+        }
+    }
+
+    /**
+     * Leaves the room and lets everything go. A camera is closed first and off the main thread, as it may still be opening
+     * ([stopCamera]); the microphone is silent from this moment on.
+     */
+    private fun leaveRoom() {
+        val main = Handler(Looper.getMainLooper())
+        val camera = room.localParticipant.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack
+        fun leave() {
+            room.disconnect()
+            room.release()
+            egl?.release()
+        }
+        if (camera == null) {
+            main.post { callLifecycle.destroy() }
+            return leave()
+        }
+        runCatching { (room.localParticipant.getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack)?.enabled = false }
+        val left = AtomicBoolean(false)
+        thread(name = "leave-call") {
+            runCatching { camera.stopCapture() }
+            main.post {
+                callLifecycle.destroy()
+                if (left.compareAndSet(false, true)) leave()
+            }
+        }
+        // A camera that never finishes opening must not keep the call's connection.
+        main.postDelayed({ if (left.compareAndSet(false, true)) thread(name = "leave-call") { runCatching { leave() } } }, CAMERA_STUCK_MS)
+    }
+
     override fun disconnect() {
         if (released) return
         released = true
         cameraXProvider?.let { CameraCapturerUtils.unregisterCameraProvider(it) }
         cameraXProvider = null
-        Handler(Looper.getMainLooper()).post { callLifecycle.destroy() }
         _localVideo.value = null
         _remoteVideo.value = null
-        room.disconnect()
-        room.release()
-        egl?.release()
+        leaveRoom()
         audioOnlyJob?.cancel()
         _audioOnly.value = false
         _remoteCameraOff.value = false
@@ -1128,6 +1213,9 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
  * smaller picture. From 2026-11-03 to then it was BALANCED, which lowered both together.
  */
 private val AUTO_DEGRADATION = RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
+
+/** How long a hang-up waits for a camera that is still opening. */
+private const val CAMERA_STUCK_MS = 5_000L
 
 /** How long the other phone's last picture stays when its camera track is replaced (flip, size change, light). */
 private const val REMOTE_VIDEO_GRACE_MS = 1_500L

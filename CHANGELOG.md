@@ -49,6 +49,8 @@ Versions of the Android app (`versionName`) and the backend (`package.json`). Th
   arrows light up what is near. The archer facing left is no longer drawn inside out.
 
 ### Calls
+- **Switching the camera:** the camera no longer goes off, and the app no longer freezes, when you switch twice quickly, turn the camera off or end the call
+  while a camera is just opening. A camera that opens without a picture is opened again by itself.
 - **The call outside the app:** press Home or open another app during a video call and the other person stays in a small window, as in WhatsApp, with
   buttons to mute and to end. A tap and the enlarge button bring the call back; ✕ hides the picture and the call goes on. The window shows only the call, and
   the chats lock as whenever you leave the app.
