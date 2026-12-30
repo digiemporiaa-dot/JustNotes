@@ -2,6 +2,7 @@ package app.vaultchat
 
 import android.app.KeyguardManager
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
@@ -11,6 +12,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
+import app.vaultchat.ui.call.CallWindow
+import app.vaultchat.ui.call.CallWindowHost
 import app.vaultchat.ui.navigation.VaultChatNavHost
 import app.vaultchat.platform.push.Push
 import app.vaultchat.platform.reminder.Reminders
@@ -36,11 +39,42 @@ class MainActivity : FragmentActivity() {
             // Best effort: if a phone refuses, the call still opens rather than the app closing.
             container.wakeForCall.collect { wake -> runCatching { showOverLockScreen(wake) } }
         }
+        callWindow.start()
         setContent {
             VaultChatTheme {
-                VaultChatNavHost(container = container)
+                CallWindowHost(callWindow, container) { VaultChatNavHost(container = container) }
             }
         }
+    }
+
+    /** The running video call in a small window over other apps (owner 2026-12-28). */
+    val callWindow by lazy { CallWindow(this, (application as VaultChatApplication).container) }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        callWindow.onUserLeaveHint()
+    }
+
+    override fun onPause() {
+        callWindow.onPause()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        callWindow.onResume()
+    }
+
+    @Deprecated("Called by Android and by startActivity")
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        callWindow.onOwnActivityStarted()
+        @Suppress("DEPRECATION")
+        super.startActivityForResult(intent, requestCode, options)
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        callWindow.onChanged(isInPictureInPictureMode)
     }
 
     /** Held while a call rings with the screen off, so the screen comes on (released when the call screen goes). */
@@ -79,7 +113,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
-        Push.appInFront = true
+        Push.appInFront = !isInPictureInPictureMode
         // A ringing clock alarm (D-38) comes first: without notifications this is the only way to its screen.
         (application as VaultChatApplication).container.clock.let { if (it.ringing.value != null) runCatching { startActivity(it.screen()) } }
     }

@@ -208,7 +208,7 @@ fun CallScreen(
             lightNotice = true
         }
     }
-    val screenLight = kind == CallKind.VIDEO && light && localFront && state.cameraOn && state.phase != CallPhase.ENDED
+    val screenLight = !LocalCallWindow.current && kind == CallKind.VIDEO && light && localFront && state.cameraOn && state.phase != CallPhase.ENDED
     val callWindow = remember(context) { context.findActivity()?.window }
     DisposableEffect(screenLight, callWindow) {
         val w = callWindow

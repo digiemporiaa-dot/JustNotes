@@ -80,7 +80,7 @@ Status: **Proposed**. Thresholds marked "proposed" are acceptance criteria to ag
 | T-PERM-1 | Deny camera | Voice call offered; no crash |
 | T-PERM-2 | Deny microphone permanently | Clear message + settings link; no call starts |
 | T-BG-VOICE | Voice call, go home, lock screen 5 min | Audio continues; notification shows ongoing call |
-| T-BG-VIDEO | Video call, go home | Outgoing video paused / PiP; audio continues; resumes on return |
+| T-BG-VIDEO | Video call from the call screen and from a chat, go home | Small window with the other person only; video and audio go on both ways; mute, end, ✕ and enlarge work; chats ask for the lock afterwards |
 | T-GSM | Receive a normal phone call during our call | Our call held (mic muted); resumes after |
 | T-BT | Connect/disconnect Bluetooth headset mid-call | Audio routes correctly |
 | T-SWITCH | Switch camera 10 times | No freeze > 2 s, no crash |

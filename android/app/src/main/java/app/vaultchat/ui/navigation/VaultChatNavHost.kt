@@ -892,7 +892,16 @@ fun VaultChatNavHost(container: AppContainer) {
     }
     // A minimised call: a small floating picture over whatever screen is shown; tap it to go back.
     val activeCall by container.activeCall.collectAsStateWithLifecycle()
+    val reopenCall by container.reopenCall.collectAsStateWithLifecycle()
     activeCall?.let { session ->
+        LaunchedEffect(reopenCall, onCallScreen) {
+            if (!reopenCall) return@LaunchedEffect
+            container.reopenCall.value = false
+            val call = session.controller.state.value
+            if (session.minimized && !onCallScreen && call.phase != CallPhase.ENDED) {
+                navController.navigate(CallRoute(video = call.kind == CallKind.VIDEO, peerUsername = call.peerUsername))
+            }
+        }
         if (session.minimized && !onCallScreen) {
             MiniCall(
                 session = session,

@@ -1100,14 +1100,19 @@ class LiveKitMediaSession(appContext: Context) : MediaSession {
         scope.cancel()
     }
 
-    /** Both peer connections' WebRTC stats, reduced to plain values (docs/08 §11). Null on any failure. */
+    /**
+     * Both peer connections' WebRTC stats, reduced to plain values (docs/08 §11). Null on any failure. Not on the main thread:
+     * LiveKit waits there until its own thread is free, every 2 s, and with that busy the screen stood still.
+     */
     override suspend fun stats(): StatsSample? {
         if (released) return null
         return try {
-            withTimeoutOrNull(1_500) {
-                val publisher: RTCStatsGetter = room::getPublisherRTCStats
-                val subscriber: RTCStatsGetter = room::getSubscriberRTCStats
-                WebRtcStats.sample(publisher.getStats().toRaw(), subscriber.getStats().toRaw())
+            withContext(Dispatchers.IO) {
+                withTimeoutOrNull(1_500) {
+                    val publisher: RTCStatsGetter = room::getPublisherRTCStats
+                    val subscriber: RTCStatsGetter = room::getSubscriberRTCStats
+                    WebRtcStats.sample(publisher.getStats().toRaw(), subscriber.getStats().toRaw())
+                }
             }
         } catch (_: Exception) {
             null
