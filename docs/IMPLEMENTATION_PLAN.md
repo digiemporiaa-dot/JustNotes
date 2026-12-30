@@ -1039,6 +1039,15 @@ The audit report is not in the repository (it lists open weaknesses, and the rep
   picture.
 - **Not checked:** real video in the window (the emulator's camera was refused, it is too slow for video), Android 10 and 11, the End button of the window by
   touch, the ✕, and other makers' versions of picture-in-picture. Needs the owner's phones: T-BG-VIDEO in docs/09.
+- Status: merged (PR 82, all checks passed) and published as update 1053; no redeploy.
+
+## Switching the camera in a call (owner 2026-12-30)
+
+- **Reported:** "camera switch krne pr camera band ho rha". The phone's own log was not seen, so which of the two causes it was there is not known.
+- **Done:** cameras are closed off the main thread and one after the other, and one that gives no picture is opened again (docs/08 "Switching the camera").
+- **Checked on an Android 12 emulator** with LiveKit's real CameraX camera: closing a camera that is still opening, the way it was, kept the main thread for good
+  (25 s watched); the new way switched six times 0 to 1,500 ms after opening, and pictures came. 290 app tests, debug build, lint without errors.
+- **Not checked:** a switch in a whole call with video (the emulator loses the connection), and the owner's phones.
 - Status: App only: **needs a new APK**, no redeploy.
 
 ## Next task
