@@ -1050,6 +1050,20 @@ The audit report is not in the repository (it lists open weaknesses, and the rep
 - **Not checked:** a switch in a whole call with video (the emulator loses the connection), and the owner's phones.
 - Status: App only: **needs a new APK**, no redeploy.
 
+## Less repeated and unused code (owner 2027-01-02)
+
+- **Asked:** a maintainability review with small, reversible changes that keep what the app does.
+- **Done, server:** the rule for the people a user is connected with (who sees whose notes, reminders and finance) is in one place,
+  `backend/src/connections/people.ts`, instead of three; calendar days in `dates.ts`; schema parts that eleven routes repeated in `routes/schemas.ts`.
+- **Done, app:** one `findActivity` instead of nine; what both games show around their field in `ui/game/GameChrome.kt`; code, 78 imports and 37 resources
+  that nothing used are gone.
+- **Checked:** the contract of all 121 routes is the same before and after, byte for byte; 251 backend tests (5 new, for the shared rule and the days); 290 app tests,
+  debug build, lint without errors (143 to 117 warnings). Repeated code: server 0.86 to 0.43 %, app 716 to 474 lines (jscpd, import lists not counted).
+- **Not checked:** the game screens on a phone after the move; their drawing code was moved as it was.
+- **Left as they are:** `Duel.kt` and `ArrowDuel.kt` (live game rules that look alike but differ), the long screens (CallScreen, ChatScreen, SnapCamera,
+  LiveKitMediaSession), response fields the app does not read yet, and `LocationSharing.sendNow`/`cachedConsent`/`disable`.
+- Status: no new feature. Server and app work with each other's older versions.
+
 ## Next task
 
 1. **Owner: first two-phone test** following `docs/PHONE_TEST_GUIDE.md` (no Firebase needed for it);

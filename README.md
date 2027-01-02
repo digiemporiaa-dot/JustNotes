@@ -1,13 +1,11 @@
-# Vault Chat (working name)
+# Just Notes (first called Vault Chat)
 
-A private, Android-only app for **up to ten pre-approved people** (D-21; it began as two): high-quality 1:1 video and voice
-calls, plus text-only chat whose messages disappear for both users when either leaves the chat.
-Distributed as a privately signed APK, not on Google Play.
+A private, Android-only app for **up to ten pre-approved people** (D-21; it began as two). It opens on the user's own notes, with
+reminders, alarms and finance beside them; behind the chats lock are 1:1 video and voice calls, text chat whose messages disappear with
+time (D-02, D-30, D-35), snaps, a map and two games. Distributed as a privately signed APK, not on Google Play.
 
-> **Project status: 3 of 7 phases done** (foundation, accounts/admin, QR pairing); **calling in progress** —
-> server and app logic built and tested, but no real call has been made yet (no LiveKit server or phones
-> available in the build environment). Chat not built yet. Live status:
-> [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md).
+> **Project status: in use by the owner.** What is built, how it was checked and what was not:
+> [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md). Product decisions: [docs/17-open-decisions.md](docs/17-open-decisions.md).
 
 ## Repository layout
 
@@ -18,7 +16,7 @@ Distributed as a privately signed APK, not on Google Play.
 | `deploy/` | Local development infrastructure (PostgreSQL) |
 | `docs/` | Design documentation and implementation status |
 
-## Planned stack
+## Stack
 
 | Layer | Technology |
 |---|---|
