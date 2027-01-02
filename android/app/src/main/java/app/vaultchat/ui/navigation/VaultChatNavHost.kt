@@ -25,6 +25,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -92,6 +93,7 @@ import app.vaultchat.ui.game.GameScreen
 import app.vaultchat.ui.game.GameViewModel
 import app.vaultchat.ui.chat.ChatViewModel
 import app.vaultchat.ui.call.IncomingCallWatcher
+import app.vaultchat.ui.call.LockedPhoneCover
 import app.vaultchat.ui.connect.InboxScreen
 import app.vaultchat.ui.connect.InboxViewModel
 import app.vaultchat.ui.connect.ScanQrScreen
@@ -923,5 +925,8 @@ fun VaultChatNavHost(container: AppContainer) {
             },
         )
     }
+    // Over the lock screen nothing but the call is shown.
+    val waking by container.wakeForCall.collectAsState()
+    LockedPhoneCover(waking = waking && !onCallScreen)
     }
 }

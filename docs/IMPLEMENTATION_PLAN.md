@@ -1050,6 +1050,18 @@ The audit report is not in the repository (it lists open weaknesses, and the rep
 - **Not checked:** a switch in a whole call with video (the emulator loses the connection), and the owner's phones.
 - Status: App only: **needs a new APK**, no redeploy.
 
+## Security review (owner 2027-01-02)
+
+- **Done, server:** the administrator's password and code checks run one after the other; a sign-in or password change that overlaps a password reset gives way to the reset;
+  an upload that breaks off closes its file; `/readyz` requests at the same moment share one check; small dependency updates from `npm audit fix`
+  (`ws` and three others, `package.json` unchanged).
+- **Done, app:** while a call is being opened on a locked phone, a plain cover hides the screen behind it (`ui/call/LockedPhoneCover.kt`).
+- **Checked:** 255 backend tests; the new ones in `test/hardening.integration.test.ts` failed before the fixes, except two that guard what already held: a user connected
+  with nobody is refused everywhere (51 attempts over every area, nothing in the database changed), and text the database refuses never reaches the logs.
+  290 app tests, debug build, lint without errors. `npm audit --audit-level=high` passes.
+- **Not checked:** the cover on a phone; the server's own settings (proxy, firewall, keys). A review lowers the risk; it does not prove the app secure.
+- Status: **needs a backend redeploy and a new APK.** No migration, no change to the API.
+
 ## Next task
 
 1. **Owner: first two-phone test** following `docs/PHONE_TEST_GUIDE.md` (no Firebase needed for it);

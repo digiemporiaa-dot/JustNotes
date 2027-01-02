@@ -33,6 +33,18 @@ export class AdminService {
     private readonly now: () => Date = () => new Date(),
   ) {}
 
+  private turn: Promise<unknown> = Promise.resolve();
+
+  /**
+   * Password and code checks run one after the other: tries sent at the same moment are then each counted before the next is
+   * looked at, and a code is used up before it can be used again. There is one administrator and one server process.
+   */
+  private oneAtATime<T>(check: () => Promise<T>): Promise<T> {
+    const result = this.turn.then(check);
+    this.turn = result.catch(() => undefined);
+    return result;
+  }
+
   async isInitialised(): Promise<boolean> {
     return (await this.prisma.adminAccount.count()) > 0;
   }
@@ -88,7 +100,11 @@ export class AdminService {
     });
   }
 
-  async login(rawUsername: string, password: string, totpCode: string): Promise<{ token: string; csrfToken: string }> {
+  login(rawUsername: string, password: string, totpCode: string): Promise<{ token: string; csrfToken: string }> {
+    return this.oneAtATime(() => this.checkLogin(rawUsername, password, totpCode));
+  }
+
+  private async checkLogin(rawUsername: string, password: string, totpCode: string): Promise<{ token: string; csrfToken: string }> {
     const now = this.now();
     const admin = await this.prisma.adminAccount.findUnique({ where: { username: normalizeUsername(rawUsername) } });
     if (!admin) {
@@ -162,8 +178,16 @@ export class AdminService {
    * stolen session cookie alone cannot do it. Ends every admin session, this one included.
    * Five wrong attempts also end every session (the next login is throttled).
    */
-  async changePassword(ctx: AdminContext, currentPassword: string, newPassword: string, totpCode: string): Promise<void> {
+  changePassword(ctx: AdminContext, currentPassword: string, newPassword: string, totpCode: string): Promise<void> {
+    return this.oneAtATime(() => this.checkAndChangePassword(ctx, currentPassword, newPassword, totpCode));
+  }
+
+  private async checkAndChangePassword(ctx: AdminContext, currentPassword: string, newPassword: string, totpCode: string): Promise<void> {
     const now = this.now();
+    // Requests that were already waiting when the fifth wrong try ended every session.
+    if ((await this.prisma.adminSession.count({ where: { id: ctx.session.id, revokedAt: null } })) === 0) {
+      throw new AppError(403, "FORBIDDEN", "Your session has ended. Nothing was changed.");
+    }
     const admin = await this.prisma.adminAccount.findUniqueOrThrow({ where: { id: ctx.admin.id } });
     const passwordOk = await this.hasher.verify(admin.passwordHash, currentPassword);
     const secret = decryptSecret(Buffer.from(admin.totpSecretEnc), this.totpKeyBase64);

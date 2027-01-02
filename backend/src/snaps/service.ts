@@ -286,8 +286,12 @@ function saveUpload(body: Readable, path: string, max: number, onKept: (chunk: B
     const finish = (err?: unknown) => {
       if (settled) return;
       settled = true;
-      if (err) reject(err instanceof Error ? err : new Error(String(err)));
-      else resolve(size);
+      if (!err) return resolve(size);
+      const failure = err instanceof Error ? err : new Error(String(err));
+      // Closed before the caller deletes the file: an open one would keep its space on the disk until the server restarts.
+      if (out.closed) return reject(failure);
+      out.once("close", () => reject(failure));
+      out.destroy();
     };
     const onData = (chunk: Buffer) => {
       size += chunk.length;

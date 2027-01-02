@@ -55,4 +55,22 @@ describe("health endpoints", () => {
     await local.close();
     expect(db.closed).toBe(true);
   });
+
+  it("answers many /readyz requests at once with one database check, and checks again afterwards", async () => {
+    const database = new FakeDatabase();
+    let checks = 0;
+    database.checkReadiness = async () => {
+      checks++;
+      await new Promise((done) => setTimeout(done, 20));
+      return database.readiness;
+    };
+    const app = buildApp({ config: testConfig(), database, logger: false });
+    const answers = await Promise.all(Array.from({ length: 50 }, () => app.inject("/readyz")));
+    expect(answers.every((r) => r.statusCode === 200)).toBe(true);
+    expect(checks).toBe(1);
+    database.readiness = { ready: false, problems: ["database_unreachable"], pendingMigrations: [] };
+    expect((await app.inject("/readyz")).statusCode).toBe(503);
+    expect(checks).toBe(2);
+    await app.close();
+  });
 });

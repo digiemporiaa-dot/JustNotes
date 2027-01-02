@@ -156,10 +156,12 @@ export class AuthService {
     const tokens = this.newTokens(now);
 
     await this.prisma.$transaction(async (tx) => {
-      await tx.user.update({
-        where: { id: user.id },
+      // Only while it is still the password that was checked: a reset, a change or a deletion in between wins.
+      const { count } = await tx.user.updateMany({
+        where: { id: user.id, passwordHash: user.passwordHash, status: "active" },
         data: { failedLoginCount: 0, throttledUntil: null, lastSeenAt: now, ...(rehash ? { passwordHash: rehash } : {}) },
       });
+      if (count !== 1) throw appError(401, "INVALID_CREDENTIALS");
       // One active session per user (decision D-04, proposed): a new login ends the others.
       await this.revokeUserSessionsTx(tx, user.id, "new_login", now);
       await tx.session.create({
@@ -315,10 +317,12 @@ export class AuthService {
     const hash = await this.hasher.hash(newPassword);
     const tokens = this.newTokens(now);
     await this.prisma.$transaction(async (tx) => {
-      await tx.user.update({
-        where: { id: ctx.user.id },
+      // As in login: an administrator's reset in between wins over a change made with the old password.
+      const { count } = await tx.user.updateMany({
+        where: { id: ctx.user.id, passwordHash: ctx.user.passwordHash },
         data: { passwordHash: hash, passwordChangedAt: now, mustChangePassword: false },
       });
+      if (count !== 1) throw appError(401, "SESSION_REVOKED");
       await tx.session.updateMany({
         where: { userId: ctx.user.id, revokedAt: null, id: { not: ctx.session.id } },
         data: { revokedAt: now, revokeReason: "password_change", fcmToken: null },
