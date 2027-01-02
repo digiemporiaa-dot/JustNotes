@@ -1056,7 +1056,7 @@ The audit report is not in the repository (it lists open weaknesses, and the rep
   an upload that breaks off closes its file; `/readyz` requests at the same moment share one check; small dependency updates from `npm audit fix`
   (`ws` and three others, `package.json` unchanged).
 - **Done, app:** while a call is being opened on a locked phone, a plain cover hides the screen behind it (`ui/call/LockedPhoneCover.kt`).
-- **Checked:** 255 backend tests; the new ones in `test/hardening.integration.test.ts` failed before the fixes, except two that guard what already held: a user connected
+- **Checked:** 254 backend tests (8 new); the new ones in `test/hardening.integration.test.ts` failed before the fixes, except two that guard what already held: a user connected
   with nobody is refused everywhere (51 attempts over every area, nothing in the database changed), and text the database refuses never reaches the logs.
   290 app tests, debug build, lint without errors. `npm audit --audit-level=high` passes.
 - **Not checked:** the cover on a phone; the server's own settings (proxy, firewall, keys). A review lowers the risk; it does not prove the app secure.
