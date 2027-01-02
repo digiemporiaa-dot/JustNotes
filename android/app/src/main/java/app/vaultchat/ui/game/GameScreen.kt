@@ -1,12 +1,8 @@
 package app.vaultchat.ui.game
 
-import android.content.Context
-import android.content.pm.ActivityInfo
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.view.WindowManager
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,19 +20,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -52,9 +42,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
@@ -64,16 +51,10 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.vaultchat.R
@@ -88,22 +69,16 @@ import app.vaultchat.domain.game.Sticks
 import app.vaultchat.domain.game.Vec
 import app.vaultchat.domain.game.Weapon
 import app.vaultchat.domain.realtime.RealtimeSignals
-import app.vaultchat.domain.treat.TreatKind
-import app.vaultchat.ui.components.AppIcons
 import app.vaultchat.ui.game.arrow3d.DuelGlState
 import app.vaultchat.ui.game.arrow3d.DuelGlView
 import app.vaultchat.ui.game.arrow3d.MIN_FRAME_NS
-import app.vaultchat.ui.game.arrow3d.Ready
 import app.vaultchat.ui.game.arrow3d.supports3d
 import app.vaultchat.ui.game.jet3d.JetScene
 import app.vaultchat.ui.game.jet3d.JetSnapshot
 import app.vaultchat.ui.game.jet3d.TrooperLook
-import app.vaultchat.ui.treat.TreatStyle
-import app.vaultchat.ui.findActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -140,65 +115,14 @@ fun GameScreen(viewModel: GameViewModel, peerName: String, acceptOnOpen: Boolean
     // Without what changes every frame: the cards, buttons and texts are then not made again 60 times a second.
     val steady = remember(controller) { controller.state.map { it.steady() }.distinctUntilChanged() }
     val state by steady.collectAsStateWithLifecycle(remember(controller) { controller.steadyNow() })
-    val context = LocalContext.current
-    LandscapeGameWindow(context)
-    // The pictures of the 3D view are made while one waits for the other person, not when the game begins.
-    LaunchedEffect(Unit) { if (supports3d(context)) withContext(Dispatchers.Default) { Ready.warm() } }
-
-    // Played from the invite dialog: the invite is accepted as soon as it has loaded.
-    var accepted by remember { mutableStateOf(false) }
-    LaunchedEffect(state.phase) {
-        if (acceptOnOpen && !accepted && state.phase == DuelPhase.INVITED) {
-            accepted = true
-            controller.accept()
-        }
-    }
-
-    var confirmLeave by remember { mutableStateOf(false) }
-    val running = state.phase == DuelPhase.PLAYING || state.phase == DuelPhase.COUNTDOWN
-    fun close() {
-        if (running) confirmLeave = true else onClose()
-    }
-    BackHandler(onBack = ::close)
-
-    Box(Modifier.fillMaxSize().background(DuelColors.SkyTop)) {
+    val actions = remember(controller, onClose, onBuckets) { GameActions(controller::accept, controller::rematch, controller::leave, onClose, onBuckets) }
+    GameFrame(state.phase, peerName, acceptOnOpen, actions) { close ->
         ArenaField(controller, state, peerName)
-        Hud(controller, state, peerName, onClose = ::close)
-        Overlay(controller, state, peerName, onClose, onBuckets)
-    }
-
-    if (confirmLeave) {
-        AlertDialog(
-            onDismissRequest = { confirmLeave = false },
-            title = { Text(stringResource(R.string.game_leave_title)) },
-            text = { Text(stringResource(R.string.game_leave_body, peerName)) },
-            confirmButton = {
-                TextButton(onClick = { confirmLeave = false; controller.leave(); onClose() }) { Text(stringResource(R.string.game_leave_confirm)) }
-            },
-            dismissButton = { TextButton(onClick = { confirmLeave = false }) { Text(stringResource(R.string.game_keep_playing)) } },
+        Hud(controller, state, peerName, onClose = close)
+        GameOverlay(
+            WORDS, state.phase, controller, controller.nowMs, state.countdownEndsAtMs, peerName,
+            GameResult(state.endReason, state.youWon, state.game?.treat, scoreText(state)), actions,
         )
-    }
-}
-
-/** Sideways, full screen and kept on while the game is shown; put back as it was afterwards. */
-@Composable
-private fun LandscapeGameWindow(context: Context) {
-    val activity = context.findActivity() ?: return
-    DisposableEffect(activity) {
-        val before = activity.requestedOrientation
-        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val insets = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-        insets.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        insets.hide(WindowInsetsCompat.Type.systemBars())
-        onDispose {
-            activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            insets.show(WindowInsetsCompat.Type.systemBars())
-            // Turning the phone re-creates the screen: keep landscape then.
-            if (!activity.isChangingConfigurations) {
-                activity.requestedOrientation = if (before == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED else before
-            }
-        }
     }
 }
 
@@ -400,39 +324,20 @@ private fun cameraShake(s: DuelState, now: Long): Vec {
     return Vec(sin(now * 0.09) * 0.14, cos(now * 0.113) * 0.11) * (struck * struck) - Vec(cos(s.myAim), sin(s.myAim)) * (0.05 * shot)
 }
 
-/** The server's treat for a won duel whose draw came up empty. */
-private const val EMPTY_DRAW = "empty"
-
-/**
- * The time, read again ten times a second: the countdown and the arrows' waits change with it while the game's state
- * stays the same.
- */
-@Composable
-private fun ticking(controller: DuelController): Long {
-    var now by remember { mutableLongStateOf(controller.nowMs()) }
-    LaunchedEffect(controller) {
-        while (true) {
-            delay(100)
-            now = controller.nowMs()
-        }
-    }
-    return now
-}
-
 /** Health, lives and fuel, the time left, and the gun buttons. */
 @Composable
 private fun Hud(controller: DuelController, state: DuelState, peerName: String, onClose: () -> Unit) {
     if (state.arena == null) return
-    val now = ticking(controller)
+    val now = ticking(controller, controller.nowMs)
     Box(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             IconButton(onClick = onClose, modifier = Modifier.size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.3f))) {
                 Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.game_close), tint = Color.White)
             }
             Spacer(Modifier.width(10.dp))
-            HealthCard(stringResource(R.string.game_you), state.myHp, state.myLives, state.me.fuel, DuelColors.Me, Modifier.weight(1f))
+            TrooperCard(stringResource(R.string.game_you), state.myHp, state.myLives, state.me.fuel, DuelColors.Me, Modifier.weight(1f))
             TimeBadge(state, now, Modifier.padding(horizontal = 12.dp))
-            HealthCard(peerName, state.peerHp, state.peerLives, null, DuelColors.Peer, Modifier.weight(1f), alignEnd = true)
+            TrooperCard(peerName, state.peerHp, state.peerLives, null, DuelColors.Peer, Modifier.weight(1f), alignEnd = true)
         }
         if (state.phase == DuelPhase.PLAYING || state.phase == DuelPhase.COUNTDOWN) {
             Row(Modifier.align(Alignment.BottomCenter), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -510,39 +415,12 @@ private fun TimeBadge(state: DuelState, now: Long, modifier: Modifier) {
     }
 }
 
+/** A trooper's lives and health, and the fuel of the own one's jetpack. */
 @Composable
-private fun HealthCard(name: String, hp: Int, lives: Int, fuel: Double?, color: Color, modifier: Modifier, alignEnd: Boolean = false) {
-    Column(
-        modifier.clip(RoundedCornerShape(16.dp)).background(Color(0x992B1D4E)).border(2.dp, color.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start,
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-            Spacer(Modifier.width(8.dp))
-            // Lives left, as a heart and a number.
-            val livesLabel = stringResource(R.string.game_lives, lives)
-            Row(
-                Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0x55FF4D6D)).padding(horizontal = 6.dp, vertical = 1.dp)
-                    .semantics(mergeDescendants = true) { contentDescription = livesLabel },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(AppIcons.Heart, contentDescription = null, tint = Color(0xFFFF4D6D), modifier = Modifier.size(13.dp))
-                Spacer(Modifier.width(3.dp))
-                Text("$lives", color = Color.White, fontWeight = FontWeight.Black, fontSize = 12.sp)
-            }
-            Spacer(Modifier.width(8.dp))
-            Text("$hp", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
-        }
-        Spacer(Modifier.height(6.dp))
-        val fraction = (hp / DuelState.MAX_HP.toFloat()).coerceIn(0f, 1f)
-        Box(Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.35f)).border(1.5.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(6.dp))) {
-            Box(
-                Modifier.fillMaxHeight().fillMaxWidth(fraction).align(if (alignEnd) Alignment.CenterEnd else Alignment.CenterStart)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Brush.verticalGradient(if (fraction < 0.3f) listOf(Color(0xFFFF8A80), Color(0xFFE53935)) else listOf(Color.White.copy(alpha = 0.55f).compositeOver(color), color))),
-            )
-        }
+private fun TrooperCard(name: String, hp: Int, lives: Int, fuel: Double?, color: Color, modifier: Modifier, alignEnd: Boolean = false) = HealthCard(
+    name, lives, hp / DuelState.MAX_HP.toFloat(), color, background = Color(0x992B1D4E), modifier, alignEnd,
+    count = { Text("$hp", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp) },
+    below = {
         if (fuel != null) {
             // The jetpack's fuel.
             Spacer(Modifier.height(4.dp))
@@ -554,140 +432,15 @@ private fun HealthCard(name: String, hp: Int, lives: Int, fuel: Double?, color: 
                 Box(Modifier.fillMaxHeight().fillMaxWidth(fuel.toFloat().coerceIn(0f, 1f)).clip(RoundedCornerShape(3.dp)).background(Brush.horizontalGradient(listOf(DuelColors.Flame, DuelColors.Gold))))
             }
         }
-    }
-}
+    },
+)
 
-/** Loading, waiting, the invite, the countdown and the result, over the field. */
-@Composable
-private fun Overlay(controller: DuelController, state: DuelState, peerName: String, onClose: () -> Unit, onBuckets: () -> Unit) {
-    val now = ticking(controller)
-    when (state.phase) {
-        DuelPhase.PLAYING -> return
-        DuelPhase.COUNTDOWN -> {
-            val left = ceil((state.countdownEndsAtMs - now) / 1000.0).toInt().coerceAtLeast(1)
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        "$left",
-                        color = DuelColors.Gold,
-                        fontSize = 84.sp,
-                        fontWeight = FontWeight.Black,
-                        style = TextStyle(shadow = Shadow(DuelColors.Outline, Offset(0f, 6f), 2f)),
-                    )
-                    Text(stringResource(R.string.game_how_to), color = Color.White, fontSize = 15.sp, textAlign = TextAlign.Center)
-                }
-            }
-            return
-        }
-        else -> Unit
-    }
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
-        Column(
-            Modifier.widthIn(max = 420.dp).clip(RoundedCornerShape(28.dp))
-                .background(Brush.verticalGradient(listOf(Color(0xF23A3F9E), Color(0xF2271F5C))))
-                .border(3.dp, DuelColors.Gold.copy(alpha = 0.8f), RoundedCornerShape(28.dp))
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Text(stringResource(R.string.game_title), color = DuelColors.Sun, fontWeight = FontWeight.Black, fontSize = 22.sp)
-            when (state.phase) {
-                DuelPhase.LOADING -> CircularProgressIndicator(color = Color.White, strokeCap = StrokeCap.Round)
-                DuelPhase.WAITING_FOR_PEER -> {
-                    Message(stringResource(R.string.game_waiting, peerName))
-                    CircularProgressIndicator(color = Color.White, strokeCap = StrokeCap.Round)
-                    Choices(secondary = stringResource(R.string.game_cancel) to { controller.leave(); onClose() })
-                }
-                DuelPhase.INVITED -> {
-                    Message(stringResource(R.string.game_invited, peerName))
-                    Choices(
-                        primary = stringResource(R.string.game_play) to { controller.accept() },
-                        secondary = stringResource(R.string.game_not_now) to { controller.leave(); onClose() },
-                    )
-                }
-                DuelPhase.FAILED -> {
-                    Message(stringResource(R.string.game_failed))
-                    Choices(secondary = stringResource(R.string.game_close) to onClose)
-                }
-                DuelPhase.OVER -> {
-                    Text(resultTitle(state, peerName), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp, textAlign = TextAlign.Center)
-                    resultDetail(state, peerName)?.let { Message(it) }
-                    // What the loser now owes (D-34), with a way to the buckets.
-                    val treat = TreatKind.fromWire(state.game?.treat)
-                    if (state.game?.treat == EMPTY_DRAW && state.youWon != null) {
-                        // The draw came up empty (a quarter of wins, owner 2026-12-04): nothing is owed.
-                        Row(
-                            Modifier.clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.12f)).padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(AppIcons.Gift, contentDescription = null, tint = Color.White.copy(alpha = 0.5f), modifier = Modifier.size(26.dp))
-                            Text(stringResource(R.string.game_treat_empty), color = Color.White, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                    if (treat != null && state.youWon != null) {
-                        val name = stringResource(TreatStyle.name(treat))
-                        Row(
-                            Modifier.clip(RoundedCornerShape(16.dp)).background(TreatStyle.color(treat).copy(alpha = 0.22f))
-                                .clickable(onClick = onBuckets).padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(TreatStyle.icon(treat), contentDescription = null, tint = TreatStyle.color(treat), modifier = Modifier.size(26.dp))
-                            Text(
-                                if (state.youWon == true) stringResource(R.string.game_treat_won, peerName, name) else stringResource(R.string.game_treat_lost, peerName, name),
-                                color = Color.White,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(stringResource(R.string.game_open_buckets) + " ›", color = TreatStyle.color(treat), fontSize = 13.sp)
-                        }
-                    }
-                    Choices(
-                        primary = stringResource(R.string.game_play_again) to { controller.rematch() },
-                        secondary = stringResource(R.string.game_close) to onClose,
-                    )
-                }
-                else -> Unit
-            }
-        }
-    }
-}
+private val WORDS = GameWords(title = R.string.game_title, howTo = R.string.game_how_to, invited = R.string.game_invited)
 
+/** What decided the game when the time was up. */
 @Composable
-private fun Message(text: String) {
-    Text(text, color = Color.White.copy(alpha = 0.9f), fontSize = 15.sp, textAlign = TextAlign.Center)
-}
-
-@Composable
-private fun Choices(primary: Pair<String, () -> Unit>? = null, secondary: Pair<String, () -> Unit>) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = secondary.second) { Text(secondary.first, color = Color.White) }
-        if (primary != null) {
-            Button(
-                onClick = primary.second,
-                colors = ButtonDefaults.buttonColors(containerColor = DuelColors.Me, contentColor = Color(0xFF10203A)),
-            ) { Text(primary.first, fontWeight = FontWeight.Bold) }
-        }
-    }
-}
-
-@Composable
-private fun resultTitle(state: DuelState, peerName: String): String = when (state.endReason) {
-    "declined" -> stringResource(R.string.game_declined, peerName)
-    "cancelled" -> stringResource(R.string.game_cancelled)
-    "expired" -> stringResource(R.string.game_expired, peerName)
-    "idle" -> stringResource(R.string.game_idle)
-    else -> when (state.youWon) {
-        true -> stringResource(R.string.game_you_win)
-        false -> stringResource(R.string.game_peer_wins, peerName)
-        null -> stringResource(R.string.game_draw)
-    }
-}
-
-@Composable
-private fun resultDetail(state: DuelState, peerName: String): String? = when (state.endReason) {
-    "left" -> if (state.youWon == true) stringResource(R.string.game_peer_left, peerName) else stringResource(R.string.game_you_left)
-    "time" -> if (state.myLives != state.peerLives) stringResource(R.string.game_by_lives, state.myLives, state.peerLives)
-    else stringResource(R.string.game_by_health, state.myHp, state.peerHp)
-    else -> null
+private fun scoreText(state: DuelState): String? = when {
+    state.endReason != "time" -> null
+    state.myLives != state.peerLives -> stringResource(R.string.game_by_lives, state.myLives, state.peerLives)
+    else -> stringResource(R.string.game_by_health, state.myHp, state.peerHp)
 }
