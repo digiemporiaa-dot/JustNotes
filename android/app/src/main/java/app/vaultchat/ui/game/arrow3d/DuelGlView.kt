@@ -1,9 +1,7 @@
 package app.vaultchat.ui.game.arrow3d
 
-import android.app.Activity
 import android.app.ActivityManager
 import android.content.Context
-import android.content.ContextWrapper
 import android.opengl.GLSurfaceView
 import android.os.Build
 import android.view.Surface
@@ -20,6 +18,7 @@ import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.egl.EGLDisplay
 import kotlin.math.roundToInt
+import app.vaultchat.ui.findActivity
 
 /** True when this phone can draw the 3D games (OpenGL ES 3.0 or later). */
 fun supports3d(context: Context): Boolean {
@@ -136,12 +135,6 @@ private class ViewHolder3d {
 
 @Composable
 private fun remember3d(): ViewHolder3d = androidx.compose.runtime.remember { ViewHolder3d() }
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-}
 
 /** Picks an OpenGL ES 3 config with depth and 4× multisampling, or without multisampling if there is none. */
 internal class MsaaChooser : GLSurfaceView.EGLConfigChooser {

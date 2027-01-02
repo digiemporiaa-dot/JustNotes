@@ -21,9 +21,6 @@ import app.vaultchat.domain.chat.EmojiText
 import app.vaultchat.domain.chat.QUICK_REACTIONS
 import app.vaultchat.domain.chat.MessageKind
 import app.vaultchat.domain.chat.Reaction
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
 import android.os.Build
 import android.text.Editable
 import android.text.format.DateUtils
@@ -58,13 +55,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -105,15 +97,10 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.ui.graphics.graphicsLayer
-import app.vaultchat.ui.components.PrimaryButton
 import app.vaultchat.ui.components.TypingDots
-import app.vaultchat.ui.components.VaultIconButton
 import app.vaultchat.ui.theme.Motion
 import app.vaultchat.ui.theme.Radii
-import app.vaultchat.ui.theme.Sizes
 import app.vaultchat.ui.theme.Spacing
 import app.vaultchat.ui.theme.panel
 import app.vaultchat.ui.theme.screenBackground
@@ -126,7 +113,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import app.vaultchat.domain.chat.DISAPPEAR_CHOICES
 import app.vaultchat.ui.theme.Ref
 import androidx.compose.animation.scaleIn
@@ -174,6 +160,7 @@ import app.vaultchat.ui.components.BannerKind
 import app.vaultchat.ui.components.InitialsAvatar
 import app.vaultchat.ui.components.FullScreenLoading
 import app.vaultchat.ui.components.StatusBanner
+import app.vaultchat.ui.findActivity
 
 /**
  * Text chat (docs/07-chat-and-disappearing-messages.md, docs/15-android-ui-ux.md). Back and the
@@ -1456,12 +1443,6 @@ private fun noticeText(notice: ChatNotice?): Pair<BannerKind, String>? = when (n
     ChatNotice.TOO_LONG -> BannerKind.WARNING to stringResource(R.string.chat_too_long, ChatText.MAX_CODE_POINTS)
     ChatNotice.RATE_LIMITED -> BannerKind.WARNING to stringResource(R.string.chat_notice_rate_limited)
     ChatNotice.NETWORK -> BannerKind.WARNING to stringResource(R.string.server_unreachable)
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }
 
 /** How far a message is swiped before letting go replies to it, and how far it follows the finger. */

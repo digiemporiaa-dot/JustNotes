@@ -100,8 +100,6 @@ private val RefPrimaryContainer: Color @Composable get() = MaterialTheme.colorSc
 private val RefSurface: Color @Composable get() = MaterialTheme.colorScheme.background
 private val RefOnSurface: Color @Composable get() = MaterialTheme.colorScheme.onBackground
 private val RefOnSurfaceVariant: Color @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
-private val RefContainerLow: Color @Composable get() = MaterialTheme.colorScheme.surface
-private val RefContainer: Color @Composable get() = MaterialTheme.colorScheme.surface
 private val RefOutlineVariant: Color @Composable get() = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
 private val RefTeal: Color @Composable get() = MaterialTheme.colorScheme.secondary
 private val RefError: Color @Composable get() = MaterialTheme.colorScheme.error

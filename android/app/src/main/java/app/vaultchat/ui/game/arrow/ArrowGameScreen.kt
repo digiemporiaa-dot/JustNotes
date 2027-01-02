@@ -1,8 +1,6 @@
 package app.vaultchat.ui.game.arrow
 
-import android.app.Activity
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.os.Handler
 import android.os.Looper
@@ -108,6 +106,7 @@ import app.vaultchat.ui.game.arrow3d.Zoom
 import app.vaultchat.ui.game.arrow3d.supports3d
 import app.vaultchat.ui.game.drawDanger
 import app.vaultchat.ui.treat.TreatStyle
+import app.vaultchat.ui.findActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -206,12 +205,6 @@ private fun LandscapeGameWindow(context: Context) {
             }
         }
     }
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }
 
 /** [steady] of the state right now, to begin with. */

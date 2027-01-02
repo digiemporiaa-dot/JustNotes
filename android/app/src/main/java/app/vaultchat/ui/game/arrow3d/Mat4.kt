@@ -3,7 +3,6 @@ package app.vaultchat.ui.game.arrow3d
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
-import kotlin.math.tan
 
 /**
  * 4 × 4 matrices for the 3D Arrow Duel (owner 2026-12-10), column-major like OpenGL: element (row r, column c) is at
@@ -43,18 +42,6 @@ object Mat4 {
         val c = cos(a)
         val s = sin(a)
         it[5] = c; it[6] = s; it[9] = -s; it[10] = c
-    }
-
-    /** A right-handed perspective projection, [fovY] in radians. */
-    fun perspective(fovY: Float, aspect: Float, near: Float, far: Float): FloatArray {
-        val f = 1f / tan(fovY / 2f)
-        return FloatArray(16).also {
-            it[0] = f / aspect
-            it[5] = f
-            it[10] = (far + near) / (near - far)
-            it[11] = -1f
-            it[14] = 2f * far * near / (near - far)
-        }
     }
 
     /** A perspective projection of the window [l]..[r], [b]..[t] on the near plane [n] (an off-centre frustum). */

@@ -28,7 +28,6 @@ import app.vaultchat.domain.game.arrow.LiveArrow
 import app.vaultchat.domain.game.arrow.Vec
 import app.vaultchat.ui.game.arrow3d.Zoom
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
@@ -42,34 +41,12 @@ import kotlin.math.sqrt
  */
 object DuelColors {
     val SkyTop = Color(0xFF130E3A)
-    val SkyMid = Color(0xFF8B7CC8)
-    val SkyLow = Color(0xFFFFB98A)
-    val Horizon = Color(0xFFFFE2A8)
     val Sun = Color(0xFFFFE08A)
-    val SunCore = Color(0xFFFFF8DC)
-    val Mountain = Color(0xFF9A8ED2)
-    val MountainHaze = Color(0xFFD3BFE6)
-    val HillMidTop = Color(0xFF93C97C)
-    val HillMidLow = Color(0xFF64A266)
-    val HillNearTop = Color(0xFF62AE57)
-    val HillNearLow = Color(0xFF3E8045)
-    val Leaf = Color(0xFF3F8A47)
-    val LeafLight = Color(0xFF6DBB5A)
-    val Trunk = Color(0xFF7A4B2A)
-    val Soil = Color(0xFF8A5A34)
-    val SoilDeep = Color(0xFF55351F)
-    val Grass = Color(0xFF5DB24A)
-    val GrassLight = Color(0xFFA6E36F)
-    val GrassDark = Color(0xFF3F8C35)
     val Rock = Color(0xFFB9AA98)
-    val RockDeep = Color(0xFF7D6E60)
-    val Moss = Color(0xFF6CBF4E)
     val Outline = Color(0xFF2B1D2E)
     val Me = Color(0xFF35C6BE)
     val Peer = Color(0xFFF2589A)
     val Skin = Color(0xFFFFD4B0)
-    val SkinShade = Color(0xFFF0B08A)
-    val Hair = Color(0xFF6B3A1E)
     val Pants = Color(0xFF41385C)
     val Boot = Color(0xFF6E4024)
     val Leather = Color(0xFF8A5A2B)
@@ -78,8 +55,6 @@ object DuelColors {
     val Gold = Color(0xFFFFD25E)
     val Shaft = Color(0xFFD9A066)
     val Steel = Color(0xFFD5DCE6)
-    val Bow = Color(0xFFBF7731)
-    val BowLight = Color(0xFFEDB670)
     val Feather = Color(0xFFFFF1D6)
     val Fletch = Color(0xFFE8505B)
 

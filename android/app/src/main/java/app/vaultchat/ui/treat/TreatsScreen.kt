@@ -1,8 +1,5 @@
 package app.vaultchat.ui.treat
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
 import android.graphics.BitmapFactory
 import android.text.format.DateUtils
 import android.view.WindowManager
@@ -76,6 +73,7 @@ import app.vaultchat.domain.treat.TreatResult
 import app.vaultchat.domain.treat.TreatStatus
 import app.vaultchat.ui.permissions.PermissionPreferences
 import app.vaultchat.ui.theme.Ref
+import app.vaultchat.ui.findActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -382,8 +380,3 @@ private fun Empty(text: String) {
     }
 }
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-}

@@ -20,15 +20,11 @@ object Ref {
     val OnSurface: Color @Composable get() = MaterialTheme.colorScheme.onBackground
     val OnSurfaceVariant: Color @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
 
-    /** Panels, received bubbles and inputs: near-white on mint, dark green on the darkest green. */
-    val ContainerLow: Color @Composable get() = MaterialTheme.colorScheme.surface
     val Container: Color @Composable get() = MaterialTheme.colorScheme.surface
     val ContainerHigh: Color @Composable get() = MaterialTheme.colorScheme.surfaceVariant
     val Outline: Color @Composable get() = MaterialTheme.colorScheme.outline
     val OutlineVariant: Color @Composable get() = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
 
-    /** The reference's teal accent (privacy strip, typing). */
-    val Teal: Color @Composable get() = MaterialTheme.colorScheme.secondary
     val Error: Color @Composable get() = MaterialTheme.colorScheme.error
     val ErrorContainer: Color @Composable get() = MaterialTheme.colorScheme.errorContainer
     val OnErrorContainer: Color @Composable get() = MaterialTheme.colorScheme.onErrorContainer

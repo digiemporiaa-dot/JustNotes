@@ -116,7 +116,6 @@ import app.vaultchat.ui.components.staggeredAppear
 import app.vaultchat.ui.theme.Spacing
 import app.vaultchat.ui.theme.screenBackground
 import java.time.Instant
-import kotlinx.coroutines.launch
 
 /**
  * Just Notes: the screen the app opens on (D-31, owner 2026-11-23). The user's own notes (white cards) and those

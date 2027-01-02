@@ -7,7 +7,6 @@ import androidx.compose.ui.unit.dp
  * numbers so spacing, corners, sizes and motion stay consistent everywhere.
  */
 object Spacing {
-    val xxs = 2.dp
     val xs = 4.dp
     val sm = 8.dp
     val md = 12.dp
@@ -25,9 +24,6 @@ object Radii {
     val md = 12.dp
     val lg = 16.dp
 
-    /** Message bubbles: rounded but not cartoonish; the corner next to the sender tightens inside a run. */
-    val bubble = 18.dp
-    val bubbleTight = 6.dp
     val sheet = 24.dp
 
     /** Cards and dialogs. */
@@ -38,15 +34,11 @@ object Radii {
 object Sizes {
     /** Smallest touch target (Material and Android accessibility guidance). */
     val touch = 48.dp
-    val iconSm = 18.dp
     val icon = 24.dp
     val avatarRow = 52.dp
-    val avatarHeader = 38.dp
     val avatarCall = 136.dp
     val headerAction = 44.dp
 
-    /** Readable line length on tablets and in landscape. */
-    val contentMaxWidth = 640.dp
 }
 
 /** Animation durations in milliseconds: short, so the app feels quick and does not waste battery. */

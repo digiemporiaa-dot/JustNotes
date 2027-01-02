@@ -1,8 +1,6 @@
 package app.vaultchat.ui.game
 
-import android.app.Activity
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.os.Handler
 import android.os.Looper
@@ -101,6 +99,7 @@ import app.vaultchat.ui.game.jet3d.JetScene
 import app.vaultchat.ui.game.jet3d.JetSnapshot
 import app.vaultchat.ui.game.jet3d.TrooperLook
 import app.vaultchat.ui.treat.TreatStyle
+import app.vaultchat.ui.findActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -201,12 +200,6 @@ private fun LandscapeGameWindow(context: Context) {
             }
         }
     }
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }
 
 /** The two thumb sticks as the fingers hold them (read by the game every frame, not drawn from Compose state). */

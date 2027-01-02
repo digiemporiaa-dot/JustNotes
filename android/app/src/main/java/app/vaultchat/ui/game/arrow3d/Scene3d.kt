@@ -578,9 +578,6 @@ class Scene3d(val field: Field) : World3d<Snapshot3d> {
         /** How much bigger the arrows are drawn than at first (owner 2026-12-10: 30 %). */
         const val ARROW_SIZE = 1.3f
 
-        /** How much fuller the archers are drawn across (owner 2026-12-10); their height stays the rules' height. */
-        const val BULK = 1.2f
-
         /** Air thickness: how fast far things fade into the sky. */
         const val FOG = 0.0008f
 

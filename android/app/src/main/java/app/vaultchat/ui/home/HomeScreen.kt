@@ -1,9 +1,6 @@
 package app.vaultchat.ui.home
 
 import app.vaultchat.ui.treat.TreatBadges
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.geometry.Offset
 import android.Manifest
 import android.annotation.SuppressLint
 import android.os.Build
@@ -29,19 +26,15 @@ import app.vaultchat.ui.components.SkeletonRow
 import app.vaultchat.ui.components.VaultIconButton
 import app.vaultchat.ui.theme.Motion
 import app.vaultchat.ui.theme.Radii
-import app.vaultchat.ui.theme.Sizes
 import app.vaultchat.ui.theme.Spacing
 import app.vaultchat.ui.theme.panel
 import app.vaultchat.ui.theme.screenBackground
-import app.vaultchat.ui.components.pressScale
 import app.vaultchat.ui.components.staggeredAppear
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.ripple
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
@@ -51,11 +44,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -286,14 +276,6 @@ private fun CircleButton(onClick: () -> Unit, label: String, background: Color, 
             .clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
             .semantics { contentDescription = label },
     ) { content() }
-}
-
-/** A tonal circle holding one icon. */
-@Composable
-fun RoundIconButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Box(modifier = modifier.padding(4.dp).size(44.dp).panel(CircleShape), contentAlignment = Alignment.Center) {
-        IconButton(onClick = onClick) { content() }
-    }
 }
 
 /**

@@ -25,7 +25,6 @@ class PanelStyle(
     /** Floating panels over other content (menus, the ↓ button): a step stronger, with a shadow. */
     val fillStrong: Color,
     val track: Color,
-    val selected: Color,
     val ground: Color,
 )
 
@@ -34,7 +33,6 @@ val DarkPanel = PanelStyle(
     fill = Color.White.copy(alpha = 0.12f),
     fillStrong = Color(0xFF163832),
     track = Color.White.copy(alpha = 0.10f),
-    selected = Color.White.copy(alpha = 0.22f),
     ground = Color(0xFF051F20),
 )
 
@@ -47,7 +45,6 @@ private fun panelStyle(): PanelStyle = LocalPanel.current ?: MaterialTheme.color
         fill = it.surfaceContainerHigh,
         fillStrong = it.surfaceContainerLowest,
         track = it.surfaceContainerHigh,
-        selected = it.secondaryContainer,
         ground = it.background,
     )
 }
@@ -64,10 +61,6 @@ fun Modifier.panel(shape: Shape = CircleShape, strong: Boolean = false, elevatio
 /** The track behind a segmented switch or the tab bar's choices. */
 @Composable
 fun Modifier.panelTrack(shape: Shape = CircleShape): Modifier = clip(shape).background(panelStyle().track)
-
-/** The chosen segment or tab: Material's secondary container, as in a selected chip or navigation item. */
-@Composable
-fun Modifier.selectedPill(shape: Shape = CircleShape): Modifier = clip(shape).background(panelStyle().selected)
 
 /** The plain screen behind everything. */
 @Composable

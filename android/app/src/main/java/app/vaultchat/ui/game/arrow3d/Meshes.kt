@@ -48,10 +48,6 @@ class MeshBuilder {
         v[i * Shaders.STRIDE + 6] = r; v[i * Shaders.STRIDE + 7] = g; v[i * Shaders.STRIDE + 8] = b
     }
 
-    fun setNormal(i: Int, n: V3) {
-        v[i * Shaders.STRIDE + 3] = n.x; v[i * Shaders.STRIDE + 4] = n.y; v[i * Shaders.STRIDE + 5] = n.z
-    }
-
     /** Smooth normals for the vertices from [fromVertex] on, from their triangles, each face counted the way [outward] says is out at its middle. */
     fun smoothNormals(fromVertex: Int = 0, outward: (V3) -> V3) {
         val acc = FloatArray(count * 3)

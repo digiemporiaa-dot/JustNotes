@@ -2,11 +2,7 @@
 <resources>
     <string name="app_name">Just Notes</string>
 
-    <string name="login_title">Sign in</string>
-    <string name="login_subtitle">Private calls and messages</string>
     <string name="login_username">Username</string>
-    <string name="login_password">Password</string>
-    <string name="login_submit">Log in</string>
     <string name="login_show_password">Show password</string>
     <string name="login_hide_password">Hide password</string>
     <string name="login_forgot_hint">Forgot your password? Ask the administrator to reset it.</string>
@@ -21,13 +17,10 @@
     <string name="login_error_unexpected">Something went wrong. Try again.</string>
 
     <string name="server_checking">Checking server…</string>
-    <string name="server_reachable">Server reachable</string>
     <string name="server_unreachable_detail">Check your internet connection. If it persists, the server may be down.</string>
     <string name="action_retry">Retry</string>
     <string name="action_open_settings">Open settings</string>
 
-    <string name="home_signed_in_as">Signed in as %1$s</string>
-    <string name="home_change_password">Change password</string>
     <string name="action_log_out">Log out</string>
     <string name="action_cancel">Cancel</string>
     <string name="session_ended">Your session has ended. Log in again.</string>
@@ -128,7 +121,6 @@
     <string name="chat_typing">typing</string>
     <string name="chat_reply">Reply</string>
     <string name="chat_you">You</string>
-    <string name="chat_me">Me</string>
     <string name="chat_replying_to">Replying to %1$s</string>
     <string name="chat_missed_video">Missed video call · %1$s</string>
     <string name="chat_missed_voice">Missed voice call · %1$s</string>
@@ -148,9 +140,6 @@
     <string name="snap_unavailable">Snaps are not set up on the server yet.</string>
     <string name="snap_no_network">No internet. The snap was not sent.</string>
     <string name="snap_retake">Retake</string>
-    <string name="snap_sending">Sending…</string>
-    <string name="snap_sent">Snap sent</string>
-    <string name="snap_sent_streak">Snap sent · 🔥 %1$d</string>
     <string name="snap_failed">Could not send the snap. Try again.</string>
     <string name="snap_too_large">This video is too large to send.</string>
     <string name="snap_flip">Flip camera</string>
@@ -191,9 +180,6 @@
     <string name="home_not_connected_body">Connect with someone using a QR code: one of you shows it, the other scans it.</string>
 
     <string name="loading">Loading</string>
-    <string name="chat_deletion_rule">Leaving the chat does not delete messages. They disappear with time: after the disappearing timer, or at most 24 hours after they were sent. Screenshots and screen recording of this screen are blocked; a photo from another camera is still possible.</string>
-    <string name="chat_deletion_short">Messages disappear at most 24 hours after they are sent</string>
-    <string name="chat_input_hint">Message</string>
     <string name="chat_send">Send</string>
     <string name="chat_react">React</string>
     <string name="chat_sending">Sending…</string>
@@ -216,14 +202,10 @@
     <string name="upgrade_installed">Installed: version %1$d, APK SHA-256 %2$s</string>
     <string name="upgrade_latest">Latest: version %1$d, APK SHA-256 %2$s</string>
     <string name="upgrade_no_hash">not published</string>
-    <string name="home_title">Chats</string>
-    <string name="home_about">About this app</string>
     <string name="home_connect_new">Connect with someone new</string>
-    <string name="home_menu">More options</string>
     <string name="home_search_hint">Search your chats</string>
     <string name="home_filter_all">All</string>
     <string name="home_filter_unread">Unread</string>
-    <string name="home_filter_unread_count">Unread (%1$d)</string>
     <string name="home_no_matches">No chats match.</string>
     <string name="home_tap_to_chat">Tap to chat</string>
     <string name="home_yesterday">Yesterday</string>
@@ -246,25 +228,12 @@
     <string name="location_device_off_title">Turn on your phone\'s location</string>
     <string name="location_consent_loading">Loading what is shared…</string>
     <string name="location_agree">Agree and turn on location</string>
-    <string name="location_turning_on">Turning on…</string>
     <string name="location_allow">Allow location</string>
     <string name="location_permission_body">Just Notes needs Android\'s location permission. If you choose \"approximate\", only an approximate location is sent.</string>
     <string name="location_device_off_body">Your phone\'s location is switched off, so Just Notes cannot read where you are.</string>
     <string name="location_open_device_settings">Open location settings</string>
     <string name="location_error_offline">Could not reach the server. Check your connection and try again.</string>
     <string name="location_error_failed">That did not work. Try again.</string>
-    <string name="location_send_now">Send my location now</string>
-    <string name="location_indicator_sending">Sending your location to the administrator…</string>
-    <string name="location_indicator_unavailable">Location sharing is on, but your location could not be read. Try near a window or outdoors</string>
-    <string name="location_indicator_send_failed">Your location was read but not sent (%1$s). Tap to try again</string>
-    <string name="location_settings">Location sharing</string>
-    <string name="location_settings_title">Location sharing is on</string>
-    <string name="location_last_sent">Last sent: %1$s</string>
-    <string name="location_last_viewed">Administrator last looked: %1$s</string>
-    <string name="location_never">never</string>
-    <string name="location_turn_off">Turn off</string>
-    <string name="location_turn_off_confirm">Turn off anyway</string>
-    <string name="location_off_warning">Turning it off deletes your location from the server, and Just Notes cannot be used until you turn it on again.</string>
     <!-- Bottom menu and Map (owner, 2026-11-19) -->
     <string name="tab_chat">Chat</string>
     <string name="tab_camera">Camera</string>
@@ -323,10 +292,6 @@
     <string name="background_location_title">Keep your Map location current</string>
     <string name="background_location_body">Like Snap Map, Just Notes can update your location about every 15 minutes while the app is closed, so the people you are connected with see where you are. On the next screen choose \"Allow all the time\".</string>
     <string name="background_location_allow">Allow</string>
-    <string name="chat_deletion_more">How deletion works</string>
-    <string name="chat_deletion_sheet_title">Messages don\'t stay</string>
-    <string name="chat_deletion_sheet_note">These times are the same for every chat and cannot be changed in the app.</string>
-    <string name="chat_deletion_ok">Got it</string>
     <string name="call_quality_good">Good connection</string>
     <string name="call_quality_fair">Fair connection</string>
     <string name="call_quality_poor">Poor connection</string>
@@ -513,7 +478,6 @@
     <string name="treat_allow_camera">Allow camera</string>
     <string name="treat_send_failed">The photo could not be sent. Try again.</string>
     <string name="treat_action_failed">That did not work. Try again.</string>
-    <string name="treat_open">Buckets</string>
     <string name="game_treat_won">%1$s owes you a %2$s!</string>
     <string name="game_treat_lost">You owe %1$s a %2$s.</string>
     <string name="game_open_buckets">Buckets</string>

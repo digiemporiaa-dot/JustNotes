@@ -5,7 +5,6 @@ import app.vaultchat.ui.theme.LocalPanel
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Spacer
-import app.vaultchat.ui.components.InitialsAvatar
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -44,9 +43,7 @@ import app.vaultchat.ui.theme.screenBackground
 import java.util.Locale
 import android.Manifest
 import android.annotation.SuppressLint
-import android.app.Activity
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Matrix
@@ -79,7 +76,6 @@ import androidx.camera.video.Recording
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -123,7 +119,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -152,6 +147,7 @@ import app.vaultchat.ui.components.AppIcons
 import app.vaultchat.ui.permissions.PermissionPreferences
 import app.vaultchat.ui.permissions.rememberPermissionRequest
 import app.vaultchat.ui.theme.VaultGreen
+import app.vaultchat.ui.findActivity
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -1066,16 +1062,6 @@ private fun CameraToggle(
     ) {
         Icon(icon, contentDescription = null, tint = if (on) VaultGreen.Deepest else Color.White, modifier = iconModifier.size(22.dp))
     }
-}
-
-/** Finds the activity behind a Compose context (for the screen brightness). */
-private fun Context.findActivity(): Activity? {
-    var c: Context? = this
-    while (c is ContextWrapper) {
-        if (c is Activity) return c
-        c = c.baseContext
-    }
-    return null
 }
 
 private val GlowWhite = Color(0xFFFFF6E8)

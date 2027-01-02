@@ -1,9 +1,7 @@
 package app.vaultchat.ui.wellness
 
-import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -82,6 +80,7 @@ import app.vaultchat.ui.components.VaultIconButton
 import app.vaultchat.ui.permissions.openAppSettings
 import app.vaultchat.ui.permissions.rememberPermissionRequest
 import app.vaultchat.ui.theme.Spacing
+import app.vaultchat.ui.findActivity
 import kotlinx.coroutines.delay
 import java.time.LocalDateTime
 import java.util.Calendar
@@ -303,12 +302,6 @@ internal fun ReminderPermissions(fullScreen: Boolean) {
 
 /** Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT (Android 14+). */
 private const val FULL_SCREEN_SETTINGS = "android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT"
-
-internal tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-}
 
 @Composable
 internal fun SectionTitle(text: String) {

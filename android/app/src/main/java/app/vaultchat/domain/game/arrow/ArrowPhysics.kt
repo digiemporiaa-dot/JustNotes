@@ -169,8 +169,6 @@ class Rng(seed: Int) {
 sealed interface FlightEnd {
     /** The arrow struck the archer on [side] in [part]. */
     data class Hit(val side: Side, val part: HitPart, val at: Vec) : FlightEnd
-    /** A bomb arrow burst close to the archer on [side]. */
-    data class Blast(val side: Side, val at: Vec) : FlightEnd
     /** The arrow stuck in rock or the ground. */
     data class Stuck(val at: Vec) : FlightEnd
     /** The arrow left the field. */
