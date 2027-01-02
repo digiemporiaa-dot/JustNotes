@@ -1,5 +1,7 @@
 import type { AiService } from "../ai/service.js";
 import type { AiTips } from "../ai/client.js";
+import { connectedPeople } from "../connections/people.js";
+import { calendarDay, DAY_MS, isoDay as iso } from "../dates.js";
 import { appError } from "../errors.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
 import type { EventPublisher } from "../realtime/events.js";
@@ -64,8 +66,6 @@ export interface MonthFinance {
   people: PersonFinance[];
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-const iso = (d: Date) => d.toISOString().slice(0, 10);
 const addMonths = (d: Date, n: number) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + n, 1));
 
 export const FINANCE_SYSTEM = `You help a person in India save money. You get one month of their own income, expenses and money put aside, with the months before.
@@ -93,41 +93,21 @@ export class FinanceService {
 
   /** The first day of a month written as YYYY-MM. */
   private month(value: string): Date {
-    const d = new Date(`${value}-01T00:00:00.000Z`);
-    if (Number.isNaN(d.getTime()) || iso(d).slice(0, 7) !== value) throw appError(400, "VALIDATION_FAILED");
-    // The user's clock can be a day ahead of the server's.
-    if (d.getTime() > this.today().getTime() + DAY_MS || d < addMonths(this.today(), -60)) throw appError(400, "VALIDATION_FAILED");
-    return d;
+    return this.day(`${value}-01`);
   }
 
   private day(value: string): Date {
-    const d = new Date(`${value}T00:00:00.000Z`);
-    if (Number.isNaN(d.getTime()) || iso(d) !== value) throw appError(400, "VALIDATION_FAILED");
+    const d = calendarDay(value);
+    // The user's clock can be a day ahead of the server's.
     if (d.getTime() > this.today().getTime() + DAY_MS || d < addMonths(this.today(), -60)) throw appError(400, "VALIDATION_FAILED");
     return d;
-  }
-
-  private async people(userId: string): Promise<{ ids: string[]; nicknames: Map<string, string> }> {
-    const connections = await this.prisma.connection.findMany({
-      where: { OR: [{ userAId: userId }, { userBId: userId }] },
-      select: { userAId: true, userBId: true, nicknames: { where: { userId }, select: { nickname: true } } },
-    });
-    const ids = [userId];
-    const nicknames = new Map<string, string>();
-    for (const c of connections) {
-      const peer = c.userAId === userId ? c.userBId : c.userAId;
-      ids.push(peer);
-      const nickname = c.nicknames[0]?.nickname;
-      if (nickname) nicknames.set(peer, nickname);
-    }
-    return { ids, nicknames };
   }
 
   /** Tells the open apps of everyone who can see [userId]'s month to read it again. */
   changed(userId: string) {
     if (!this.events) return;
     const events = this.events;
-    void this.people(userId)
+    void connectedPeople(this.prisma, userId)
       .then((p) => events.publish(p.ids, { type: "finance.changed" }))
       .catch(() => undefined);
   }
@@ -166,7 +146,7 @@ export class FinanceService {
   async list(userId: string, month: string): Promise<MonthFinance> {
     const from = this.month(month);
     const to = addMonths(from, 1);
-    const { ids, nicknames } = await this.people(userId);
+    const { ids, nicknames } = await connectedPeople(this.prisma, userId);
     const [users, history, openings, ai] = await Promise.all([
       this.prisma.user.findMany({
         where: { id: { in: ids } },

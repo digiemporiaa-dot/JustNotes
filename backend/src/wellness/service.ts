@@ -1,4 +1,6 @@
 import type { PrismaClient } from "../generated/prisma/client.js";
+import { connectedPeople } from "../connections/people.js";
+import { calendarDay, DAY_MS } from "../dates.js";
 import { appError } from "../errors.js";
 import type { PushService } from "../push/service.js";
 import type { EventPublisher } from "../realtime/events.js";
@@ -15,8 +17,6 @@ export const ALARMS_PER_USER_MAX = 30;
 
 /** A reminder must still reach a phone that was off for a while. */
 const PUSH_TTL_SECONDS = 7 * 24 * 60 * 60;
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type DoseStatus = "taken" | "skipped";
 
@@ -103,41 +103,24 @@ export class WellnessService {
 
   /** A calendar day of the user's own clock: at most a day away from the server's (UTC) in any time zone. */
   private day(value: string): Date {
-    const d = new Date(`${value}T00:00:00.000Z`);
-    if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== value) throw appError(400, "VALIDATION_FAILED");
+    const d = calendarDay(value);
     const noon = d.getTime() + DAY_MS / 2;
     if (Math.abs(noon - this.now().getTime()) > 2 * DAY_MS) throw appError(400, "VALIDATION_FAILED");
     return d;
-  }
-
-  private async people(userId: string): Promise<{ ids: string[]; nicknames: Map<string, string> }> {
-    const connections = await this.prisma.connection.findMany({
-      where: { OR: [{ userAId: userId }, { userBId: userId }] },
-      select: { userAId: true, userBId: true, nicknames: { where: { userId }, select: { nickname: true } } },
-    });
-    const ids = [userId];
-    const nicknames = new Map<string, string>();
-    for (const c of connections) {
-      const peer = c.userAId === userId ? c.userBId : c.userAId;
-      ids.push(peer);
-      const nickname = c.nicknames[0]?.nickname;
-      if (nickname) nicknames.set(peer, nickname);
-    }
-    return { ids, nicknames };
   }
 
   /** Tells the open apps of everyone who can see [userId]'s reminders to read them again. */
   private changed(userId: string) {
     if (!this.events) return;
     const events = this.events;
-    void this.people(userId)
+    void connectedPeople(this.prisma, userId)
       .then((p) => events.publish(p.ids, { type: "wellness.changed" }))
       .catch(() => undefined);
   }
 
   /** The connected person called [username]; 404 for anyone else, also when they exist. */
   private async peer(userId: string, username: string): Promise<string> {
-    const { ids } = await this.people(userId);
+    const { ids } = await connectedPeople(this.prisma, userId);
     const u = await this.prisma.user.findUnique({ where: { username }, select: { id: true } });
     if (!u || u.id === userId || !ids.includes(u.id)) throw appError(404, "NOT_FOUND");
     return u.id;
@@ -152,7 +135,7 @@ export class WellnessService {
   /** The user's own reminders first, then those of the people they are connected with, on [day]. */
   async list(userId: string, day: string): Promise<PersonWellness[]> {
     const date = this.day(day);
-    const { ids, nicknames } = await this.people(userId);
+    const { ids, nicknames } = await connectedPeople(this.prisma, userId);
     const users = await this.prisma.user.findMany({
       where: { id: { in: ids } },
       select: {

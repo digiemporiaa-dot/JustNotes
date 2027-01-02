@@ -4,17 +4,15 @@ import { authOf, requireUser } from "../auth/plugin.js";
 import type { AuthService } from "../auth/service.js";
 import { appError } from "../errors.js";
 import type { SnapKind, SnapService } from "../snaps/service.js";
+import { idParams, MINUTE } from "./schemas.js";
 
-const UUID = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
-const idParams = { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string", pattern: UUID } } } as const;
 const TYPES: Record<SnapKind, string> = { photo: "image/jpeg", video: "video/mp4" };
 
 /** Snaps (D-27, docs/14-api-contracts.md §5a). The media bytes are never logged. */
 export async function snapRoutes(app: FastifyInstance, opts: { auth: AuthService; snaps: SnapService }) {
   const { snaps } = opts;
   const user = requireUser(opts.auth);
-  const MINUTE = 60_000;
-
+  
   // The body is streamed to disk, never buffered; SnapService enforces the size limits.
   app.addContentTypeParser(["image/jpeg", "video/mp4"], (_request, payload, done) => done(null, payload));
 

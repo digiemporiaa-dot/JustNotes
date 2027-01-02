@@ -3,14 +3,11 @@ import { authOf, requireUser } from "../auth/plugin.js";
 import type { AuthService } from "../auth/service.js";
 import { AMOUNT_MAX } from "../finance/service.js";
 import { LOAN_KINDS, LOAN_NAME_MAX, RATE_MAX, TENURE_MAX, type LoanInput, type LoanService, type PaymentInput } from "../loans/service.js";
+import { day, object, orNull, uuid as id } from "./schemas.js";
 
-const id = { type: "string", pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" } as const;
-const day = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } as const;
 const amount = { type: "integer", minimum: 1, maximum: AMOUNT_MAX } as const;
 const integer = { type: "integer" } as const;
 const text = { type: "string" } as const;
-const object = <P extends Record<string, unknown>>(properties: P) => ({ type: "object", additionalProperties: false, required: Object.keys(properties), properties }) as const;
-const orNull = (schema: Record<string, unknown>) => ({ anyOf: [schema, { type: "null" }] });
 
 const loanFields = {
   name: { type: "string", minLength: 1, maxLength: LOAN_NAME_MAX },

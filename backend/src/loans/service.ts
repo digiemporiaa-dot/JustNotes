@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { AiTips } from "../ai/client.js";
 import type { AiService } from "../ai/service.js";
+import { calendarDay, DAY_MS, isoDay as iso } from "../dates.js";
 import { appError } from "../errors.js";
 import { cleanTips, FINANCE_CATEGORIES, type FinanceService, type TipsView } from "../finance/service.js";
 import type { Loan, Prisma, PrismaClient } from "../generated/prisma/client.js";
@@ -75,8 +76,6 @@ export interface LoansView {
   advice: TipsView | null;
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-const iso = (d: Date) => d.toISOString().slice(0, 10);
 const date = (day: string) => new Date(`${day}T00:00:00.000Z`);
 
 const SYSTEM = `You help a person in India become free of debt. You get their loans with EMIs, their usual monthly income and expenses, and two finished calculations: how long it takes with the EMIs alone, and with extra money each month.
@@ -100,9 +99,9 @@ export class LoanService {
 
   /** A real day within [past] and [future] days of today. */
   private day(value: string, past: number, future: number): Date {
-    const d = date(value);
+    const d = calendarDay(value);
     const today = date(iso(this.now())).getTime();
-    if (Number.isNaN(d.getTime()) || iso(d) !== value || d.getTime() < today - past * DAY_MS || d.getTime() > today + future * DAY_MS) throw appError(400, "VALIDATION_FAILED");
+    if (d.getTime() < today - past * DAY_MS || d.getTime() > today + future * DAY_MS) throw appError(400, "VALIDATION_FAILED");
     return d;
   }
 

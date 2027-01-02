@@ -13,12 +13,9 @@ import {
   type WaterPlanInput,
   type WellnessService,
 } from "../wellness/service.js";
+import { day, idParams, uuid as id } from "./schemas.js";
 
-const UUID = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
-const id = { type: "string", pattern: UUID } as const;
-const day = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" } as const;
 const minute = { type: "integer", minimum: 0, maximum: 1439 } as const;
-const idParams = { type: "object", required: ["id"], additionalProperties: false, properties: { id } } as const;
 const doseParams = { type: "object", required: ["id", "day", "minute"], additionalProperties: false, properties: { id, day, minute } } as const;
 
 const givenPlan = {

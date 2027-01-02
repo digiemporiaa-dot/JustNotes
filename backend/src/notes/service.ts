@@ -1,3 +1,4 @@
+import { connectedPeople, type ConnectedPeople } from "../connections/people.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
 import { appError } from "../errors.js";
 import type { EventPublisher } from "../realtime/events.js";
@@ -56,9 +57,6 @@ type NoteRow = {
   lines: { id: string; userId: string; body: string; createdAt: Date; user: { username: string } }[];
 };
 
-/** Who the user can see, and the user's own names for them (D-32). */
-type People = { writers: string[]; nicknames: Map<string, string> };
-
 const view = (me: string, n: NoteRow, nicknames: Map<string, string> = new Map()): NoteView => ({
   id: n.id,
   title: n.title,
@@ -95,31 +93,14 @@ export class NoteService {
   private changed(writerId: string, noteId: string) {
     if (!this.events) return;
     const events = this.events;
-    void this.people(writerId)
-      .then((p) => events.publish(p.writers, { type: "notes.changed", noteId }))
+    void connectedPeople(this.prisma, writerId)
+      .then((p) => events.publish(p.ids, { type: "notes.changed", noteId }))
       .catch(() => undefined);
   }
 
-  /** The user and everyone they are connected with (whose notes they can see), with the user's nicknames for them. */
-  private async people(userId: string): Promise<People> {
-    const connections = await this.prisma.connection.findMany({
-      where: { OR: [{ userAId: userId }, { userBId: userId }] },
-      select: { userAId: true, userBId: true, nicknames: { where: { userId }, select: { nickname: true } } },
-    });
-    const nicknames = new Map<string, string>();
-    const writers = [userId];
-    for (const c of connections) {
-      const peer = c.userAId === userId ? c.userBId : c.userAId;
-      writers.push(peer);
-      const nickname = c.nicknames[0]?.nickname;
-      if (nickname) nicknames.set(peer, nickname);
-    }
-    return { writers, nicknames };
-  }
-
-  private async visibleNote(userId: string, id: string, people?: People): Promise<{ row: NoteRow; people: People }> {
-    const p = people ?? (await this.people(userId));
-    const row = await this.prisma.note.findFirst({ where: { id, userId: { in: p.writers } }, include });
+  private async visibleNote(userId: string, id: string, people?: ConnectedPeople): Promise<{ row: NoteRow; people: ConnectedPeople }> {
+    const p = people ?? (await connectedPeople(this.prisma, userId));
+    const row = await this.prisma.note.findFirst({ where: { id, userId: { in: p.ids } }, include });
     if (!row) throw appError(404, "NOT_FOUND");
     return { row, people: p };
   }
@@ -130,11 +111,11 @@ export class NoteService {
   }
 
   async list(userId: string): Promise<NoteView[]> {
-    const { writers, nicknames } = await this.people(userId);
+    const { ids, nicknames } = await connectedPeople(this.prisma, userId);
     const rows = await this.prisma.note.findMany({
-      where: { userId: { in: writers } },
+      where: { userId: { in: ids } },
       orderBy: { updatedAt: "desc" },
-      take: NOTES_PER_USER_MAX * writers.length,
+      take: NOTES_PER_USER_MAX * ids.length,
       include,
     });
     return rows.map((n) => view(userId, n, nicknames));

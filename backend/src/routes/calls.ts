@@ -3,10 +3,7 @@ import { authOf, requireUser } from "../auth/plugin.js";
 import type { AuthService } from "../auth/service.js";
 import type { CallService, CallView, JoinInfo } from "../calls/service.js";
 import type { MediaGateway } from "../calls/media.js";
-
-const UUID = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
-const idParams = { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string", pattern: UUID } } } as const;
-const emptyBody = { type: "object", additionalProperties: false, properties: {} } as const;
+import { emptyBody, idParams, MINUTE, UUID } from "./schemas.js";
 
 const joinSchema = {
   type: "object",
@@ -73,8 +70,7 @@ const diagnosticsBody = {
 export async function callRoutes(app: FastifyInstance, opts: { auth: AuthService; calls: CallService }) {
   const { auth, calls } = opts;
   const user = requireUser(auth);
-  const MINUTE = 60_000;
-
+  
   app.post<{ Body: { connectionId: string; kind: "video" | "voice" | "talk" } }>(
     "/calls",
     {

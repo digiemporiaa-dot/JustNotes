@@ -2,11 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { authOf, requireUser } from "../auth/plugin.js";
 import type { AuthService } from "../auth/service.js";
 import { ARROWS, GAME_KINDS, type ArrowKind, type ArrowPart, type GameKind, type GameService } from "../games/service.js";
-
-const UUID = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
-const MINUTE = 60_000;
-const idParams = { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string", pattern: UUID } } } as const;
-const emptyBody = { type: "object", additionalProperties: false, properties: {} } as const;
+import { emptyBody, idParams, MINUTE } from "./schemas.js";
 
 const gameSchema = {
   type: "object",

@@ -2,15 +2,13 @@ import type { FastifyInstance } from "fastify";
 import { authOf, requireUser } from "../auth/plugin.js";
 import type { AuthService } from "../auth/service.js";
 import { AVATARS, NICKNAME_MAX, type ProfileService } from "../profile/service.js";
-
-const UUID = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
+import { idParams, MINUTE } from "./schemas.js";
 
 /** Avatars and nicknames (D-32, docs/14-api-contracts.md §profile). */
 export async function profileRoutes(app: FastifyInstance, opts: { auth: AuthService; profile: ProfileService }) {
   const { profile } = opts;
   const user = requireUser(opts.auth);
-  const MINUTE = 60_000;
-
+  
   app.put<{ Body: { avatar: string | null } }>(
     "/me/avatar",
     {
@@ -35,7 +33,7 @@ export async function profileRoutes(app: FastifyInstance, opts: { auth: AuthServ
       onRequest: user,
       config: { rateLimit: { max: 20, timeWindow: MINUTE } },
       schema: {
-        params: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string", pattern: UUID } } },
+        params: idParams,
         body: {
           type: "object",
           additionalProperties: false,

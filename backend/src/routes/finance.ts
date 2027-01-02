@@ -2,14 +2,13 @@ import type { FastifyInstance } from "fastify";
 import { authOf, requireUser } from "../auth/plugin.js";
 import type { AuthService } from "../auth/service.js";
 import { AMOUNT_MAX, FINANCE_NOTE_MAX, type EntryInput, type FinanceService } from "../finance/service.js";
+import { day, idParams, object, orNull } from "./schemas.js";
 
-const id = { type: "string", pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" } as const;
 const month = { type: "string", pattern: "^\\d{4}-\\d{2}$" } as const;
-const idParams = { type: "object", required: ["id"], additionalProperties: false, properties: { id } } as const;
 const monthParams = { type: "object", required: ["month"], additionalProperties: false, properties: { month } } as const;
 const amount = { type: "integer", minimum: 1, maximum: AMOUNT_MAX } as const;
 const entry = {
-  day: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+  day,
   kind: { type: "string", enum: ["income", "expense", "saving"] },
   amount,
   category: { type: "string", pattern: "^[a-z]{2,20}$" },
@@ -17,8 +16,6 @@ const entry = {
 } as const;
 const entryKeys = ["day", "kind", "amount", "category", "note"] as const;
 
-const object = <P extends Record<string, unknown>>(properties: P) => ({ type: "object", additionalProperties: false, required: Object.keys(properties), properties }) as const;
-const orNull = (schema: Record<string, unknown>) => ({ anyOf: [schema, { type: "null" }] });
 const integer = { type: "integer" } as const;
 const text = { type: "string" } as const;
 

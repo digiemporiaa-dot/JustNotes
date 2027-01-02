@@ -2,10 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { authOf, requestMeta, requireUser } from "../auth/plugin.js";
 import type { AuthService } from "../auth/service.js";
 import type { ConnectionService, RequestView } from "../connections/service.js";
-
-const UUID = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
-const idParams = { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string", pattern: UUID } } } as const;
-const emptyBody = { type: "object", additionalProperties: false, properties: {} } as const;
+import { emptyBody, idParams } from "./schemas.js";
 
 const requestSchema = {
   type: "object",

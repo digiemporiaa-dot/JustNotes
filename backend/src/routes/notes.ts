@@ -4,9 +4,8 @@ import type { FastifyInstance } from "fastify";
 import { authOf, requireUser } from "../auth/plugin.js";
 import type { AuthService } from "../auth/service.js";
 import { NOTE_BODY_MAX, NOTE_LINE_MAX, NOTE_TITLE_MAX, type NoteService } from "../notes/service.js";
+import { idParams, MINUTE, UUID } from "./schemas.js";
 
-const UUID = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
-const idParams = { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string", pattern: UUID } } } as const;
 const lineParams = {
   type: "object",
   required: ["id", "lineId"],
@@ -57,8 +56,7 @@ const body = { type: "string", maxLength: NOTE_BODY_MAX } as const;
 export async function noteRoutes(app: FastifyInstance, opts: { auth: AuthService; notes: NoteService }) {
   const { notes } = opts;
   const user = requireUser(opts.auth);
-  const MINUTE = 60_000;
-
+  
   // The list holds the whole text of every note and is read often; text shrinks to about a third. Only here: these answers
   // carry no tokens or other secrets.
   app.addHook("onSend", async (request, reply, payload) => {
